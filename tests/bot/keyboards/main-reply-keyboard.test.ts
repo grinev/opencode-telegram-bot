@@ -105,12 +105,16 @@ describe("bot/keyboards/main-reply-keyboard", () => {
     expect(buttonTextAt(keyboard, 4, 0)).toBe("🛠️ Build Agent");
   });
 
-  it("shortens project and session independently without splitting an emoji", () => {
-    const worktree = `D:\\projects\\${"🚀".repeat(20)}`;
+  it("shortens the project without splitting an emoji and keeps the full session title", () => {
+    const worktree = `D:\\projects\\${"🚀".repeat(30)}`;
     selection.project.mockReturnValue({ id: "project", worktree, name: worktree });
-    selection.session.mockReturnValue({ id: "session", directory: worktree, title: `${"🧪".repeat(20)}\nline two` });
+    selection.session.mockReturnValue({
+      id: "session",
+      directory: worktree,
+      title: `${"🧪".repeat(20)}\nline two`,
+    });
     const keyboard = createMainKeyboard("build", { providerID: "p", modelID: "m" });
-    expect(buttonTextAt(keyboard, 0, 0)).toBe(`📋 [${"🚀".repeat(17)}…] ${"🧪".repeat(17)}…`);
+    expect(buttonTextAt(keyboard, 0, 0)).toBe(`📋 [${"🚀".repeat(27)}…] ${"🧪".repeat(20)} line two`);
   });
 
   it("distinguishes a detached selection from an unnamed session", () => {
