@@ -53,7 +53,7 @@ export const opencodeClient = createClient();
 export const opencodeV2Client = opencodeClient as unknown as V2ClientExtension;
 
 export type OpencodeServerProbe =
-  | { kind: "found"; version: OpencodeServerVersion; serverVersion: string }
+  | { kind: "found"; version: OpencodeServerVersion; serverVersion: string; pid?: number }
   | { kind: "unauthorized" }
   | { kind: "none" };
 
@@ -62,18 +62,22 @@ const PROBE_ROUTES: Record<OpencodeServerVersion, string> = {
   v2: "api/info",
 };
 
-function readServerVersion(version: OpencodeServerVersion, body: unknown): string | null {
+function readServerProbe(version: OpencodeServerVersion, body: unknown): OpencodeServerProbe {
   if (typeof body !== "object" || body === null) {
-    return null;
+    return { kind: "none" };
   }
   const record = body as Record<string, unknown>;
   if (typeof record.version !== "string") {
-    return null;
+    return { kind: "none" };
   }
   if (version === "v1") {
-    return record.healthy === true ? record.version : null;
+    return record.healthy === true
+      ? { kind: "found", version, serverVersion: record.version }
+      : { kind: "none" };
   }
-  return typeof record.pid === "number" ? record.version : null;
+  return typeof record.pid === "number"
+    ? { kind: "found", version, serverVersion: record.version, pid: record.pid }
+    : { kind: "none" };
 }
 
 /**
@@ -98,8 +102,7 @@ export async function probeOpencodeServer(
     if (!response.ok || !contentType.includes("json")) {
       return { kind: "none" };
     }
-    const serverVersion = readServerVersion(version, await response.json());
-    return serverVersion ? { kind: "found", version, serverVersion } : { kind: "none" };
+    return readServerProbe(version, await response.json());
   } catch {
     return { kind: "none" };
   }

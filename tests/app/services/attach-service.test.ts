@@ -37,7 +37,7 @@ const mocked = vi.hoisted(() => ({
   clearSessionMock: vi.fn(),
   keyboardInitializeMock: vi.fn(),
   keyboardUpdateContextMock: vi.fn(),
-  sendKeyboardUpdateMock: vi.fn(),
+  sendRestoredSelectionUpdateMock: vi.fn(),
   showCurrentQuestionMock: vi.fn(),
   showPermissionRequestMock: vi.fn(),
   closeQuestionSettledOutsideMock: vi.fn(),
@@ -111,7 +111,7 @@ function createDeps(): AppContainer {
     keyboardManager: {
       initialize: mocked.keyboardInitializeMock,
       updateContext: mocked.keyboardUpdateContextMock,
-      sendKeyboardUpdate: mocked.sendKeyboardUpdateMock,
+      sendRestoredSelectionUpdate: mocked.sendRestoredSelectionUpdateMock,
     } as unknown as AppContainer["keyboardManager"],
   };
 }
@@ -166,7 +166,7 @@ describe("attach/service", () => {
     mocked.sessionGetMock.mockReset();
     mocked.sessionGetMock.mockResolvedValue({ data: { id: "session-1" }, error: undefined });
     mocked.clearSessionMock.mockReset();
-    mocked.sendKeyboardUpdateMock.mockReset();
+    mocked.sendRestoredSelectionUpdateMock.mockReset();
     mocked.updateTitleMock.mockReset();
     mocked.registerRestoredPermissionChildMock.mockReset();
     mocked.questionListMock.mockReset();
@@ -449,7 +449,7 @@ describe("attach/service", () => {
     expect(firstResult).toBe(false);
     expect(secondResult).toBe(true);
     expect(mocked.ensureEventSubscriptionMock).toHaveBeenCalledTimes(1);
-    expect(mocked.sendKeyboardUpdateMock).toHaveBeenCalledExactlyOnceWith(777, mocked.currentSession);
+    expect(mocked.sendRestoredSelectionUpdateMock).toHaveBeenCalledExactlyOnceWith(777, mocked.currentSession);
   });
 
   it("corrects a restored title and reports the successful attachment", async () => {
@@ -470,8 +470,8 @@ describe("attach/service", () => {
 
     expect(restored).toBe(true);
     expect(mocked.updateTitleMock).toHaveBeenCalledWith("session-1", "Current title");
-    expect(mocked.sendKeyboardUpdateMock).toHaveBeenNthCalledWith(1, 777);
-    expect(mocked.sendKeyboardUpdateMock).toHaveBeenNthCalledWith(2, 777, mocked.currentSession);
+    expect(mocked.sendRestoredSelectionUpdateMock).toHaveBeenNthCalledWith(1, 777);
+    expect(mocked.sendRestoredSelectionUpdateMock).toHaveBeenNthCalledWith(2, 777, mocked.currentSession);
     expect(mocked.prepareMetricsMock).toHaveBeenCalledWith(mocked.currentSession, { created: false, force: false });
     expect(bot.api.sendMessage).not.toHaveBeenCalled();
   });
@@ -491,7 +491,7 @@ describe("attach/service", () => {
 
     expect(restored).toBe(false);
     expect(mocked.clearSessionMock).toHaveBeenCalledOnce();
-    expect(mocked.sendKeyboardUpdateMock).toHaveBeenCalledExactlyOnceWith(777);
+    expect(mocked.sendRestoredSelectionUpdateMock).toHaveBeenCalledExactlyOnceWith(777);
     expect(mocked.ensureEventSubscriptionMock).not.toHaveBeenCalled();
     expect(container.attachManager.getSnapshot()).toBeNull();
   });
@@ -508,7 +508,7 @@ describe("attach/service", () => {
 
     expect(await restoring).toBe(false);
     expect(mocked.clearSessionMock).not.toHaveBeenCalled();
-    expect(mocked.sendKeyboardUpdateMock).not.toHaveBeenCalled();
+    expect(mocked.sendRestoredSelectionUpdateMock).not.toHaveBeenCalled();
   });
 
   it("still clears a missing saved session if only its title changed during the lookup", async () => {

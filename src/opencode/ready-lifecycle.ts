@@ -4,7 +4,13 @@ export type OpencodeReadyHandler = (reason: string) => Promise<void> | void;
 
 export class OpencodeReadyLifecycle {
   private ready = false;
+  private outageCount = 0;
   private handlers = new Set<OpencodeReadyHandler>();
+  startingManually = false;
+
+  get connectionRevision(): number {
+    return this.outageCount;
+  }
 
   onReady(handler: OpencodeReadyHandler): () => void {
     this.handlers.add(handler);
@@ -44,6 +50,7 @@ export class OpencodeReadyLifecycle {
     }
 
     this.ready = false;
+    this.outageCount += 1;
     logger.warn(`[OpenCodeReady] OpenCode server became unavailable: reason=${reason}`);
     return true;
   }

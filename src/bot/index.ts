@@ -33,6 +33,10 @@ import { createAttachPresentation } from "./services/attach-presentation.js";
 import { createTelegramBotOptions } from "./telegram-client-options.js";
 import { retireDashboardCard } from "./dashboard/dashboard-card.js";
 import { getDashboardSelection } from "./keyboards/dashboard-button.js";
+import {
+  readOpenCodeConnection,
+  updateOpenCodeConnectionNotice,
+} from "./services/opencode-connection-notice.js";
 
 const TRANSIENT_RETRY_SAFE_TELEGRAM_METHODS = new Set([
   "editMessageReplyMarkup",
@@ -113,6 +117,7 @@ export function createBot(
   const botOptions = createTelegramBotOptions(config.telegram);
   const bot = new Bot(config.telegram.token, botOptions);
 
+  container.keyboardManager.beginStartup();
   configureAttachPresentation(createAttachPresentation(container));
   setSelectionChangeListener(() => {
     retireDashboardCard(bot.api, container.dashboardCardManager);
@@ -126,10 +131,19 @@ export function createBot(
   initializePromptHandover({ ...container, bot }, dispatchNextQueuedPrompt);
 
   container.setReadyRestoreHandler(async (reason) => {
+    const chatId = config.telegram.allowedUserId;
+    if (reason.startsWith("opencode_start_") || container.opencodeReadyLifecycle.startingManually) {
+      await updateOpenCodeConnectionNotice(chatId, container, true);
+    } else {
+      safeBackgroundTask({
+        taskName: "bot.opencodeConnectionReady",
+        task: () => updateOpenCodeConnectionNotice(chatId, container),
+      });
+    }
     const restored = await restoreAttachedCurrentSession({
       ...container,
       bot,
-      chatId: config.telegram.allowedUserId,
+      chatId,
       forceFullRestore: true,
     });
     refreshModelViewsAfterLateCatalogSettle(container, reason);
@@ -157,7 +171,11 @@ export function createBot(
       const timeSinceLast = now - lastGetUpdatesTime;
       logger.debug(`[Bot API] getUpdates called (${timeSinceLast}ms since last)`);
       lastGetUpdatesTime = now;
-      return prev(method, payload, signal);
+      const response = await prev(method, payload, signal);
+      if (!isTelegramApiErrorResponse(response)) {
+        void container.keyboardManager.flushConnectionNotices(config.telegram.allowedUserId);
+      }
+      return response;
     }
 
     if (STARTUP_MANAGED_TELEGRAM_METHODS.has(method)) {
@@ -276,20 +294,19 @@ export function restoreFollowedSessionOnPollingStart(
   container: AppContainer,
 ): void {
   const chatId = config.telegram.allowedUserId;
-  container.keyboardManager.initialize(bot.api, chatId);
-  const { session } = getDashboardSelection();
-  if (!session) {
-    void container.keyboardManager.sendKeyboardUpdate(chatId);
-    return;
-  }
+  const { attachManager, keyboardManager } = container;
+  keyboardManager.initialize(bot.api, chatId);
   safeBackgroundTask({
     taskName: "bot.restoreAfterPollingStart",
-    task: () =>
-      restoreAttachedCurrentSession({
-        ...container,
-        bot,
-        chatId,
-        forceFullRestore: true,
-      }),
+    task: async () => {
+      let status = await readOpenCodeConnection(container);
+      if (status.connection && getDashboardSelection().session) {
+        await restoreAttachedCurrentSession({ ...container, bot, chatId, forceFullRestore: true });
+        status = await readOpenCodeConnection(container);
+      }
+      await keyboardManager.sendStartupUpdate(chatId, status, (session) =>
+        attachManager.isAttachedSession(session.id, session.directory),
+      );
+    },
   });
 }

@@ -96,6 +96,8 @@ export async function opencodeStartCommand(
       return;
     }
 
+    deps.opencodeReadyLifecycle.startingManually = true;
+
     // Check if server is already accessible.
     try {
       const health = await getHealthIfAvailable();
@@ -189,5 +191,7 @@ export async function opencodeStartCommand(
   } catch (err) {
     logger.error("[Bot] Error in /opencode-start command:", err);
     await ctx.reply(t("opencode_start.error"));
+  } finally {
+    deps.opencodeReadyLifecycle.startingManually = false;
   }
 }

@@ -139,19 +139,130 @@ describe("bot/keyboards/main-reply-keyboard", () => {
       manager.scheduleDashboardTitleUpdate(42);
       await vi.advanceTimersByTimeAsync(1000);
 
-      expect(sendMessage).toHaveBeenCalledExactlyOnceWith(42, "Session updated: “Latest”", {
+      expect(sendMessage).toHaveBeenCalledExactlyOnceWith(42, "✏️ Session renamed: “Latest”", {
         reply_markup: expect.objectContaining({
           keyboard: expect.arrayContaining([[{ text: "📋 [repo] Latest" }]]),
         }),
       });
       manager.scheduleDashboardTitleUpdate(42);
       await manager.sendKeyboardUpdate(42);
-      expect(sendMessage).toHaveBeenCalledTimes(2);
+      expect(sendMessage).toHaveBeenNthCalledWith(2, 42, "📋 Current session: “Latest”", {
+        reply_markup: expect.anything(),
+      });
       await vi.advanceTimersByTimeAsync(1000);
       expect(sendMessage).toHaveBeenCalledTimes(2);
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it.each([
+    { connection: { revision: 0, pid: undefined }, status: "No session selected" },
+    { connection: null, status: "⚠️ Could not connect to OpenCode" },
+  ])("reports startup with $status and attaches the keyboard", async ({ connection, status }) => {
+    const manager = new KeyboardManager();
+    const sendMessage = vi.fn();
+    manager.initialize({ sendMessage } as unknown as Api, 42);
+    manager.beginStartup();
+
+    await manager.sendStartupUpdate(42, { checkedAt: 1, connection }, () => false);
+
+    expect(sendMessage).toHaveBeenCalledExactlyOnceWith(42, `🟢 Bot started\n${status}`, {
+      reply_markup: expect.objectContaining({
+        keyboard: expect.arrayContaining([[{ text: "📋 [No project] No session" }]]),
+      }),
+    });
+  });
+
+  it("folds restoration corrections and the restored session into a single startup notice", async () => {
+    const manager = new KeyboardManager();
+    const sendMessage = vi.fn();
+    const saved = { id: "session", directory: "/repo", title: "Old title" };
+    selection.project.mockReturnValue({ id: "project", worktree: saved.directory });
+    selection.session.mockReturnValue({ ...saved, title: "Latest title" });
+    manager.initialize({ sendMessage } as unknown as Api, 42);
+    manager.beginStartup();
+
+    await manager.sendRestoredSelectionUpdate(42);
+    await manager.sendRestoredSelectionUpdate(42, saved);
+    await manager.sendStartupUpdate(42, { checkedAt: 1, connection: { revision: 0, pid: 1 } }, () => true);
+
+    expect(sendMessage).toHaveBeenCalledExactlyOnceWith(
+      42,
+      "🟢 Bot started\nConnected to session “Latest title”",
+      {
+        reply_markup: expect.objectContaining({
+          keyboard: expect.arrayContaining([[{ text: "📋 [repo] Latest title" }]]),
+        }),
+      },
+    );
+  });
+
+  it("distinguishes OpenCode becoming available from a restored connection", async () => {
+    const manager = new KeyboardManager();
+    const sendMessage = vi.fn();
+    manager.initialize({ sendMessage } as unknown as Api, 42);
+    manager.beginStartup();
+    await manager.sendStartupUpdate(42, { checkedAt: 1, connection: null }, () => false);
+    sendMessage.mockClear();
+
+    const connection = { revision: 0, pid: 1 };
+    const recovered = { revision: 1, pid: 2 };
+    await manager.sendOpenCodeConnectionUpdate(42, { checkedAt: 2, connection }, false);
+    await manager.sendOpenCodeConnectionUpdate(42, { checkedAt: 3, connection }, false);
+    await manager.sendOpenCodeConnectionUpdate(42, { checkedAt: 4, connection: { ...connection, revision: 1 } }, false);
+    await manager.sendOpenCodeConnectionUpdate(42, { checkedAt: 5, connection: recovered }, true);
+    await manager.sendOpenCodeConnectionUpdate(42, { checkedAt: 6, connection: recovered }, false);
+
+    expect(sendMessage.mock.calls.map(([, text]) => text)).toEqual([
+      "🔌 Connected to OpenCode",
+      "🔌 Connection to OpenCode restored",
+    ]);
+  });
+
+  it("uses the newer server observed during startup instead of announcing its recovery twice", async () => {
+    const manager = new KeyboardManager();
+    const sendMessage = vi.fn();
+    const original = { revision: 0, pid: 1 };
+    const replacement = { revision: 1, pid: 2 };
+    manager.initialize({ sendMessage } as unknown as Api, 42);
+    manager.beginStartup();
+
+    await manager.sendOpenCodeConnectionUpdate(42, { checkedAt: 2, connection: replacement }, false);
+    expect(sendMessage).not.toHaveBeenCalled();
+    await manager.sendStartupUpdate(42, { checkedAt: 1, connection: original }, () => false);
+    await manager.sendOpenCodeConnectionUpdate(42, { checkedAt: 3, connection: replacement }, false);
+
+    expect(sendMessage).toHaveBeenCalledExactlyOnceWith(
+      42,
+      "🟢 Bot started\nNo session selected",
+      { reply_markup: expect.anything() },
+    );
+  });
+
+  it("retries notices that did not reach Telegram without replaying delivered notices", async () => {
+    const manager = new KeyboardManager();
+    const refused = Object.assign(new Error("Connection refused"), { code: "ECONNREFUSED" });
+    const sendMessage = vi.fn().mockRejectedValueOnce(refused);
+    manager.initialize({ sendMessage } as unknown as Api, 42);
+    manager.beginStartup();
+    await manager.sendStartupUpdate(42, { checkedAt: 1, connection: null }, () => false);
+    await manager.flushConnectionNotices(42);
+    await manager.flushConnectionNotices(42);
+
+    sendMessage.mockRejectedValueOnce(refused);
+    await manager.sendOpenCodeConnectionUpdate(
+      42, { checkedAt: 2, connection: { revision: 0, pid: 1 } }, false,
+    );
+    await manager.flushConnectionNotices(42);
+    await manager.flushConnectionNotices(42);
+
+    expect(sendMessage.mock.calls.map(([, text]) => text)).toEqual([
+      "🟢 Bot started\n⚠️ Could not connect to OpenCode",
+      "🟢 Bot started\n⚠️ Could not connect to OpenCode",
+      "🔌 Connected to OpenCode",
+      "🔌 Connected to OpenCode",
+    ]);
   });
 
   it("reports the restored session by name only while it is still selected", async () => {
@@ -161,10 +272,10 @@ describe("bot/keyboards/main-reply-keyboard", () => {
     selection.project.mockReturnValue({ id: "project", worktree: restored.directory });
     selection.session.mockReturnValue(restored);
     manager.initialize({ sendMessage } as unknown as Api, 42);
-    await manager.sendKeyboardUpdate(42, restored);
+    await manager.sendRestoredSelectionUpdate(42, restored);
     expect(sendMessage).toHaveBeenCalledExactlyOnceWith(
       42,
-      "Connected to session “First session”",
+      "📋 Connected to session “First session”",
       expect.objectContaining({ reply_markup: expect.anything() }),
     );
 
@@ -172,7 +283,7 @@ describe("bot/keyboards/main-reply-keyboard", () => {
     sendMessage.mockClear().mockReturnValueOnce(sending.promise);
     const update = manager.sendKeyboardUpdate(42);
     await Promise.resolve();
-    const notice = manager.sendKeyboardUpdate(42, restored);
+    const notice = manager.sendRestoredSelectionUpdate(42, restored);
     selection.session.mockReturnValue({ ...restored, id: "second", title: "Second session" });
     sending.resolve();
     await Promise.all([update, notice]);

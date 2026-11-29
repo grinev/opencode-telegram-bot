@@ -1,4 +1,4 @@
-import type { Api } from "grammy";
+import { GrammyError, type Api } from "grammy";
 import { createMainKeyboard } from "./main-reply-keyboard.js";
 import { getQueuedPromptButtonLabels } from "./queued-prompt-button.js";
 import { getStoredAgent } from "../../app/services/agent-selection-service.js";
@@ -12,6 +12,36 @@ import type { GoalManager } from "../../app/managers/goal-manager.js";
 import { getGoalButtonLabels } from "./goal-button.js";
 import { getDashboardSelection } from "./dashboard-button.js";
 import type { SessionInfo } from "../../app/types/session.js";
+import {
+  getTelegramRetryAfterMs,
+  isUnsentTelegramNetworkError,
+} from "../../utils/telegram-rate-limit-retry.js";
+
+function sessionTitle(session: SessionInfo): string {
+  return session.title.replace(/\s+/gu, " ").trim() || t("dashboard.button.unnamed_session");
+}
+
+function isSameSession(session: SessionInfo, expected: SessionInfo): boolean {
+  return session.id === expected.id && session.directory === expected.directory;
+}
+
+interface OpenCodeConnection {
+  revision: number;
+  pid: number | undefined;
+}
+
+function isSameConnection(previous: OpenCodeConnection | null, connection: OpenCodeConnection): boolean {
+  return previous?.revision === connection.revision && previous.pid === connection.pid;
+}
+
+export interface OpenCodeConnectionStatus {
+  checkedAt: number;
+  connection: OpenCodeConnection | null;
+}
+
+type StartupNotice =
+  | { kind: "idle" | "collecting" | "settled" }
+  | { kind: "pending"; isAttached: (session: SessionInfo) => boolean };
 
 /**
  * Keyboard Manager - manages Reply Keyboard state and updates
@@ -28,6 +58,9 @@ export class KeyboardManager {
   private chatId: number | null = null;
   private updateQueue: Promise<void> = Promise.resolve();
   private dashboardTitleUpdate: ReturnType<typeof setTimeout> | undefined;
+  private startupNotice: StartupNotice = { kind: "idle" };
+  private observedOpenCodeStatus: (OpenCodeConnectionStatus & { silent: boolean }) | null = null;
+  private lastOpenCodeConnection: OpenCodeConnection | null = null;
 
   /**
    * Initialize the keyboard manager with Telegram API and chat ID
@@ -144,20 +177,137 @@ export class KeyboardManager {
     );
   }
 
-  /** Explicit corrections are serialized and use the latest keyboard at send time. */
-  public sendKeyboardUpdate(chatId?: number, restoredSession?: SessionInfo): Promise<void> {
-    if (!restoredSession) this.cancelDashboardTitleUpdate();
-    return this.enqueueKeyboardUpdate(chatId, restoredSession);
+  /** The startup notice carries any selection changes made by the initial restore. */
+  public beginStartup(): void {
+    this.startupNotice = { kind: "collecting" };
+    this.observedOpenCodeStatus = null;
+    this.lastOpenCodeConnection = null;
+  }
+
+  public observesOpenCodeConnection(): boolean {
+    return this.startupNotice.kind !== "idle";
+  }
+
+  public sendStartupUpdate(
+    chatId: number,
+    status: OpenCodeConnectionStatus,
+    isAttached: (session: SessionInfo) => boolean,
+  ): Promise<void> {
+    this.observeOpenCodeStatus(status, true);
+    this.startupNotice = { kind: "pending", isAttached };
+    this.cancelDashboardTitleUpdate();
+    return this.flushConnectionNotices(chatId);
+  }
+
+  public sendOpenCodeConnectionUpdate(
+    chatId: number,
+    status: OpenCodeConnectionStatus,
+    silent: boolean,
+  ): Promise<void> {
+    if (!status.connection || !this.observesOpenCodeConnection()) return Promise.resolve();
+    this.observeOpenCodeStatus(status, silent);
+    return this.flushConnectionNotices(chatId);
+  }
+
+  private observeOpenCodeStatus(status: OpenCodeConnectionStatus, silent: boolean): void {
+    const previous = this.observedOpenCodeStatus;
+    if (previous && status.checkedAt < previous.checkedAt) return;
+    const alreadyCovered =
+      previous?.silent && status.connection && isSameConnection(previous.connection, status.connection);
+    this.observedOpenCodeStatus = { ...status, silent: silent || !!alreadyCovered };
+  }
+
+  private hasConnectionNoticeToFlush(): boolean {
+    if (this.startupNotice.kind === "pending") return true;
+    const connection = this.observedOpenCodeStatus?.connection;
+    return (
+      this.startupNotice.kind === "settled" &&
+      !!connection &&
+      !isSameConnection(this.lastOpenCodeConnection, connection)
+    );
+  }
+
+  public flushConnectionNotices(chatId: number): Promise<void> {
+    if (!this.hasConnectionNoticeToFlush()) return Promise.resolve();
+    return this.enqueueKeyboardTask(chatId, async (api, targetChatId) => {
+      const observed = this.observedOpenCodeStatus;
+      if (!observed || !this.hasConnectionNoticeToFlush()) return;
+      if (this.startupNotice.kind === "pending") {
+        const { session } = getDashboardSelection();
+        let detail = t("keyboard.no_session");
+        if (!observed.connection) {
+          detail = t("keyboard.startup_opencode_failed");
+        } else if (session) {
+          detail = t(
+            this.startupNotice.isAttached(session)
+              ? "dashboard.keyboard.restored"
+              : "keyboard.startup_session_not_restored",
+            { title: sessionTitle(session) },
+          );
+        }
+        if (!(await this.tryConnectionNotice(api, targetChatId, `${t("keyboard.startup")}\n${detail}`))) {
+          return;
+        }
+        this.startupNotice = { kind: "settled" };
+      } else if (!observed.silent) {
+        const text = t(
+          this.lastOpenCodeConnection ? "keyboard.opencode_reconnected" : "keyboard.opencode_connected",
+        );
+        if (!(await this.tryConnectionNotice(api, targetChatId, text))) return;
+      }
+      this.lastOpenCodeConnection = observed.connection;
+    });
+  }
+
+  /** Keep a rejected notice pending when it can safely be sent again. */
+  private async tryConnectionNotice(api: Api, chatId: number, text: string): Promise<boolean> {
+    try {
+      await api.sendMessage(chatId, text, { reply_markup: this.buildKeyboard() });
+      return true;
+    } catch (error) {
+      logger.warn("[KeyboardManager] Failed to send connection notice:", error);
+      // A transport failure after the request was sent could already have delivered it.
+      return (
+        !isUnsentTelegramNetworkError(error) &&
+        !(error instanceof GrammyError && getTelegramRetryAfterMs(error) !== null)
+      );
+    }
+  }
+
+  public sendRestoredSelectionUpdate(chatId: number, restoredSession?: SessionInfo): Promise<void> {
+    if (this.startupNotice.kind === "collecting" || this.startupNotice.kind === "pending") {
+      return Promise.resolve();
+    }
+    if (!restoredSession) return this.sendKeyboardUpdate(chatId);
+    return this.enqueueKeyboardUpdate(chatId, (session) =>
+      session && isSameSession(session, restoredSession)
+        ? `📋 ${t("dashboard.keyboard.restored", { title: sessionTitle(session) })}`
+        : undefined,
+    );
+  }
+
+  public sendKeyboardUpdate(chatId?: number): Promise<void> {
+    this.cancelDashboardTitleUpdate();
+    return this.enqueueKeyboardUpdate(chatId, (session) =>
+      session ? t("keyboard.updated", { title: sessionTitle(session) }) : `📋 ${t("keyboard.no_session")}`,
+    );
   }
 
   /** Batch rapid title changes; a normal keyboard update can deliver the new title sooner. */
   public scheduleDashboardTitleUpdate(chatId: number): void {
-    if (this.dashboardTitleUpdate || !this.api) return;
+    if (
+      this.startupNotice.kind === "collecting" ||
+      this.startupNotice.kind === "pending" ||
+      this.dashboardTitleUpdate ||
+      !this.api
+    ) {
+      return;
+    }
     const timer = setTimeout(() => {
-      void this.enqueueKeyboardUpdate(chatId, undefined, () => {
-        if (this.dashboardTitleUpdate !== timer) return false;
+      void this.enqueueKeyboardUpdate(chatId, (session) => {
+        if (this.dashboardTitleUpdate !== timer) return;
         this.dashboardTitleUpdate = undefined;
-        return true;
+        if (session) return t("rename.success", { title: sessionTitle(session) });
       });
     }, 1000);
     this.dashboardTitleUpdate = timer;
@@ -169,31 +319,27 @@ export class KeyboardManager {
     this.dashboardTitleUpdate = undefined;
   }
 
+  /** Serialize notices and use the selection and keyboard current at send time. */
   private enqueueKeyboardUpdate(
     chatId: number | undefined,
-    restoredSession?: SessionInfo,
-    shouldSend?: () => boolean,
+    getText: (session: SessionInfo | undefined) => string | undefined,
+  ): Promise<void> {
+    return this.enqueueKeyboardTask(chatId, async (api, targetChatId) => {
+      const text = getText(getDashboardSelection().session);
+      if (text) await api.sendMessage(targetChatId, text, { reply_markup: this.buildKeyboard() });
+    });
+  }
+
+  private enqueueKeyboardTask(
+    chatId: number | undefined,
+    send: (api: Api, targetChatId: number) => Promise<void>,
   ): Promise<void> {
     const api = this.api;
     const targetChatId = chatId ?? this.chatId;
     if (!api || targetChatId === null) return Promise.resolve();
     const task = this.updateQueue.then(async () => {
-      if (shouldSend && !shouldSend()) return;
       try {
-        const { session } = getDashboardSelection();
-        if (
-          restoredSession &&
-          (session?.id !== restoredSession.id || session.directory !== restoredSession.directory)
-        ) {
-          return;
-        }
-        const text = session
-          ? t(restoredSession ? "dashboard.keyboard.restored" : "keyboard.updated", {
-              title:
-                session.title.replace(/\s+/gu, " ").trim() || t("dashboard.button.unnamed_session"),
-            })
-          : t("keyboard.no_session");
-        await api.sendMessage(targetChatId, text, { reply_markup: this.buildKeyboard() });
+        await send(api, targetChatId);
       } catch (error) {
         logger.warn("[KeyboardManager] Failed to send keyboard update:", error);
       }

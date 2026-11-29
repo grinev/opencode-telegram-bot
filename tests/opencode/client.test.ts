@@ -81,7 +81,7 @@ describe("opencode/client", () => {
       password: "registry-secret",
     });
 
-    expect(probe).toEqual({ kind: "found", version: "v2", serverVersion: "2.1.3" });
+    expect(probe).toEqual({ kind: "found", version: "v2", serverVersion: "2.1.3", pid: 7 });
     const [url, init] = fetchMock.mock.calls[0] as [URL, RequestInit];
     expect(url.toString()).toBe("http://127.0.0.1:28894/api/info");
     expect(init.headers).toEqual({ Authorization: basic("opencode", "registry-secret") });

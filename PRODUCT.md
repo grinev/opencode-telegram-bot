@@ -105,6 +105,8 @@ No public inbound ports are required for normal usage.
 ### Session status in chat
 
 - Show the current project and session as `📋 [project] session` on a persistent bottom-keyboard row below queued messages and goal controls. The row follows changes, renames and bot restarts; long project names are shortened inside the brackets, and the bot sends the full session title for Telegram to lay out
+- On startup, send one `🟢 Bot started` message with the bottom keyboard and the connection or session status. Later standalone keyboard updates describe the current selection, a restored connection, or a session rename
+- If the running bot detects OpenCode becoming available, its keyboard notice says `🔌 Connected to OpenCode` on the first connection or `🔌 Connection to OpenCode restored` after a loss; `/opencode_start` uses its own reply for the server connection
 - Tapping the row opens a fresh dashboard at the bottom of the chat, even during a run or manual compaction, but not during a blocking interaction. An old label still opens the current selection, after refreshing the keyboard
 - The dashboard shows full names, project branch/worktree and goal where applicable, and a snapshot of context usage, session cost and changed files from OpenCode's session diff. It omits unavailable values rather than showing placeholder zeroes. Model, agent and effort remain on the keyboard
 - Close removes the current card even during another interaction, without changing the session. Opening a new card or changing or resetting the selection retires the previous one. If Telegram cannot delete it or the bot has restarted, its Close button is inactive

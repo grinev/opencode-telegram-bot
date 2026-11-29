@@ -36,6 +36,7 @@ import { registerGoalHandlers } from "../events/handlers/goal-handler.js";
 import { registerManualCompactionPresentation } from "../events/handlers/manual-compaction-handler.js";
 import { getDashboardButtonLabel } from "../keyboards/dashboard-button.js";
 import { safeBackgroundTask } from "../../utils/safe-background-task.js";
+import { updateOpenCodeConnectionNotice } from "./opencode-connection-notice.js";
 
 export interface BotEventSubscriptionService {
   ensureEventSubscription(directory: string): Promise<void>;
@@ -60,6 +61,7 @@ export type EventSubscriptionServiceDeps = Pick<
   | "goalService"
   | "interactionManager"
   | "keyboardManager"
+  | "opencodeReadyLifecycle"
   | "permissionManager"
   | "questionManager"
   | "renameManager"
@@ -334,6 +336,13 @@ class EventSubscriptionService implements BotEventSubscriptionService {
     const chatId = this.chatIdInstance;
     if (!bot || !chatId) {
       return;
+    }
+
+    if (serverRestarted === true) {
+      safeBackgroundTask({
+        taskName: "bot.opencodeConnectionRestored",
+        task: () => updateOpenCodeConnectionNotice(chatId, this.deps),
+      });
     }
 
     restorePendingInteractionsAfterReconnect(

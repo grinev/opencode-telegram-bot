@@ -42,10 +42,10 @@ export function createAttachPresentation(
         return;
       }
       keyboardManager.initialize(api, chatId);
-      await keyboardManager.sendKeyboardUpdate(chatId);
+      await keyboardManager.sendRestoredSelectionUpdate(chatId);
     },
     notifySessionRestored(chatId, session) {
-      void keyboardManager.sendKeyboardUpdate(chatId, session);
+      void keyboardManager.sendRestoredSelectionUpdate(chatId, session);
     },
     showCurrentQuestion: (api, chatId) => showCurrentQuestion(api, chatId, deps),
     showPermissionRequest: (api, chatId, request) =>
