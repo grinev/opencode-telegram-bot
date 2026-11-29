@@ -11,37 +11,22 @@ const markdownProcessor = unified().use(remarkParse).use(remarkGfm);
 
 type CodeLine = "block" | "inline-start" | "inline-continuation";
 
-interface CodeBlock {
-  /** Zero-based first and last source lines of the block. */
+interface CodeFence {
   start: number;
   end: number;
-  /** A fenced block is complete only with its closing delimiter. */
+  bareBackticks: boolean;
   closed: boolean;
 }
 
 interface CodeLayout {
   lines: Map<number, CodeLine>;
-  blocks: Map<number, CodeBlock>;
+  fences: Map<number, CodeFence>;
 }
 
-/** Indented code is always complete; a fence needs a closing delimiter. */
-function isClosedFence(sourceLines: string[], start: number, end: number): boolean {
-  const opening = sourceLines[start]?.match(/^\s*(`{3,}|~{3,})/)?.[1];
-  if (!opening) {
-    return true;
-  }
-
-  const closing = sourceLines[end]?.trim() ?? "";
-  return (
-    closing.length >= opening.length && [...closing].every((char) => char === opening[0])
-  );
-}
-
-/** Zero-based source lines occupied by literal block or inline code. */
-function collectCodeLines(markdown: string): CodeLayout {
-  const sourceLines = markdown.split("\n");
+/** Zero-based source lines occupied by literal code and actual code fences. */
+function collectCodeLines(sourceLines: string[]): CodeLayout {
   const lines = new Map<number, CodeLine>();
-  const blocks = new Map<number, CodeBlock>();
+  const fences = new Map<number, CodeFence>();
   const visit = (node: Root | RootContent | PhrasingContent): void => {
     if (node.type === "code" || node.type === "inlineCode") {
       if (node.position) {
@@ -49,10 +34,27 @@ function collectCodeLines(markdown: string): CodeLayout {
         const end = node.position.end.line;
 
         if (node.type === "code") {
-          const block: CodeBlock = { start: start - 1, end: end - 1, closed: false };
-          block.closed = isClosedFence(sourceLines, block.start, block.end);
-          for (let line = block.start; line <= block.end; line++) {
-            blocks.set(line, block);
+          const openingLine = sourceLines[start - 1];
+          // remark starts fenced code at the delimiter and indented code at its indentation.
+          const opening = openingLine
+            ?.slice(node.position.start.column - 1)
+            .match(/^(?:`{3,}|~{3,})/)?.[0];
+          if (opening) {
+            const closing = sourceLines[end - 1]?.trim() ?? "";
+            const hasClosingLine =
+              end > start &&
+              closing.length >= opening.length &&
+              closing[0] === opening[0] &&
+              /^(?:`+|~+)$/.test(closing);
+            fences.set(start - 1, {
+              start: start - 1,
+              end: end - 1,
+              bareBackticks: opening.startsWith("`") && openingLine?.trim() === opening,
+              // A backtick line can be part of the body when it is too deeply indented.
+              closed:
+                hasClosingLine &&
+                (node.value === "" || node.value.split(/\r?\n/).length < end - start),
+            });
           }
         }
 
@@ -78,8 +80,8 @@ function collectCodeLines(markdown: string): CodeLayout {
     }
   };
 
-  visit(markdownProcessor.parse(markdown) as Root);
-  return { lines, blocks };
+  visit(markdownProcessor.parse(sourceLines.join("\n")) as Root);
+  return { lines, fences };
 }
 
 /** Drops the opening fence indentation so the formula keeps its own layout. */
@@ -132,6 +134,57 @@ function mathFenceLength(lines: string[]): number {
   return Math.max(3, longest + 1);
 }
 
+function recoverMathFence(
+  sourceLines: string[],
+  originalCode: CodeLayout,
+  start: number,
+  fence: CodeFence,
+  indent: string,
+): { end: number; sourceLines: string[]; code: CodeLayout } | undefined {
+  // Bare backticks in a formula can make remark mistake the rest of the reply for code.
+  // A blank before a complete block separates it from the unmatched `$$`.
+  if (!fence.bareBackticks || (fence.closed && !sourceLines[fence.start - 1]?.trim())) {
+    return undefined;
+  }
+
+  const lastBodyLine = fence.closed ? fence.end - 1 : fence.end;
+  for (let end = fence.start + 1; end <= lastBodyLine; end++) {
+    const line = sourceLines[end];
+    // Up to three spaces beyond the formula's own indentation are still Markdown markup.
+    const extraIndent = line?.startsWith(indent) ? line.slice(indent.length) : line;
+    if (extraIndent === undefined || !/^ {0,3}\$\$[ \t\r]*$/.test(extraIndent)) {
+      continue;
+    }
+
+    const revisedLines = [...sourceLines];
+    const mathFence = "`".repeat(mathFenceLength(sourceLines.slice(start + 1, end)));
+    revisedLines[start] = `${indent}${mathFence}math`;
+    revisedLines[end] = `${indent}${mathFence}`;
+    const code = collectCodeLines(revisedLines);
+
+    if (fence.closed) {
+      // Reassign the apparent closer only if it belongs to a separate, complete
+      // block in the new parse and no existing later block would be swallowed.
+      const followingFence = [...code.fences.values()].find(
+        (next) =>
+          next.start > end && next.start <= fence.end && next.end >= fence.end && next.closed,
+      );
+      if (!followingFence) {
+        return undefined;
+      }
+      for (let line = fence.end + 1; line <= followingFence.end; line++) {
+        if (originalCode.fences.get(line)?.closed) {
+          return undefined;
+        }
+      }
+    }
+
+    return { end, sourceLines: revisedLines, code };
+  }
+
+  return undefined;
+}
+
 function normalizeHeadingLine(line: string): string {
   const match = line.match(/^\s{0,3}#{1,6}\s+(.+?)\s*$/);
   const heading = match?.[1];
@@ -157,7 +210,8 @@ function normalizeChecklistLine(line: string): string | null {
 
 function normalizeMarkdown(text: string, options: NormalizeMarkdownOptions): string {
   const lines = text.split("\n");
-  const { lines: codeLines, blocks: codeBlocks } = collectCodeLines(text);
+  let codeSource = lines;
+  let code = collectCodeLines(codeSource);
   const output: string[] = [];
   let inQuote = false;
 
@@ -167,7 +221,7 @@ function normalizeMarkdown(text: string, options: NormalizeMarkdownOptions): str
       continue;
     }
 
-    const codeLine = codeLines.get(index);
+    const codeLine = code.lines.get(index);
     if (codeLine) {
       const hasQuoteMarker = line.trimStart().startsWith(">");
       if (codeLine === "block") {
@@ -195,54 +249,50 @@ function normalizeMarkdown(text: string, options: NormalizeMarkdownOptions): str
     }
 
     if (isMathFenceLine(line)) {
-      const expressionLines: string[] = [];
       let closingIndex = -1;
       for (let inner = index + 1; inner < lines.length; inner++) {
-        const innerLine = lines[inner];
-        if (innerLine === undefined) {
-          continue;
-        }
-
-        const codeLine = codeLines.get(inner);
-        if (codeLine === "block") {
-          // A fence opened inside the formula never closes: it cannot hide the
-          // closing delimiter, so the formula still ends at its own `$$`.
-          const block = codeBlocks.get(inner);
-          if (block && !block.closed && isMathFenceLine(innerLine)) {
-            closingIndex = inner;
-            break;
+        const fence = code.fences.get(inner);
+        if (fence) {
+          const recovered = recoverMathFence(codeSource, code, index, fence, indent);
+          if (recovered) {
+            closingIndex = recovered.end;
+            codeSource = recovered.sourceLines;
+            code = recovered.code;
           }
-          expressionLines.push(innerLine);
+          break;
+        }
+
+        // Literal inline and indented code can be part of the formula, but their
+        // `$$` lines cannot close it.
+        if (code.lines.has(inner)) {
           continue;
         }
 
-        if (codeLine) {
-          expressionLines.push(innerLine);
-          continue;
-        }
-
-        if (isMathFenceLine(innerLine)) {
+        const innerLine = lines[inner];
+        if (innerLine !== undefined && isMathFenceLine(innerLine)) {
           closingIndex = inner;
           break;
         }
-        expressionLines.push(innerLine);
       }
 
-      const expression = expressionLines
-        .map((expressionLine) => stripIndent(expressionLine, indent))
-        .join("\n")
-        .trim();
-      if (closingIndex !== -1 && expression) {
-        const emittedLines = expression.split("\n");
-        const fence = "`".repeat(mathFenceLength(emittedLines));
-        output.push(`${indent}${fence}math`);
-        for (const expressionLine of emittedLines) {
-          output.push(expressionLine ? `${indent}${expressionLine}` : "");
+      if (closingIndex !== -1) {
+        const expression = lines
+          .slice(index + 1, closingIndex)
+          .map((expressionLine) => stripIndent(expressionLine, indent))
+          .join("\n")
+          .trim();
+        if (expression) {
+          const emittedLines = expression.split("\n");
+          const fence = "`".repeat(mathFenceLength(emittedLines));
+          output.push(`${indent}${fence}math`);
+          for (const expressionLine of emittedLines) {
+            output.push(expressionLine ? `${indent}${expressionLine}` : "");
+          }
+          output.push(`${indent}${fence}`);
+          index = closingIndex;
+          inQuote = false;
+          continue;
         }
-        output.push(`${indent}${fence}`);
-        index = closingIndex;
-        inQuote = false;
-        continue;
       }
     }
 

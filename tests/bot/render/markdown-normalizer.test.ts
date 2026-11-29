@@ -113,6 +113,7 @@ describe("bot/render/markdown-normalizer", () => {
   it.each([
     ["fenced code", ["```text", "$$", "keep me", "```"]],
     ["indented code", ["    $$", "    keep me"]],
+    ["indented code starting with backticks", ["    ```text", "    $$", "    keep me"]],
     ["inline code", ["`begin", "$$", "end`"]],
   ])("does not close an unmatched math delimiter inside %s", (_name, code) => {
     const input = ["$$", "", ...code, "", "After"].join("\n");
@@ -231,10 +232,76 @@ describe("bot/render/markdown-normalizer", () => {
     ]);
   });
 
+  it("recovers a formula with a slightly indented closing delimiter", () => {
+    const input = ["$$", "```", "x = 1", "  $$", "", "Paragraph after."].join("\n");
+
+    expect(parseTelegramBlocks(input)).toEqual([
+      { type: "math", expression: "```\nx = 1" },
+      { type: "paragraph", inlines: [{ type: "text", text: "Paragraph after." }] },
+    ]);
+  });
+
+  it.each([
+    ["inline code", ["x = 1", "`unit`", "y = 2"]],
+    ["indented code", ["x = 1", "", "    $$", "", "y = 2"]],
+  ])("keeps %s inside the formula without closing it early", (_name, body) => {
+    const input = ["$$", ...body, "$$"].join("\n");
+
+    expect(parseTelegramBlocks(input)).toEqual([{ type: "math", expression: body.join("\n") }]);
+  });
+
   it("does not close a formula on a delimiter inside a closed code block", () => {
     const input = ["$$", "intro", "```", "$$", "```"].join("\n");
 
     expect(normalizeMarkdownForTelegramRendering(input)).toBe(input);
     expect(normalizeMarkdownForTelegramBlockParsing(input)).toBe(input);
+  });
+
+  it("keeps a code block and a formula separate after an unmatched math delimiter", () => {
+    const lines = ["$$", "```js", "const n = 1;", "```", "", "$$", "x = 1", "$$"];
+    const input = lines.join("\n");
+
+    expect(parseTelegramBlocks(input)).toEqual([
+      { type: "paragraph", inlines: [{ type: "text", text: "$$" }] },
+      { type: "code", language: "js", text: "const n = 1;" },
+      { type: "math", expression: "x = 1" },
+    ]);
+  });
+
+  it.each(["", "js"])(
+    "preserves two complete code blocks after an unmatched $$ (%j)",
+    (language) => {
+      const input = ["$$", "```", "$$", "```", "", `\`\`\`${language}`, "const n = 1;", "```"].join(
+        "\n",
+      );
+
+      expect(parseTelegramBlocks(input)).toEqual([
+        { type: "paragraph", inlines: [{ type: "text", text: "$$" }] },
+        { type: "code", language: undefined, text: "$$" },
+        { type: "code", language: language || undefined, text: "const n = 1;" },
+      ]);
+    },
+  );
+
+  it.each(["", "js"])("keeps a later %j code fence separate from a formula", (language) => {
+    const input = [
+      "$$",
+      "```",
+      "x = 1",
+      "$$",
+      "Paragraph after.",
+      `\`\`\`${language}`,
+      "$$y = 2$$",
+      "```",
+      "",
+      "$$z = 3$$",
+    ].join("\n");
+
+    expect(parseTelegramBlocks(input)).toEqual([
+      { type: "math", expression: "```\nx = 1" },
+      { type: "paragraph", inlines: [{ type: "text", text: "Paragraph after." }] },
+      { type: "code", language: language || undefined, text: "$$y = 2$$" },
+      { type: "math", expression: "z = 3" },
+    ]);
   });
 });
