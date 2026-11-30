@@ -1,5 +1,5 @@
 import path from "node:path";
-import type { Root, RootContent, PhrasingContent } from "mdast";
+import type { Definition, Root, RootContent, PhrasingContent } from "mdast";
 import { toString } from "mdast-util-to-string";
 import { unified } from "unified";
 import remarkParse from "remark-parse";
@@ -13,6 +13,11 @@ export interface AssistantFileLink {
   start: number;
   end: number;
   label: string;
+}
+
+export interface AssistantMarkdownSource {
+  text: string;
+  filePaths?: ReadonlySet<string>;
 }
 
 /** Interpret destinations in the server's project, never in the bot's filesystem. */
@@ -36,21 +41,13 @@ export function collectAssistantFileLinks(
   definitionSource = markdown,
 ): AssistantFileLink[] {
   const definitionRoot = processor.parse(definitionSource) as Root;
-  const suffix =
-    definitionSource === markdown
-      ? ""
-      : "\n\n" +
-        definitionRoot.children
-          .filter((node) => node.type === "definition")
-          .map((node) =>
-            definitionSource.slice(node.position?.start.offset, node.position?.end.offset),
-          )
-          .join("\n");
-  const tree = definitionSource === markdown ? definitionRoot : processor.parse(markdown + suffix) as Root;
+  const sourceDefinitions = definitionRoot.children.filter((node) => node.type === "definition");
+  const tree = definitionSource === markdown
+    ? definitionRoot
+    : processor.parse(appendDefinitions(markdown, definitionSource, sourceDefinitions)) as Root;
   const definitions = new Map<string, string>();
-  const definitionTree = definitionRoot;
-  for (const node of definitionTree.children) {
-    if (node.type === "definition" && !definitions.has(node.identifier))
+  for (const node of sourceDefinitions) {
+    if (!definitions.has(node.identifier))
       definitions.set(node.identifier, node.url);
   }
   const links: AssistantFileLink[] = [];
@@ -92,6 +89,70 @@ export function collectAssistantFileLinks(
   };
   visit(tree);
   return links;
+}
+
+function appendDefinitions(markdown: string, source: string, definitions: Definition[]): string {
+  if (!definitions.length) return markdown;
+  const suffix = definitions.map((node) =>
+    source.slice(node.position?.start.offset, node.position?.end.offset),
+  );
+  return `${markdown}\n\n${suffix.join("\n")}`;
+}
+
+export function assistantMarkdownSource(
+  text: string,
+  links: AssistantFileLink[],
+  definitionSource = text,
+): AssistantMarkdownSource {
+  const filePaths = new Set(links.map((link) => link.path));
+  if (filePaths.size && definitionSource !== text) {
+    const tree = processor.parse(definitionSource) as Root;
+    const seen = new Set<string>();
+    const definitions = tree.children.filter((node): node is Definition => {
+      if (node.type !== "definition" || seen.has(node.identifier)) return false;
+      seen.add(node.identifier);
+      const path = normalizeAssistantFilePath(node.url);
+      return path !== undefined && filePaths.has(path);
+    });
+    text = appendDefinitions(text, definitionSource, definitions);
+  }
+  return { text, filePaths };
+}
+
+/** A file label loses its destination only after inline syntax has been recognized. */
+export function projectAssistantFileLabelNodes(
+  tree: Root,
+  source: string,
+  paths: ReadonlySet<string>,
+): void {
+  const definitions = new Map<string, string>();
+  for (const node of tree.children) {
+    if (node.type === "definition" && !definitions.has(node.identifier)) {
+      definitions.set(node.identifier, node.url);
+    }
+  }
+
+  const project = (nodes: PhrasingContent[]): PhrasingContent[] =>
+    nodes.flatMap((node): PhrasingContent[] => {
+      if (node.type === "link" || node.type === "linkReference") {
+        const start = node.position?.start.offset;
+        const url = node.type === "link" ? node.url : definitions.get(node.identifier);
+        const path = url !== undefined && normalizeAssistantFilePath(url);
+        if (start !== undefined && source[start] === "[" && path && paths.has(path)) {
+          return project(node.children);
+        }
+      }
+      return "children" in node ? [{ ...node, children: project(node.children) }] : [node];
+    });
+
+  const visit = (node: Root | RootContent | PhrasingContent): void => {
+    if (node.type === "paragraph" || node.type === "heading" || node.type === "tableCell") {
+      node.children = project(node.children);
+    } else if ("children" in node) {
+      for (const child of node.children) visit(child);
+    }
+  };
+  visit(tree);
 }
 
 export function projectAssistantFileLabels(

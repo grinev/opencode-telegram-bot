@@ -10,7 +10,7 @@ interface FinalizeAssistantResponseOptions {
   messageText: string;
   responseStreamer?: Pick<ResponseStreamer, "complete"> | undefined;
   flushPendingServiceMessages: () => Promise<void>;
-  prepareStreamingPayload: (messageText: string) => StreamingMessagePayload | null;
+  prepareStreamingPayload: (messageText: string, images?: boolean) => StreamingMessagePayload | null;
   renderFinalParts: (messageText: string) => TelegramRenderedPart[];
   getReplyKeyboard: () => unknown;
   notifyFirstFinalPart?: boolean;
@@ -63,7 +63,7 @@ export async function finalizeAssistantResponse({
     let preparedStreamPayload = prepareStreamingPayload(messageText);
     if (strictFinalPayload || preparedStreamPayload?.parts.some(hasDeferredImages)) {
       finalParts = renderFinalParts(messageText);
-      preparedStreamPayload = prepareStreamingPayload(omitMarkdownImages(messageText));
+      preparedStreamPayload = prepareStreamingPayload(omitMarkdownImages(messageText), false);
     }
     if (preparedStreamPayload) {
       preparedStreamPayload.sendOptions = streamSendOptions;

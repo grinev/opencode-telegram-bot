@@ -1,5 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { parseTelegramBlocks } from "../../../src/bot/render/block-parser.js";
+import {
+  parseAssistantTelegramBlocks,
+  parseTelegramBlocks,
+} from "../../../src/bot/render/block-parser.js";
 
 describe("bot/render/block-parser", () => {
   it("parses paragraphs with inline formatting", () => {
@@ -324,6 +327,95 @@ describe("bot/render/block-parser", () => {
   it("keeps ordinary fenced code as code", () => {
     expect(parseTelegramBlocks(["```ts", "const a = 1;", "```"].join("\n"))).toEqual([
       { type: "code", language: "ts", text: "const a = 1;" },
+    ]);
+  });
+
+  it("preserves LaTeX source and allows Markdown-looking content entirely inside a formula", () => {
+    const markdown = String.raw`**Use $\{a*b*c\}$** and ==then $x^2$==.`;
+
+    expect(parseAssistantTelegramBlocks(markdown, false)).toEqual([
+      {
+        type: "paragraph",
+        inlines: [
+          { type: "bold", children: [
+            { type: "text", text: "Use " },
+            { type: "math", expression: String.raw`\{a*b*c\}` },
+          ] },
+          { type: "text", text: " and " },
+          { type: "marked", children: [
+            { type: "text", text: "then " },
+            { type: "math", expression: "x^2" },
+          ] },
+          { type: "text", text: "." },
+        ],
+      },
+    ]);
+  });
+
+  it.each([
+    "$5 and $10",
+    "$HOME/$USER",
+    "a$x$b",
+    "$x$𐐀",
+    "$x$9",
+    "$x$_suffix",
+    "$x + y",
+    "$ x$",
+    "$x $",
+    "$x\ny$",
+    "keep $$x$$ in text",
+    "```text\n$x$\n```",
+    "`$x$` and code <kbd>$y$</kbd>",
+    "| Label |\n| --- |\n| $x$ |",
+    String.raw`\$x$`,
+    String.raw`$x\$.`,
+    "&#36;x$dollar",
+    "$x&dollar;",
+    "**$x** + y$",
+    "==$x== + y$",
+    "Use <b>$x</b> + y$",
+    "__$x$__",
+  ])("keeps existing presentation for %s", (markdown) => {
+    expect(parseAssistantTelegramBlocks(markdown, false)).toEqual(parseTelegramBlocks(markdown));
+  });
+
+  it("uses only literal unescaped source dollars, with even-backslash escape parity", () => {
+    const markdown = String.raw`\\$x$.`;
+    expect(parseAssistantTelegramBlocks(markdown, false)).toEqual([
+      {
+        type: "paragraph",
+        inlines: [
+          { type: "text", text: "\\" },
+          { type: "math", expression: "x" },
+          { type: "text", text: "." },
+        ],
+      },
+    ]);
+  });
+
+  it("preserves destinations and formats only authored labels and surrounding prose", () => {
+    const markup = "[label $x$](https://example.test/$y$)next http&#58;//example.test/$z$ and $w$.";
+
+    expect(parseAssistantTelegramBlocks(markup, false)).toEqual([
+      {
+        type: "paragraph",
+        inlines: [
+          {
+            type: "link",
+            text: [{ type: "text", text: "label " }, { type: "math", expression: "x" }],
+            url: "https://example.test/$y$",
+          },
+          { type: "text", text: "next " },
+          {
+            type: "link",
+            text: [{ type: "text", text: "http://example.test/$z$" }],
+            url: "http://example.test/$z$",
+          },
+          { type: "text", text: " and " },
+          { type: "math", expression: "w" },
+          { type: "text", text: "." },
+        ],
+      },
     ]);
   });
 });

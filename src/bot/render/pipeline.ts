@@ -1,4 +1,5 @@
-import { parseTelegramBlocks } from "./block-parser.js";
+import { parseAssistantTelegramBlocks, parseTelegramBlocks } from "./block-parser.js";
+import type { AssistantMarkdownSource } from "./assistant-file-links.js";
 import { toBlockPlainText } from "./block-plain-text.js";
 import { splitOversizeTelegramBlocks, type BlockSplitLimits } from "./block-splitter.js";
 import { chunkTelegramRenderedBlocks, type TelegramChunkerOptions } from "./chunker.js";
@@ -24,17 +25,22 @@ export function toRenderedBlocks(
 export function renderTelegramBlocks(
   markdown: string,
   limits?: Partial<BlockSplitLimits>,
+  assistantSource?: AssistantMarkdownSource,
 ): TelegramRenderedBlock[] {
-  return toRenderedBlocks(parseTelegramBlocks(markdown), limits);
+  const blocks = assistantSource
+    ? parseAssistantTelegramBlocks(markdown, false, assistantSource)
+    : parseTelegramBlocks(markdown);
+  return toRenderedBlocks(blocks, limits);
 }
 
 export function renderTelegramParts(
   markdown: string,
   options?: TelegramChunkerOptions,
   images = false,
+  assistantSource?: AssistantMarkdownSource,
 ): TelegramRenderedPart[] {
-  return chunkTelegramRenderedBlocks(
-    toRenderedBlocks(parseTelegramBlocks(markdown, images), options),
-    options,
-  );
+  const blocks = assistantSource
+    ? parseAssistantTelegramBlocks(markdown, images, assistantSource)
+    : parseTelegramBlocks(markdown, images);
+  return chunkTelegramRenderedBlocks(toRenderedBlocks(blocks, options), options);
 }

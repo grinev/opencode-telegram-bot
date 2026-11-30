@@ -869,6 +869,7 @@ async function sendSessionPickTranscript(
     prepared.text,
     directory,
     () => getCurrentSession()?.id === sessionId,
+    prepared.markdown,
   );
   for (const part of parts) {
     await waitForSessionPickSend();
@@ -972,6 +973,7 @@ async function sendLatestAssistantResponse(
     prepared.text,
     directory,
     () => getCurrentSession()?.id === sessionId,
+    prepared.markdown,
   );
   for (const part of parts) {
     await sendRenderedBotPart({

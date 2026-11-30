@@ -1,5 +1,9 @@
-import type { RichBlockTableCell, RichText } from "grammy/types";
-import { buildAlignedTableText, toBlockPlainText } from "./block-plain-text.js";
+import type { RichBlockTableCell, RichText, RichTextMathematicalExpression } from "grammy/types";
+import {
+  buildAlignedTableText,
+  plainListItemMarker,
+  toBlockPlainText,
+} from "./block-plain-text.js";
 import { getImageDescriptor, imageDescriptorMedia } from "./image-descriptor.js";
 import { t } from "../../i18n/index.js";
 import type {
@@ -22,6 +26,9 @@ function toRichTextNodes(nodes: InlineNode[]): RichText[] {
         if (node.text) {
           result.push(node.text);
         }
+        break;
+      case "math":
+        result.push({ type: "mathematical_expression", expression: node.expression });
         break;
       case "bold":
         result.push({ type: "bold", text: toRichText(node.children) });
@@ -50,9 +57,17 @@ function toRichTextNodes(nodes: InlineNode[]): RichText[] {
       case "code":
         result.push({ type: "code", text: node.text });
         break;
-      case "link":
-        result.push({ type: "url", text: toRichText(node.text), url: node.url });
+      case "link": {
+        const label = toRichText(node.text);
+        // Telegram drops URLs around labels made only of math. Keep a
+        // zero-width text run inside the link, without changing its label.
+        const text =
+          richTextHasInlineMath(label) && !richTextHasNonWhitespace(label)
+            ? ["\u2060", ...(Array.isArray(label) ? label : [label])]
+            : label;
+        result.push({ type: "url", text, url: node.url });
         break;
+      }
       default: {
         const exhaustiveCheck: never = node;
         throw new Error(`Unsupported inline node: ${JSON.stringify(exhaustiveCheck)}`);
@@ -83,10 +98,44 @@ function taskMarker(checked: boolean | undefined): string {
   return checked ? "✅ " : "🔲 ";
 }
 
+type FlatRichText = string | RichTextMathematicalExpression;
+
+function flatInlineNodes(nodes: InlineNode[]): FlatRichText[] {
+  return nodes.flatMap((node): FlatRichText[] => {
+    if ("children" in node) return flatInlineNodes(node.children);
+    if (node.type === "link") return flatInlineNodes(node.text);
+    if (node.type === "math") {
+      return [{ type: "mathematical_expression", expression: node.expression }];
+    }
+    return node.text ? [node.text] : [];
+  });
+}
+
+function indentTextNodes(nodes: FlatRichText[], indent: string): FlatRichText[] {
+  return nodes.map((node) => (typeof node === "string" ? node.replaceAll("\n", `\n${indent}`) : node));
+}
+
+/** Keep nested text-only lists indented as before, with formulas as inline nodes. */
+function flatListNodes(block: Extract<TelegramBlock, { type: "list" }>): FlatRichText[] {
+  return block.items.flatMap((item, index) => {
+    const body = item.blocks.flatMap((inner) => {
+      const nodes =
+        inner.type === "paragraph"
+          ? flatInlineNodes(inner.inlines)
+          : inner.type === "list" ? flatListNodes(inner) : [toBlockPlainText(inner)];
+      return nodes.length ? ["\n", ...nodes] : [];
+    });
+    const marker = plainListItemMarker(item, index, block.ordered, block.start ?? 1);
+    return [
+      index ? `\n${marker}` : marker,
+      ...indentTextNodes(body.slice(1), " ".repeat(marker.length)),
+    ];
+  });
+}
+
 /**
  * Inline content of an item, for the text form of a list. Only a leading
- * paragraph keeps its formatting; anything else an item holds (a nested list,
- * code, a quote) is appended as indented plain text.
+ * paragraph keeps all its formatting; indented nested lists keep inline math.
  */
 function toTextItemNodes(item: TelegramListItem, indent: string): RichText[] {
   const [first, ...rest] = item.blocks;
@@ -96,6 +145,13 @@ function toTextItemNodes(item: TelegramListItem, indent: string): RichText[] {
   const nodes: RichText[] = [...toRichTextNodes(leadingInlines)];
 
   for (const block of trailingBlocks) {
+    if (block.type === "list" && staysInsideItem(block)) {
+      const nested = flatListNodes(block);
+      if (nested.some((node) => typeof node !== "string")) {
+        nodes.push(`\n${indent}`, ...indentTextNodes(nested, indent));
+        continue;
+      }
+    }
     const text = toBlockPlainText(block);
     if (!text) {
       continue;
@@ -299,6 +355,32 @@ export function countRichMedia(block: TelegramRichBlock): number {
     return block.blocks.reduce((sum, inner) => sum + countRichMedia(inner), 0);
   }
   return 0;
+}
+
+function richTextHasInlineMath(text: RichText): boolean {
+  if (typeof text === "string") return false;
+  if (Array.isArray(text)) return text.some(richTextHasInlineMath);
+  return text.type === "mathematical_expression" || ("text" in text && richTextHasInlineMath(text.text));
+}
+
+function richTextHasNonWhitespace(text: RichText): boolean {
+  if (typeof text === "string") return /\S/u.test(text);
+  if (Array.isArray(text)) return text.some(richTextHasNonWhitespace);
+  return "text" in text && richTextHasNonWhitespace(text.text);
+}
+
+export function richBlockHasInlineMath(block: TelegramRichBlock): boolean {
+  switch (block.type) {
+    case "paragraph":
+    case "heading":
+      return richTextHasInlineMath(block.text);
+    case "list":
+      return block.items.some((item) => item.blocks.some(richBlockHasInlineMath));
+    case "blockquote":
+      return block.blocks.some(richBlockHasInlineMath);
+    default:
+      return false;
+  }
 }
 
 export function createParagraphBlock(text: string): TelegramRichBlock {

@@ -213,12 +213,14 @@ export function keepAssistantDraftsBeforePrompt(
           },
           // The prompt flushes tool output itself before showing up.
           flushPendingServiceMessages: async () => {},
-          prepareStreamingPayload: prepareAssistantFinalStreamingPayload,
+          prepareStreamingPayload: (partText, images) =>
+            prepareAssistantFinalStreamingPayload(partText, prepared.markdown, images),
           renderFinalParts: (partText) =>
             renderAssistantFinalPartsSafe(
               partText,
               getCurrentSession()?.id === sessionId ? getCurrentSession()?.directory : undefined,
               () => policy.isForegroundSession(sessionId),
+              prepared.markdown,
             ),
           getReplyKeyboard: () => getReplyKeyboard(deps),
           sendRenderedPart: async (part, options) => {
@@ -563,12 +565,14 @@ export function registerAssistantResponseHandlers(deps: AssistantResponseDeps): 
               runtime.toolCallStreamer.breakSession(sessionId, "assistant_message_completed"),
             ]).then(() => undefined);
           },
-          prepareStreamingPayload: prepareAssistantFinalStreamingPayload,
+          prepareStreamingPayload: (text, images) =>
+            prepareAssistantFinalStreamingPayload(text, prepared.markdown, images),
           renderFinalParts: (text) =>
             renderAssistantFinalPartsSafe(
               text,
               getCurrentSession()?.id === sessionId ? getCurrentSession()?.directory : undefined,
               () => policy.isForegroundSession(sessionId),
+              prepared.markdown,
             ),
           getReplyKeyboard: () => getReplyKeyboard(deps),
           notifyFirstFinalPart: assistantResponseMode !== "edit" && !getShowAssistantRunFooter(),

@@ -204,6 +204,7 @@ async function sendLatestAssistantResponse(
     prepared.text,
     directory,
     () => getCurrentSession()?.id === sessionId,
+    prepared.markdown,
   );
   for (const part of parts) {
     await sendRenderedBotPart({

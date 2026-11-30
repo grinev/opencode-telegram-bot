@@ -62,10 +62,10 @@ describe("bot/messages/assistant-rendering", () => {
   it("uses plain parts only for assistant final delivery in raw mode", async () => {
     const { module, debug } = await loadAssistantRendering("raw");
 
-    expect(module.renderAssistantFinalPartsSafe("hello **raw**")).toEqual([
+    expect(module.renderAssistantFinalPartsSafe("hello **raw** $x$")).toEqual([
       {
         blocks: [],
-        fallbackText: "hello **raw**",
+        fallbackText: "hello **raw** $x$",
         source: "plain",
       },
     ]);
@@ -126,6 +126,32 @@ describe("bot/messages/assistant-rendering", () => {
     expect(defined(payload?.parts[0]).blocks).toEqual([
       { type: "heading", text: "Done", size: 2 },
       { type: "paragraph", text: "| unfinished |" },
+    ]);
+  });
+
+  it("renders math only in completed paragraphs of a preview, without recognizing pairs across hidden images", async () => {
+    const { module } = await loadAssistantRendering("markdown");
+    const text = "## Done $x$\n\nliteral $a ![](a.png) b$\n\nStill writing $y$";
+    const payload = module.prepareAssistantStreamingPayload(text);
+
+    expect(defined(payload?.parts[0]).blocks).toEqual([
+      { type: "heading", text: ["Done ", { type: "mathematical_expression", expression: "x" }], size: 2 },
+      { type: "paragraph", text: "literal $a  b$" },
+      { type: "paragraph", text: "Still writing $y$" },
+    ]);
+    expect(module.renderAssistantFinalPartsSafe(text)[0]?.blocks.at(-1)).toEqual({
+      type: "paragraph",
+      text: ["Still writing ", { type: "mathematical_expression", expression: "y" }],
+    });
+  });
+
+  it("does not reintroduce photos when preparing the upload-free final stream payload", async () => {
+    const { module } = await loadAssistantRendering("markdown");
+    const text = "Before $x$. ![](a.png)";
+    const payload = module.prepareAssistantFinalStreamingPayload("Before $x$. ", { text }, false);
+
+    expect(defined(payload?.parts[0]).blocks).toEqual([
+      { type: "paragraph", text: ["Before ", { type: "mathematical_expression", expression: "x" }, ". "] },
     ]);
   });
 

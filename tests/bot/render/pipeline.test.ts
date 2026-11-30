@@ -197,6 +197,80 @@ describe("bot/render/pipeline", () => {
     ]);
   });
 
+  it("renders inline and display formulas separately and retains the inline source in fallback", () => {
+    const markdown = String.raw`The moment $h = r^2\dot\theta$ is conserved.` + "\n\n$$y^2$$";
+    expect(renderTelegramBlocks(markdown, undefined, { text: markdown })).toEqual([
+      {
+        block: {
+          type: "paragraph",
+          text: [
+            "The moment ",
+            { type: "mathematical_expression", expression: String.raw`h = r^2\dot\theta` },
+            " is conserved.",
+          ],
+        },
+        plainText: String.raw`The moment $h = r^2\dot\theta$ is conserved.`,
+      },
+      { block: { type: "mathematical_expression", expression: "y^2" }, plainText: "y^2" },
+    ]);
+  });
+
+  it("keeps math inside a quote and an indented numbered sublist", () => {
+    const markdown = ["> 😀 given $w$.", "", "1. outer", "   1. **inner** $x_i$", "2. next"].join(
+      "\r\n",
+    );
+    expect(renderTelegramBlocks(markdown, undefined, { text: markdown })).toEqual([
+      {
+        block: {
+          type: "blockquote",
+          blocks: [
+            {
+              type: "paragraph",
+              text: ["😀 given ", { type: "mathematical_expression", expression: "w" }, "."],
+            },
+          ],
+        },
+        plainText: "> 😀 given $w$.",
+      },
+      {
+        block: {
+          type: "paragraph",
+          text: [
+            "1. ", "outer", "\n   ", "1. ", "inner", " ",
+            { type: "mathematical_expression", expression: "x_i" },
+            "\n2. ", "next",
+          ],
+        },
+        plainText: "1. outer\n   1. inner $x_i$\n2. next",
+      },
+    ]);
+  });
+
+  it("keeps an entirely mathematical link label clickable without changing its fallback text", () => {
+    const markdown = "[$x^2$](https://example.test) and [the $y^2$ label](https://example.test)";
+    expect(renderTelegramBlocks(markdown, undefined, { text: markdown })).toEqual([
+      {
+        block: {
+          type: "paragraph",
+          text: [
+            {
+              type: "url",
+              text: ["\u2060", { type: "mathematical_expression", expression: "x^2" }],
+              url: "https://example.test",
+            },
+            " and ",
+            {
+              type: "url",
+              text: ["the ", { type: "mathematical_expression", expression: "y^2" }, " label"],
+              url: "https://example.test",
+            },
+          ],
+        },
+        plainText: "$x^2$ and the $y^2$ label",
+      },
+    ]);
+  });
+
   it("keeps nested fence examples literal while rendering a following formula", () => {
     const code = ["```math", "$$x^2$$", "```"].join("\n");
     const markdown = ["````markdown", code, "````", "", "$$y^2$$"].join("\n");

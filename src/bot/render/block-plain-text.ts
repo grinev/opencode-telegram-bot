@@ -9,6 +9,9 @@ export function extractInlinePlainText(nodes: InlineNode[]): string {
       case "text":
         result += node.text;
         break;
+      case "math":
+        result += `$${node.expression}$`;
+        break;
       case "bold":
       case "italic":
       case "strike":
@@ -57,7 +60,7 @@ export function buildAlignedTableText(rows: string[][]): string {
   return [formattedRows[0], divider, ...formattedRows.slice(1)].join("\n");
 }
 
-function buildListItemText(
+export function plainListItemMarker(
   item: TelegramListItem,
   index: number,
   ordered: boolean,
@@ -65,7 +68,16 @@ function buildListItemText(
 ): string {
   // A task item states its state in the marker; a bullet in front reads as a second one.
   const taskPrefix = item.checked === true ? "✅ " : item.checked === false ? "🔲 " : "";
-  const marker = ordered ? `${start + index}. ${taskPrefix}` : taskPrefix || "- ";
+  return ordered ? `${start + index}. ${taskPrefix}` : taskPrefix || "- ";
+}
+
+function buildListItemText(
+  item: TelegramListItem,
+  index: number,
+  ordered: boolean,
+  start: number,
+): string {
+  const marker = plainListItemMarker(item, index, ordered, start);
   const continuationPrefix = " ".repeat(marker.length);
   const body = item.blocks.map(toBlockPlainText).filter(Boolean).join("\n");
 

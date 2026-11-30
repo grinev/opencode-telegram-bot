@@ -9,10 +9,10 @@ import {
   sendBotText,
   sendRenderedBotPart,
 } from "./telegram-text.js";
-import { hasMarkdownImages } from "../render/block-parser.js";
+import { hasMarkdownImages, parseAssistantTelegramBlocks } from "../render/block-parser.js";
 import { toRenderedBlocks } from "../render/pipeline.js";
 import { chunkTelegramRenderedBlocks } from "../render/chunker.js";
-import { parseTelegramBlocks } from "../render/block-parser.js";
+import { richBlockHasInlineMath } from "../render/rich-blocks.js";
 import { logger } from "../../utils/logger.js";
 import { telegramOutageNoticeService } from "../../app/services/telegram-outage-notice-service.js";
 import {
@@ -86,10 +86,6 @@ export function createScheduledTaskDeliverySender(
         delivery.projectDirectory,
       );
       const resultDelivery = { ...delivery, resultText: prepared.text };
-      const messageParts =
-        delivery.status === "success"
-          ? buildScheduledTaskSuccessMessageParts(resultDelivery)
-          : [{ text: delivery.notificationText, carriesResult: false }];
       const format = delivery.status === "success" ? getScheduledTaskDeliveryFormat() : "raw";
       const suppressResultNotification =
         delivery.status === "success" && Boolean(delivery.footerText);
@@ -101,20 +97,27 @@ export function createScheduledTaskDeliverySender(
       const partOptions =
         "options" in resultDeliveryOptions ? resultDeliveryOptions.options : undefined;
 
-      if (
+      const formattedResult =
         delivery.status === "success" &&
         config.bot.messageFormatMode === "markdown" &&
-        delivery.resultText &&
-        (hasMarkdownImages(delivery.resultText) || prepared.documents.length > 0)
-      ) {
-        // Keep the task header literal, not interpreted as agent Markdown.
-        const blocks = toRenderedBlocks([
-          { type: "plain", text: delivery.notificationText },
-          ...parseTelegramBlocks(prepared.text, true),
-        ]);
-        const parts = chunkTelegramRenderedBlocks(blocks);
+        delivery.resultText;
+      const hasAttachments = Boolean(
+        formattedResult && (hasMarkdownImages(formattedResult) || prepared.documents.length > 0),
+      );
+      const resultBlocks =
+        formattedResult && (hasAttachments || formattedResult.includes("$"))
+          ? toRenderedBlocks(parseAssistantTelegramBlocks(prepared.text, true, prepared.markdown))
+          : [];
+      const mathOnlyPromotion =
+        !hasAttachments && resultBlocks.some(({ block }) => richBlockHasInlineMath(block));
+
+      if (hasAttachments || mathOnlyPromotion) {
+        // The header is literal and separate from the parsed assistant result.
+        const header = toRenderedBlocks([{ type: "plain", text: delivery.notificationText }]);
+        const parts = chunkTelegramRenderedBlocks([...header, ...resultBlocks]);
         try {
           for (const part of parts) {
+            const hasResult = part.blocks.some((block) => header.every((entry) => entry.block !== block));
             await sendRenderedBotPart({
               api,
               chatId,
@@ -122,20 +125,26 @@ export function createScheduledTaskDeliverySender(
                 ...part,
                 ...(delivery.projectDirectory ? { imageDirectory: delivery.projectDirectory } : {}),
               },
-              options: partOptions,
+              options:
+                mathOnlyPromotion && hasResult
+                  ? { ...partOptions, ...AGENT_TEXT_LINK_PREVIEW_OPTIONS }
+                  : partOptions,
             });
           }
         } catch (error) {
-          // The runtime queue must not replay a partially or ambiguously sent
-          // image result. The normal outage notice reports the lost reply.
-          logger.error("[ScheduledTaskDelivery] Image result delivery failed", {
+          // Replaying a partially or ambiguously sent rich result can duplicate it.
+          logger.error("[ScheduledTaskDelivery] Rich result delivery failed", {
             taskId: delivery.taskId,
             error,
           });
           telegramOutageNoticeService.markAssistantReplyUndelivered();
           return true;
         }
-      } else
+      } else {
+        const messageParts =
+          delivery.status === "success"
+            ? buildScheduledTaskSuccessMessageParts(resultDelivery)
+            : [{ text: delivery.notificationText, carriesResult: false }];
         for (const part of messageParts) {
           await sendBotText({
             api,
@@ -147,6 +156,7 @@ export function createScheduledTaskDeliverySender(
               : partOptions,
           });
         }
+      }
       await deliverAssistantDocuments(prepared, api, chatId, partOptions);
 
       if (delivery.status === "success" && delivery.footerText) {

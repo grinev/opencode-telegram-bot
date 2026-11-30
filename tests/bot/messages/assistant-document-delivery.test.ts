@@ -18,6 +18,7 @@ import {
   prepareAssistantDocuments,
   deliverAssistantDocuments,
 } from "../../../src/bot/messages/assistant-document-delivery.js";
+import { renderAssistantFinalPartsSafe } from "../../../src/bot/messages/assistant-rendering.js";
 
 describe("assistant document delivery", () => {
   beforeEach(() => {
@@ -58,6 +59,20 @@ describe("assistant document delivery", () => {
       ["/remote/p", "dir/original.zip"],
       ["/remote/p", "empty.txt"],
     ]);
+  });
+
+  it("renders math in unlinked file labels without joining the adjacent prose or changing captions", async () => {
+    const text = "[$x$][report]next, $y [label](report.pdf) z$.";
+    const prepared = await prepareAssistantDocuments(text, "/p", undefined, `${text}\n\n[report]: report.pdf`);
+    const [part] = renderAssistantFinalPartsSafe(prepared.text, "/p", undefined, prepared.markdown);
+    const api = { sendDocument: vi.fn().mockResolvedValue({}), sendMessage: vi.fn() };
+    await deliverAssistantDocuments(prepared, api, 7);
+
+    expect(part?.blocks).toEqual([
+      { type: "paragraph", text: [{ type: "mathematical_expression", expression: "x" }, "next, $y label z$."] },
+    ]);
+    expect(part?.fallbackText).toBe("$x$next, $y label z$.");
+    expect(api.sendDocument.mock.calls.map((call) => call[2].caption)).toEqual(["$x$", "label"]);
   });
 
   it("localizes independent failures in position, without previews or aborting later uploads", async () => {

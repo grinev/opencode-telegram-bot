@@ -62,6 +62,7 @@ export type TelegramBlock =
 
 export type InlineNode =
   | { type: "text"; text: string }
+  | { type: "math"; expression: string }
   | { type: "bold"; children: InlineNode[] }
   | { type: "italic"; children: InlineNode[] }
   | { type: "strike"; children: InlineNode[] }

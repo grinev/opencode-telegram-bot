@@ -5,7 +5,13 @@ import { renderTelegramBlocks, renderTelegramParts, toRenderedBlocks } from "../
 import type { TelegramRenderedBlock, TelegramRenderedPart } from "../render/types.js";
 import type { StreamingMessagePayload } from "../streaming/response-streamer.js";
 import { omitMarkdownImages } from "../render/block-parser.js";
-import { projectAssistantFileLabels } from "../render/assistant-file-links.js";
+import {
+  assistantMarkdownSource,
+  collectAssistantFileLinks,
+  projectAssistantFileLabels,
+  type AssistantMarkdownSource,
+} from "../render/assistant-file-links.js";
+import { richBlockHasInlineMath } from "../render/rich-blocks.js";
 
 export function createPlainRenderedParts(text: string): TelegramRenderedPart[] {
   return chunkPlainText(text);
@@ -15,13 +21,16 @@ function useAssistantEntitiesFormat(): boolean {
   return config.bot.messageFormatMode === "markdown";
 }
 
-function renderAssistantBlocksSafe(text: string): TelegramRenderedBlock[] {
+function renderAssistantBlocksSafe(
+  text: string,
+  source?: AssistantMarkdownSource,
+): TelegramRenderedBlock[] {
   if (!text) {
     return [];
   }
 
   try {
-    return renderTelegramBlocks(text);
+    return renderTelegramBlocks(text, undefined, source);
   } catch (error) {
     logger.warn(
       "[AssistantRender] Block rendering failed, falling back to plain streaming block",
@@ -35,6 +44,8 @@ export function renderAssistantFinalPartsSafe(
   text: string,
   imageDirectory?: string,
   canDeliver?: () => boolean,
+  source: AssistantMarkdownSource = { text },
+  images = true,
 ): TelegramRenderedPart[] {
   if (!text) {
     return [];
@@ -53,7 +64,7 @@ export function renderAssistantFinalPartsSafe(
   }
 
   try {
-    const parts = renderTelegramParts(text, undefined, true).map((part) => ({
+    const parts = renderTelegramParts(text, undefined, images, source).map((part) => ({
       ...part,
       ...(imageDirectory ? { imageDirectory } : {}),
       ...(canDeliver ? { canDeliver } : {}),
@@ -95,20 +106,37 @@ function getStableStreamingBoundary(messageText: string): number {
  * until its block is finished.
  */
 export function buildStreamingBlocks(messageText: string): TelegramRenderedBlock[] {
-  messageText = projectAssistantFileLabels(omitMarkdownImages(messageText));
-  const stableBoundary = getStableStreamingBoundary(messageText);
-  const blocks: TelegramRenderedBlock[] = [];
-
-  if (stableBoundary > 0) {
-    blocks.push(...renderAssistantBlocksSafe(messageText.slice(0, stableBoundary)));
+  const originalBoundary = getStableStreamingBoundary(messageText);
+  const prefix = messageText.slice(0, originalBoundary);
+  if (prefix.includes("$")) {
+    const links = collectAssistantFileLinks(prefix, messageText);
+    const source = assistantMarkdownSource(prefix, links, messageText);
+    const projectedPrefix = projectStreamingText(prefix, messageText);
+    const formattedPrefix = renderAssistantBlocksSafe(projectedPrefix, source);
+    if (formattedPrefix.some(({ block }) => richBlockHasInlineMath(block))) {
+      const tail = projectStreamingText(messageText.slice(originalBoundary), messageText);
+      return [...formattedPrefix, ...literalStreamingTail(tail)];
+    }
   }
 
-  const unstableTail = stableBoundary > 0 ? messageText.slice(stableBoundary) : messageText;
-  if (unstableTail) {
-    blocks.push(...toRenderedBlocks([{ type: "plain", text: unstableTail }]));
-  }
+  const projected = projectAssistantFileLabels(omitMarkdownImages(messageText));
+  const stableBoundary = getStableStreamingBoundary(projected);
+  return [
+    ...renderAssistantBlocksSafe(projected.slice(0, stableBoundary)),
+    ...literalStreamingTail(projected.slice(stableBoundary)),
+  ];
+}
 
-  return blocks;
+function projectStreamingText(text: string, definitionSource: string): string {
+  const withoutImages = omitMarkdownImages(text);
+  return projectAssistantFileLabels(
+    withoutImages,
+    collectAssistantFileLinks(withoutImages, definitionSource),
+  );
+}
+
+function literalStreamingTail(text: string): TelegramRenderedBlock[] {
+  return text ? toRenderedBlocks([{ type: "plain", text }]) : [];
 }
 
 export function prepareAssistantStreamingPayload(
@@ -144,7 +172,9 @@ export function prepareAssistantStreamingPayload(
 
 export function prepareAssistantFinalStreamingPayload(
   messageText: string,
+  source?: AssistantMarkdownSource,
+  images = true,
 ): StreamingMessagePayload | null {
-  const parts = renderAssistantFinalPartsSafe(messageText);
+  const parts = renderAssistantFinalPartsSafe(messageText, undefined, undefined, source, images);
   return parts.length > 0 ? { parts } : null;
 }

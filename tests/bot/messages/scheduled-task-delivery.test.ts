@@ -89,7 +89,7 @@ describe("bot/messages/scheduled-task-delivery", () => {
         777,
       ).send(
         createDelivery({
-          resultText: "[report](report.bin)",
+          resultText: "[report $x$](report.bin)",
           projectDirectory: "/p",
           footerText: "Build",
         }),
@@ -97,7 +97,13 @@ describe("bot/messages/scheduled-task-delivery", () => {
       expect(order).toEqual(["text", "document", "footer"]);
       expect((sendDocument.mock.calls[0] as unknown[] | undefined)?.[2]).toMatchObject({
         disable_notification: true,
-        caption: "report",
+        caption: "report $x$",
+      });
+      expect((sendRichMessage.mock.calls[0] as unknown[] | undefined)?.[1]).toMatchObject({
+        blocks: [
+          { type: "paragraph" },
+          { type: "paragraph", text: ["report ", { type: "mathematical_expression", expression: "x" }] },
+        ],
       });
       expect(mocked.readDocument).toHaveBeenCalledWith("/p", "report.bin", "unknown");
     },
@@ -140,6 +146,46 @@ describe("bot/messages/scheduled-task-delivery", () => {
     expect(sendMessage).not.toHaveBeenCalled();
   });
 
+  it("promotes an attachment-free result with inline math, preserving the header and footer", async () => {
+    const sendRichMessage = vi.fn().mockResolvedValue({ message_id: 1 });
+    const sendMessage = vi.fn().mockResolvedValue({ message_id: 2 });
+    await createScheduledTaskDeliverySender({ sendMessage, sendRichMessage, sendDocument: vi.fn() }, 777).send(
+      createDelivery({ notificationText: "Task $literal$", resultText: "Formula: $x^2$.", footerText: "Build" }),
+    );
+
+    expect(sendRichMessage).toHaveBeenCalledExactlyOnceWith(
+      777,
+      { blocks: [
+        { type: "paragraph", text: "Task $literal$" },
+        { type: "paragraph", text: ["Formula: ", { type: "mathematical_expression", expression: "x^2" }, "."] },
+      ] },
+      { disable_notification: true },
+    );
+    expect(sendMessage).toHaveBeenCalledExactlyOnceWith(777, "Build", undefined);
+  });
+
+  it("keeps formula text and previews when Telegram rejects the promoted Rich Message", async () => {
+    const sendRichMessage = vi.fn().mockRejectedValue(Object.assign(new Error("Bad Request"), { error_code: 400 }));
+    const sendMessage = vi.fn().mockResolvedValue({ message_id: 2 });
+    await createScheduledTaskDeliverySender({ sendMessage, sendRichMessage, sendDocument: vi.fn() }, 777).send(
+      createDelivery({ notificationText: "Task", resultText: "Formula: $x^2$. https://example.com" }),
+    );
+    expect(sendMessage).toHaveBeenCalledExactlyOnceWith(777, "Task\n\nFormula: $x^2$. https://example.com", agentPreview);
+  });
+
+  it.each(["$5 and $10", "`$x$`", "$$x^2$$", "| Formula |\n| --- |\n| $x$ |"])(
+    "leaves a result without inline math on the legacy route: %s",
+    async (resultText) => {
+      const sendRichMessage = vi.fn();
+      const sendMessage = vi.fn().mockResolvedValue({ message_id: 1 });
+      await createScheduledTaskDeliverySender({ sendMessage, sendRichMessage, sendDocument: vi.fn() }, 777).send(
+        createDelivery({ notificationText: "Task $x$", resultText }),
+      );
+      expect(sendRichMessage).not.toHaveBeenCalled();
+      expect(sendMessage).toHaveBeenCalledWith(777, expect.any(String), { parse_mode: "MarkdownV2", ...agentPreview });
+    },
+  );
+
   it("consumes an ambiguously attempted rich result rather than asking the runtime queue to resend it", async () => {
     const sendRichMessage = vi.fn().mockRejectedValue(new Error("connection reset"));
     const sender = createScheduledTaskDeliverySender(
@@ -173,6 +219,12 @@ describe("bot/messages/scheduled-task-delivery", () => {
     for (const call of calls) {
       expect(call.options).toMatchObject(agentPreview);
     }
+  });
+
+  it("keeps inline math literal in raw scheduled results", async () => {
+    config.bot.messageFormatMode = "raw";
+    expect(await sendAndCollect(createDelivery({ notificationText: "Task", resultText: "Raw $x$." })))
+      .toEqual([{ text: "Task\n\nRaw $x$.", options: agentPreview }]);
   });
 
   it("leaves a header without the reply to the bot's default", async () => {

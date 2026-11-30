@@ -17,12 +17,18 @@ import remarkGfm from "remark-gfm";
 import remarkParse from "remark-parse";
 import { extractInlinePlainText as extractInlineNodeText } from "./block-plain-text.js";
 import { normalizeMarkdownForTelegramBlockParsing } from "./markdown-normalizer.js";
+import { MARKED_TEXT_PATTERN, parseAssistantInlineMath } from "./inline-math-markdown.js";
+import {
+  projectAssistantFileLabelNodes,
+  type AssistantMarkdownSource,
+} from "./assistant-file-links.js";
 import type { InlineNode, TableColumnAlign, TelegramBlock, TelegramListItem } from "./types.js";
 
 const markdownProcessor = unified().use(remarkParse).use(remarkGfm);
 
 interface ImageContext {
   definitions: Map<string, string>;
+  omit: boolean;
 }
 
 type ImageBlock = Extract<TelegramBlock, { type: "image" }>;
@@ -37,6 +43,7 @@ function splitImageContent(nodes: PhrasingContent[], context: ImageContext): Ima
   };
   for (const node of nodes) {
     if (node.type === "image" || node.type === "imageReference") {
+      if (context.omit) continue;
       flush();
       const path =
         node.type === "image" ? node.url : (context.definitions.get(node.identifier) ?? "");
@@ -137,6 +144,9 @@ function extractInlinePlainText(nodes: PhrasingContent[]): string {
       case "text":
         result += node.value;
         break;
+      case "assistantInlineMath":
+        result += `$${node.value}$`;
+        break;
       case "strong":
       case "emphasis":
       case "delete":
@@ -218,7 +228,7 @@ function extractBlockPlainText(node: RootContent | ListItem): string {
   }
 }
 
-type InlineHtmlWrapper = Exclude<InlineNode["type"], "text" | "link">;
+type InlineHtmlWrapper = Exclude<InlineNode["type"], "text" | "link" | "math">;
 
 /**
  * Inline HTML tags Telegram can express, mapped to the node that carries them.
@@ -245,9 +255,6 @@ const INLINE_HTML_WRAPPERS = new Map<string, InlineHtmlWrapper>([
 ]);
 
 const INLINE_HTML_TAG_PATTERN = /^<(\/?)([a-z][a-z0-9-]*)(?:\s[^>]*?)?\/?>$/i;
-
-/** Telegram's rich markdown marks text with `==`; remark leaves it in the text. */
-const MARKED_TEXT_PATTERN = /==(?=\S)([\s\S]*?\S)==/g;
 
 function parseInlineHtmlTag(value: string): { name: string; closing: boolean } | null {
   const match = INLINE_HTML_TAG_PATTERN.exec(value.trim());
@@ -289,16 +296,49 @@ function pushInlineNodes(target: InlineNode[], nodes: InlineNode[]): void {
   }
 }
 
-function pushTextValue(nodes: InlineNode[], value: string): void {
-  let lastIndex = 0;
+type TextRun = Extract<PhrasingContent, { type: "text" | "assistantInlineMath" }>;
 
-  for (const match of value.matchAll(MARKED_TEXT_PATTERN)) {
-    pushTextNode(nodes, value.slice(lastIndex, match.index));
-    nodes.push({ type: "marked", children: [{ type: "text", text: match[1] ?? "" }] });
-    lastIndex = match.index + match[0].length;
+function isTextRun(node: PhrasingContent): node is TextRun {
+  return node.type === "text" || node.type === "assistantInlineMath";
+}
+
+function pushTextRun(nodes: InlineNode[], run: TextRun[]): void {
+  const formulas: Array<{ offset: number; expression: string }> = [];
+  let value = "";
+  for (const node of run) {
+    if (node.type === "text") {
+      value += node.value;
+    } else {
+      formulas.push({ offset: value.length, expression: node.value });
+      // Only for finding our ==mark== ranges. Math is indivisible in this pass.
+      value += "\uFFFC";
+    }
   }
 
-  pushTextNode(nodes, value.slice(lastIndex));
+  let formulaIndex = 0;
+  const appendRange = (target: InlineNode[], start: number, end: number): void => {
+    for (
+      let formula = formulas[formulaIndex];
+      formula && formula.offset < end;
+      formula = formulas[++formulaIndex]
+    ) {
+      const { offset, expression } = formula;
+      pushTextNode(target, value.slice(start, offset));
+      target.push({ type: "math", expression });
+      start = offset + 1;
+    }
+    pushTextNode(target, value.slice(start, end));
+  };
+
+  let lastIndex = 0;
+  for (const match of value.matchAll(MARKED_TEXT_PATTERN)) {
+    appendRange(nodes, lastIndex, match.index);
+    const children: InlineNode[] = [];
+    lastIndex = match.index + match[0].length;
+    appendRange(children, match.index + 2, lastIndex - 2);
+    nodes.push({ type: "marked", children });
+  }
+  appendRange(nodes, lastIndex, value.length);
 }
 
 function parseInlineNodes(nodes: PhrasingContent[]): InlineNode[] | null {
@@ -307,11 +347,21 @@ function parseInlineNodes(nodes: PhrasingContent[]): InlineNode[] | null {
   const open: InlineHtmlFrame[] = [];
   const target = (): InlineNode[] => open.at(-1)?.nodes ?? result;
 
-  for (const node of nodes) {
+  for (let index = 0; ; index++) {
+    const node = nodes[index];
+    if (!node) break;
+    if (isTextRun(node)) {
+      const run = [node];
+      while (index + 1 < nodes.length) {
+        const next = nodes[index + 1];
+        if (!next || !isTextRun(next) || (run.at(-1)?.type === "text" && next.type === "text")) break;
+        run.push(next);
+        index++;
+      }
+      pushTextRun(target(), run);
+      continue;
+    }
     switch (node.type) {
-      case "text":
-        pushTextValue(target(), node.value);
-        break;
       case "strong": {
         const children = parseInlineNodes(node.children);
         if (!children) {
@@ -547,7 +597,10 @@ export function parseTelegramBlocks(markdown: string, images = false): TelegramB
     return [];
   }
 
-  const tree = markdownProcessor.parse(normalized) as Root;
+  return parseTree(markdownProcessor.parse(normalized) as Root, images);
+}
+
+function parseTree(tree: Root, images: boolean | "omit"): TelegramBlock[] {
   const context = images
     ? {
         definitions: new Map(
@@ -555,7 +608,35 @@ export function parseTelegramBlocks(markdown: string, images = false): TelegramB
             .filter((node) => node.type === "definition")
             .map((node) => [node.identifier, node.url]),
         ),
+        omit: images === "omit",
       }
     : undefined;
   return tree.children.flatMap((node) => parseRootContent(node, 0, context));
+}
+
+/**
+ * The projected text retains the legacy file/image display when no inline math
+ * is present. Math must be recognized before those projections can join text
+ * from different Markdown spans.
+ */
+export function parseAssistantTelegramBlocks(
+  text: string,
+  images: boolean,
+  source: AssistantMarkdownSource = { text },
+): TelegramBlock[] {
+  if (!source.text.includes("$")) return parseTelegramBlocks(text, images);
+
+  const normalized = normalizeMarkdownForTelegramBlockParsing(source.text).trim();
+  const originalTree = markdownProcessor.parse(normalized) as Root;
+  const mathTree = parseAssistantInlineMath(markdownProcessor, normalized, originalTree);
+  if (!mathTree) {
+    return source.text === text
+      ? parseTree(originalTree, images)
+      : parseTelegramBlocks(text, images);
+  }
+
+  if (source.filePaths?.size) {
+    projectAssistantFileLabelNodes(mathTree, normalized, source.filePaths);
+  }
+  return parseTree(mathTree, images || "omit");
 }
