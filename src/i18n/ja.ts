@@ -121,10 +121,10 @@ export const ja: I18nDictionary = {
   "bot.session_retry":
     "🔁 {message}\n\n再試行を繰り返してもプロバイダーが同じエラーを返し続けています。/abort で中断してください。",
   "bot.external_user_input": "外部からのユーザー入力",
-  "background.session_fallback": "セッション {id}",
   "background.assistant_response": "🔔 別のセッションからの返信：\n[{project}] {session}",
-  "background.question_asked": "❓ バックグラウンドのセッションが回答を求めています：{session}",
-  "background.permission_asked": "🔐 バックグラウンドのセッションが権限を要求しています：{session}",
+  "background.question_asked": "❓ バックグラウンドのセッションが回答を求めています：\n[{project}] {session}",
+  "background.permission_asked":
+    "🔐 バックグラウンドのセッションが権限を要求しています：\n[{project}] {session}",
   "background.open_session_button": "セッションを開く",
   "bot.unknown_command": "⚠️ 不明なコマンドです：{command}。使えるコマンドは /help で確認できます。",
   "bot.photo_downloading": "⏳ 写真をダウンロードしています...",

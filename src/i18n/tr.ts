@@ -118,10 +118,9 @@ export const tr: I18nDictionary = {
   "bot.session_retry":
     "🔁 {message}\n\nSağlayıcı tekrarlanan denemelerde aynı hatayı döndürmeye devam ediyor. Durdurmak için /abort kullanın.",
   "bot.external_user_input": "Harici kullanıcı girdisi",
-  "background.session_fallback": "oturum {id}",
   "background.assistant_response": "🔔 Başka bir oturumdan yanıt:\n[{project}] {session}",
-  "background.question_asked": "❓ Arka plan oturumu bir yanıt bekliyor: {session}",
-  "background.permission_asked": "🔐 Arka plan oturumu izin istedi: {session}",
+  "background.question_asked": "❓ Arka plan oturumu bir yanıt bekliyor:\n[{project}] {session}",
+  "background.permission_asked": "🔐 Arka plan oturumu izin istedi:\n[{project}] {session}",
   "background.open_session_button": "Oturumu aç",
   "bot.unknown_command":
     "⚠️ Bilinmeyen komut: {command}. Kullanılabilir komutları görmek için /help kullanın.",

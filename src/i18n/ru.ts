@@ -109,10 +109,9 @@ export const ru: I18nDictionary = {
   "bot.session_retry":
     "🔁 {message}\n\nПровайдер возвращает одну и ту же ошибку при повторных запросах. Используйте /abort для остановки.",
   "bot.external_user_input": "Внешний ввод пользователя",
-  "background.session_fallback": "сессия {id}",
   "background.assistant_response": "🔔 Ответ из другой сессии:\n[{project}] {session}",
-  "background.question_asked": "❓ В фоновой сессии нужен ответ: {session}",
-  "background.permission_asked": "🔐 В фоновой сессии запрошены права: {session}",
+  "background.question_asked": "❓ В фоновой сессии нужен ответ:\n[{project}] {session}",
+  "background.permission_asked": "🔐 В фоновой сессии запрошены права:\n[{project}] {session}",
   "background.open_session_button": "Открыть сессию",
   "bot.unknown_command": "⚠️ Неизвестная команда: {command}. Используйте /help для списка команд.",
   "bot.photo_downloading": "⏳ Скачиваю фото...",

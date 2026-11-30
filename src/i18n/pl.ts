@@ -125,10 +125,9 @@ export const pl: I18nDictionary = {
   "bot.session_retry":
     "🔁 {message}\n\nDostawca nadal zwraca ten sam błąd przy kolejnych ponowieniach. Użyj /abort, aby przerwać.",
   "bot.external_user_input": "Zewnętrzna wiadomość użytkownika",
-  "background.session_fallback": "sesja {id}",
   "background.assistant_response": "🔔 Odpowiedź z innej sesji:\n[{project}] {session}",
-  "background.question_asked": "❓ Sesja w tle potrzebuje odpowiedzi: {session}",
-  "background.permission_asked": "🔐 Sesja w tle zażądała uprawnień: {session}",
+  "background.question_asked": "❓ Sesja w tle potrzebuje odpowiedzi:\n[{project}] {session}",
+  "background.permission_asked": "🔐 Sesja w tle zażądała uprawnień:\n[{project}] {session}",
   "background.open_session_button": "Otwórz sesję",
   "bot.unknown_command":
     "⚠️ Nieznana komenda: {command}. Użyj /help, aby zobaczyć dostępne komendy.",

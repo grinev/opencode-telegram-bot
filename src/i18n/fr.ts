@@ -121,11 +121,11 @@ export const fr: I18nDictionary = {
   "bot.session_retry":
     "🔁 {message}\n\nLe fournisseur renvoie la même erreur à chaque nouvelle tentative. Utilisez /abort pour arrêter.",
   "bot.external_user_input": "Entrée utilisateur externe",
-  "background.session_fallback": "session {id}",
   "background.assistant_response": "🔔 Réponse d'une autre session :\n[{project}] {session}",
-  "background.question_asked": "❓ Une session en arrière-plan attend une réponse : {session}",
+  "background.question_asked":
+    "❓ Une session en arrière-plan attend une réponse :\n[{project}] {session}",
   "background.permission_asked":
-    "🔐 Une session en arrière-plan a demandé des autorisations : {session}",
+    "🔐 Une session en arrière-plan a demandé des autorisations :\n[{project}] {session}",
   "background.open_session_button": "Ouvrir la session",
   "bot.unknown_command":
     "⚠️ Commande inconnue : {command}. Utilisez /help pour voir les commandes disponibles.",

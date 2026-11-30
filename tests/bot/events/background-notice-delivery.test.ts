@@ -75,35 +75,35 @@ describe("bot/events/background-notice-delivery", () => {
     return sendText.mock.calls[index]?.[1] as string;
   }
 
-  it("sends each kind for a confirmed root when the setting is on", async () => {
-    const send = deliver();
+  it.each([
+    ["assistant_response", "a"],
+    ["question_asked", "q"],
+    ["permission_asked", "p"],
+  ] as const)(
+    "sends %s with the project and title on a second line and its existing open button",
+    async (kind, callbackKind) => {
+      await deliver()(notice(kind));
 
-    for (const kind of kinds) {
-      await send(notice(kind));
-    }
-
-    expect(sendText).toHaveBeenCalledTimes(3);
-    expect(editText).not.toHaveBeenCalled();
-    expect(sentText(0)).toBe(
-      t("background.assistant_response", { project: "other", session: "Other" }),
-    );
-    expect(sendText).toHaveBeenCalledWith(
-      destination,
-      t("background.question_asked", { session: "Other" }),
-      expect.objectContaining({
-        reply_markup: expect.objectContaining({
-          inline_keyboard: [
-            [
-              {
-                text: t("background.open_session_button"),
-                callback_data: "background-session:q:session-1",
-              },
+      expect(editText).not.toHaveBeenCalled();
+      expect(sentText().split("\n").slice(1)).toEqual(["[other] Other"]);
+      expect(sendText).toHaveBeenCalledExactlyOnceWith(
+        destination,
+        t(`background.${kind}`, { project: "other", session: "Other" }),
+        expect.objectContaining({
+          reply_markup: expect.objectContaining({
+            inline_keyboard: [
+              [
+                {
+                  text: t("background.open_session_button"),
+                  callback_data: `background-session:${callbackKind}:session-1`,
+                },
+              ],
             ],
-          ],
+          }),
         }),
-      }),
-    );
-  });
+      );
+    },
+  );
 
   it.each(kinds)("suppresses %s for a child not identified by its events", async (kind) => {
     mocked.getSession.mockResolvedValue({
@@ -332,30 +332,33 @@ describe("bot/events/background-notice-delivery", () => {
     expect(editText).not.toHaveBeenCalled();
   });
 
-  it("names the live title and the session's project rather than the selected project", async () => {
-    mocked.getCurrentProject.mockReturnValue({ worktree: "/alpha/selected" });
-    mocked.getSession.mockResolvedValue({
-      data: { id: "session-1", directory: "/alpha/other", title: "Renamed session" },
-    });
+  it.each(kinds)(
+    "names the live title and actual worktree for %s rather than the selected project",
+    async (kind) => {
+      mocked.getCurrentProject.mockReturnValue({ worktree: "/alpha/selected" });
+      mocked.getSession.mockResolvedValue({
+        data: { id: "session-1", directory: "/worktrees/linked", title: "Renamed session" },
+      });
 
-    await deliver()({
-      ...notice("assistant_response"),
-      sessionDirectory: "/alpha/old",
-      directoryHint: "/alpha/selected",
-    });
+      await deliver()({
+        ...notice(kind),
+        sessionDirectory: "/alpha/old",
+        directoryHint: "/alpha/selected",
+      });
 
-    expect(mocked.getSession).toHaveBeenCalledExactlyOnceWith({
-      sessionID: "session-1",
-      directory: "/alpha/selected",
-    });
-    expect(mocked.fetchSessionTitle).not.toHaveBeenCalled();
-    expect(sentText()).toBe(
-      t("background.assistant_response", { project: "other", session: "Renamed session" }),
-    );
-  });
+      expect(mocked.getSession).toHaveBeenCalledExactlyOnceWith({
+        sessionID: "session-1",
+        directory: "/alpha/selected",
+      });
+      expect(mocked.fetchSessionTitle).not.toHaveBeenCalled();
+      expect(sentText()).toBe(
+        t(`background.${kind}`, { project: "linked", session: "Renamed session" }),
+      );
+    },
+  );
 
   it("lengthens the project name when another recent folder shares its folder name", async () => {
-    mocked.loadRecentSessionDirectories.mockResolvedValue(["/beta/other", "/gamma/other"]);
+    mocked.loadRecentSessionDirectories.mockResolvedValue(["/alpha/other", "/beta/other"]);
 
     await deliver()(notice("assistant_response"));
 
@@ -364,17 +367,20 @@ describe("bot/events/background-notice-delivery", () => {
     );
   });
 
-  it("includes the session folder when the recent list does not carry it", async () => {
-    mocked.loadRecentSessionDirectories.mockResolvedValue(["/beta/other", "/gamma/unrelated"]);
+  it.each(kinds)(
+    "disambiguates the project for %s even when its folder is outside the recent list",
+    async (kind) => {
+      mocked.loadRecentSessionDirectories.mockResolvedValue(["/beta/other", "/gamma/unrelated"]);
 
-    await deliver()(notice("assistant_response"));
+      await deliver()(notice(kind));
 
-    expect(sentText()).toBe(
-      t("background.assistant_response", { project: "alpha/other", session: "Other" }),
-    );
-  });
+      expect(sentText()).toBe(
+        t(`background.${kind}`, { project: "alpha/other", session: "Other" }),
+      );
+    },
+  );
 
-  it.each(["assistant_response", "context_compacted"] as const)(
+  it.each([...kinds, "context_compacted"] as const)(
     "uses the folder name for %s when the recent list cannot be read",
     async (kind) => {
       config.bot.excludedProjectPaths = ["/excluded"];
@@ -384,73 +390,59 @@ describe("bot/events/background-notice-delivery", () => {
       await deliver()(notice(kind));
 
       expect(sentText()).toBe(t(
-        kind === "assistant_response" ? "background.assistant_response" : "context.background_success",
+        kind === "context_compacted" ? "context.background_success" : `background.${kind}`,
         { project: "other", session: "Other" },
       ));
     },
   );
 
-  it("names an unnamed session as a new session, never by its id", async () => {
-    mocked.getSession.mockResolvedValue({
-      data: { id: "session-1", directory: "/alpha/other", title: "" },
-    });
+  it.each(kinds)(
+    "uses the localized unnamed label for %s when the live title is blank or no title is known",
+    async (kind) => {
+      mocked.getSession
+        .mockResolvedValueOnce({ data: { id: "session-1", directory: "/alpha/other", title: " " } })
+        .mockResolvedValueOnce({ data: { id: "session-1", directory: "/alpha/other" } });
+      const send = deliver();
 
-    await deliver()({
-      kind: "assistant_response",
-      sessionId: "session-1",
-      sessionDirectory: "/alpha/other",
-    });
+      await send(notice(kind));
+      await send({ ...notice(kind), sessionTitle: undefined });
 
-    expect(sentText()).toBe(
-      t("background.assistant_response", {
+      const expected = t(`background.${kind}`, {
         project: "other",
         session: t("pinned.default_session_title"),
-      }),
-    );
-    expect(sentText()).not.toContain("session-1");
-  });
+      });
+      expect(sentText(0)).toBe(expected);
+      expect(sentText(1)).toBe(expected);
+    },
+  );
 
-  it("uses the directory reported by the session's events if the lookup only confirms root status", async () => {
-    mocked.getCurrentProject.mockReturnValue({ worktree: "/alpha/selected" });
-    mocked.getSession.mockResolvedValue({ data: { id: "session-1" } });
-
-    await deliver()({ ...notice("assistant_response"), directoryHint: "/alpha/selected" });
-
-    expect(sentText()).toBe(
-      t("background.assistant_response", { project: "other", session: "Other" }),
-    );
-  });
-
-  it.each([undefined, "/work/project-b"])(
-    "skips an assistant notice without a source directory even with subscription %s",
-    async (directoryHint) => {
-      mocked.getCurrentProject.mockReturnValue({ worktree: "/work/project-b" });
+  it.each(kinds)(
+    "uses remembered actual directory and title for %s if the lookup only confirms root status",
+    async (kind) => {
+      mocked.getCurrentProject.mockReturnValue({ worktree: "/alpha/selected" });
       mocked.getSession.mockResolvedValue({ data: { id: "session-1" } });
 
-      await deliver()({
-        kind: "assistant_response",
-        sessionId: "session-1",
-        sessionTitle: "Other",
-        directoryHint,
-      });
+      await deliver()({ ...notice(kind), directoryHint: "/alpha/selected" });
+
+      expect(sentText()).toBe(t(`background.${kind}`, { project: "other", session: "Other" }));
+    },
+  );
+
+  it.each(kinds)(
+    "skips %s without a source directory even when a subscription hint is available",
+    async (kind) => {
+      mocked.getCurrentProject.mockReturnValue({ worktree: "/work/project-b" });
+      mocked.getSession.mockResolvedValue({ data: { id: "session-1" } });
+      const send = deliver();
+
+      for (const directoryHint of [undefined, "/work/project-b"]) {
+        await send({ ...notice(kind), sessionDirectory: undefined, directoryHint });
+      }
 
       expect(sendText).not.toHaveBeenCalled();
-      expect(mocked.getSession).toHaveBeenCalledOnce();
+      expect(mocked.getSession).toHaveBeenCalledTimes(2);
       expect(mocked.fetchSessionTitle).not.toHaveBeenCalled();
       expect(mocked.loadRecentSessionDirectories).not.toHaveBeenCalled();
     },
   );
-
-  it("keeps question and permission notice labels after checking ancestry", async () => {
-    mocked.getSession.mockResolvedValue({
-      data: { id: "session-1", directory: "/alpha/other", title: "Renamed" },
-    });
-    await deliver()(notice("question_asked"));
-    await deliver()(notice("permission_asked"));
-
-    expect(sentText(0)).toBe(t("background.question_asked", { session: "Other" }));
-    expect(sentText(1)).toBe(t("background.permission_asked", { session: "Other" }));
-    expect(mocked.fetchSessionTitle).not.toHaveBeenCalled();
-    expect(mocked.loadRecentSessionDirectories).not.toHaveBeenCalled();
-  });
 });

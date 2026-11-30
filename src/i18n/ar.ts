@@ -121,10 +121,9 @@ export const ar: I18nDictionary = {
   "bot.session_retry":
     "🔁 {message}\n\nاستمر مزوّد الخدمة في إرجاع الخطأ نفسه بعد عدة محاولات. استخدم /abort لإيقاف المهمة.",
   "bot.external_user_input": "رسالة واردة من واجهة أخرى",
-  "background.session_fallback": "الجلسة {id}",
   "background.assistant_response": "🔔 رد من جلسة أخرى:\n[{project}] {session}",
-  "background.question_asked": "❓ توجد جلسة في الخلفية تنتظر إجابتك: {session}",
-  "background.permission_asked": "🔐 توجد جلسة في الخلفية تطلب صلاحية: {session}",
+  "background.question_asked": "❓ توجد جلسة في الخلفية تنتظر إجابتك:\n[{project}] {session}",
+  "background.permission_asked": "🔐 توجد جلسة في الخلفية تطلب صلاحية:\n[{project}] {session}",
   "background.open_session_button": "فتح الجلسة",
   "bot.unknown_command": "⚠️ الأمر غير معروف: {command}. استخدم /help لعرض الأوامر المتاحة.",
   "bot.photo_downloading": "⏳ جارٍ تنزيل الصورة...",

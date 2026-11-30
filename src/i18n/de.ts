@@ -121,10 +121,10 @@ export const de: I18nDictionary = {
   "bot.session_retry":
     "🔁 {message}\n\nDer Provider liefert bei wiederholten Versuchen immer wieder denselben Fehler. Mit /abort abbrechen.",
   "bot.external_user_input": "Externe Benutzereingabe",
-  "background.session_fallback": "Sitzung {id}",
   "background.assistant_response": "🔔 Antwort aus einer anderen Sitzung:\n[{project}] {session}",
-  "background.question_asked": "❓ Hintergrundsitzung benötigt eine Antwort: {session}",
-  "background.permission_asked": "🔐 Hintergrundsitzung hat Berechtigungen angefordert: {session}",
+  "background.question_asked": "❓ Hintergrundsitzung benötigt eine Antwort:\n[{project}] {session}",
+  "background.permission_asked":
+    "🔐 Hintergrundsitzung hat Berechtigungen angefordert:\n[{project}] {session}",
   "background.open_session_button": "Sitzung öffnen",
   "bot.unknown_command":
     "⚠️ Unbekannter Befehl: {command}. Nutze /help, um verfügbare Befehle zu sehen.",

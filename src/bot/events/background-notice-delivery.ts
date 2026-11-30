@@ -16,20 +16,12 @@ import { resolveProjectName } from "../menus/project-name.js";
 import { buildBackgroundSessionOpenKeyboard } from "../menus/session-selection-menu.js";
 import type { SessionTargetPolicy, TelegramEventDelivery } from "./telegram-event-delivery.js";
 
-function formatShortSessionId(sessionId: string): string {
-  return sessionId.length <= 8 ? sessionId : sessionId.slice(0, 8);
-}
-
-function getBackgroundSessionLabel(notification: BackgroundSessionNotification): string {
-  const title = notification.sessionTitle?.trim();
-  if (title) {
-    return title;
-  }
-
-  return t("background.session_fallback", {
-    id: formatShortSessionId(notification.sessionId),
-  });
-}
+const noticeMessageKeys = {
+  assistant_response: "background.assistant_response",
+  question_asked: "background.question_asked",
+  permission_asked: "background.permission_asked",
+  context_compacted: "context.background_success",
+} as const;
 
 /** The project label `/recent` would show for this folder among the folders it lists now. */
 async function resolveProjectLabel(directory: string): Promise<string> {
@@ -48,7 +40,7 @@ async function resolveProjectLabel(directory: string): Promise<string> {
   }
 }
 
-async function resolveAssistantSessionTitle(
+async function resolveCompactionSessionTitle(
   notification: BackgroundSessionNotification,
   directory: string,
 ): Promise<string> {
@@ -76,7 +68,7 @@ async function resolveNoticeSession({
   return undefined;
 }
 
-async function formatAssistantResponseNotification(
+async function formatBackgroundSessionNotification(
   notification: BackgroundSessionNotification,
   sessionDirectory: string | undefined,
   confirmedTitle: string | undefined,
@@ -88,30 +80,11 @@ async function formatAssistantResponseNotification(
   }
   const [session, project] = await Promise.all([
     confirmedTitle === undefined
-      ? resolveAssistantSessionTitle(notification, directory)
+      ? resolveCompactionSessionTitle(notification, directory)
       : formatSessionTitle(confirmedTitle.trim()),
     resolveProjectLabel(directory),
   ]);
-  const key = notification.kind === "context_compacted"
-    ? "context.background_success"
-    : "background.assistant_response";
-  return t(key, { project, session });
-}
-
-async function formatBackgroundSessionNotification(
-  notification: BackgroundSessionNotification,
-  directory: string | undefined,
-  confirmedTitle: string | undefined,
-): Promise<string | undefined> {
-  switch (notification.kind) {
-    case "assistant_response":
-    case "context_compacted":
-      return formatAssistantResponseNotification(notification, directory, confirmedTitle);
-    case "question_asked":
-      return t("background.question_asked", { session: getBackgroundSessionLabel(notification) });
-    case "permission_asked":
-      return t("background.permission_asked", { session: getBackgroundSessionLabel(notification) });
-  }
+  return t(noticeMessageKeys[notification.kind], { project, session });
 }
 
 /** Sends a background-session notice to the destination of its own session. */

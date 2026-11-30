@@ -125,10 +125,9 @@ export const id: I18nDictionary = {
   "bot.session_retry":
     "🔁 {message}\n\nProvider terus mengembalikan kesalahan yang sama meski diulang berkali-kali. Gunakan /abort untuk menghentikan.",
   "bot.external_user_input": "Input pengguna eksternal",
-  "background.session_fallback": "sesi {id}",
   "background.assistant_response": "🔔 Balasan dari sesi lain:\n[{project}] {session}",
-  "background.question_asked": "❓ Sesi latar belakang membutuhkan jawaban: {session}",
-  "background.permission_asked": "🔐 Sesi latar belakang meminta izin: {session}",
+  "background.question_asked": "❓ Sesi latar belakang membutuhkan jawaban:\n[{project}] {session}",
+  "background.permission_asked": "🔐 Sesi latar belakang meminta izin:\n[{project}] {session}",
   "background.open_session_button": "Buka sesi",
   "bot.unknown_command":
     "⚠️ Perintah tidak dikenal: {command}. Gunakan /help untuk melihat perintah yang tersedia.",

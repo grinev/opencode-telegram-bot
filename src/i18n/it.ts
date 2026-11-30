@@ -122,12 +122,10 @@ export const it: I18nDictionary = {
   "bot.session_retry":
     "🔁 {message}\n\nIl provider restituisce sempre lo stesso errore dopo ripetuti tentativi. Usa /abort per annullare.",
   "bot.external_user_input": "Input utente esterno",
-  "background.session_fallback": "sessione {id}",
   "background.assistant_response": "🔔 Risposta da un'altra sessione:\n[{project}] {session}",
   "background.question_asked":
-    "❓ La sessione in background richiede una risposta: {session}",
-  "background.permission_asked":
-    "🔐 La sessione in background richiede permessi: {session}",
+    "❓ La sessione in background richiede una risposta:\n[{project}] {session}",
+  "background.permission_asked": "🔐 La sessione in background richiede permessi:\n[{project}] {session}",
   "background.open_session_button": "Apri la sessione",
   "bot.unknown_command":
     "⚠️ Comando sconosciuto: {command}. Usa /help per vedere i comandi disponibili.",

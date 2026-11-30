@@ -111,10 +111,10 @@ export const en = {
   "bot.session_retry":
     "🔁 {message}\n\nProvider keeps returning the same error on repeated retries. Use /abort to abort.",
   "bot.external_user_input": "External user input",
-  "background.session_fallback": "session {id}",
   "background.assistant_response": "🔔 Reply from another session:\n[{project}] {session}",
-  "background.question_asked": "❓ Background session needs an answer: {session}",
-  "background.permission_asked": "🔐 Background session requested permissions: {session}",
+  "background.question_asked": "❓ Background session needs an answer:\n[{project}] {session}",
+  "background.permission_asked":
+    "🔐 Background session requested permissions:\n[{project}] {session}",
   "background.open_session_button": "Open session",
   "bot.unknown_command": "⚠️ Unknown command: {command}. Use /help to see available commands.",
   "bot.photo_downloading": "⏳ Downloading photo...",
