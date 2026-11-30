@@ -332,16 +332,21 @@ describe("bot/events/background-notice-delivery", () => {
     expect(editText).not.toHaveBeenCalled();
   });
 
-  it("names the live title and the project folder in an assistant response", async () => {
+  it("names the live title and the session's project rather than the selected project", async () => {
+    mocked.getCurrentProject.mockReturnValue({ worktree: "/alpha/selected" });
     mocked.getSession.mockResolvedValue({
       data: { id: "session-1", directory: "/alpha/other", title: "Renamed session" },
     });
 
-    await deliver()(notice("assistant_response"));
+    await deliver()({
+      ...notice("assistant_response"),
+      sessionDirectory: "/alpha/old",
+      directoryHint: "/alpha/selected",
+    });
 
     expect(mocked.getSession).toHaveBeenCalledExactlyOnceWith({
       sessionID: "session-1",
-      directory: "/alpha/other",
+      directory: "/alpha/selected",
     });
     expect(mocked.fetchSessionTitle).not.toHaveBeenCalled();
     expect(sentText()).toBe(
@@ -405,22 +410,36 @@ describe("bot/events/background-notice-delivery", () => {
     expect(sentText()).not.toContain("session-1");
   });
 
-  it("keeps the title and project fallbacks when the read confirms only root status", async () => {
-    mocked.getCurrentProject.mockReturnValue({ id: "p", worktree: "/work/project-b", name: "project-b" });
+  it("uses the directory reported by the session's events if the lookup only confirms root status", async () => {
+    mocked.getCurrentProject.mockReturnValue({ worktree: "/alpha/selected" });
     mocked.getSession.mockResolvedValue({ data: { id: "session-1" } });
 
-    await deliver()({
-      kind: "assistant_response",
-      sessionId: "session-1",
-      sessionTitle: "Other",
-    });
+    await deliver()({ ...notice("assistant_response"), directoryHint: "/alpha/selected" });
 
     expect(sentText()).toBe(
-      t("background.assistant_response", { project: "project-b", session: "Other" }),
+      t("background.assistant_response", { project: "other", session: "Other" }),
     );
-    expect(mocked.getSession).toHaveBeenCalledOnce();
-    expect(mocked.fetchSessionTitle).not.toHaveBeenCalled();
   });
+
+  it.each([undefined, "/work/project-b"])(
+    "skips an assistant notice without a source directory even with subscription %s",
+    async (directoryHint) => {
+      mocked.getCurrentProject.mockReturnValue({ worktree: "/work/project-b" });
+      mocked.getSession.mockResolvedValue({ data: { id: "session-1" } });
+
+      await deliver()({
+        kind: "assistant_response",
+        sessionId: "session-1",
+        sessionTitle: "Other",
+        directoryHint,
+      });
+
+      expect(sendText).not.toHaveBeenCalled();
+      expect(mocked.getSession).toHaveBeenCalledOnce();
+      expect(mocked.fetchSessionTitle).not.toHaveBeenCalled();
+      expect(mocked.loadRecentSessionDirectories).not.toHaveBeenCalled();
+    },
+  );
 
   it("keeps question and permission notice labels after checking ancestry", async () => {
     mocked.getSession.mockResolvedValue({

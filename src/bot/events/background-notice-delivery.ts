@@ -53,9 +53,7 @@ async function resolveAssistantSessionTitle(
   directory: string,
 ): Promise<string> {
   const remembered = notification.sessionTitle?.trim() ?? "";
-  const title = directory
-    ? await fetchSessionTitle({ id: notification.sessionId, title: remembered, directory })
-    : remembered;
+  const title = await fetchSessionTitle({ id: notification.sessionId, title: remembered, directory });
   return formatSessionTitle(title.trim());
 }
 
@@ -82,8 +80,12 @@ async function formatAssistantResponseNotification(
   notification: BackgroundSessionNotification,
   sessionDirectory: string | undefined,
   confirmedTitle: string | undefined,
-): Promise<string> {
-  const directory = sessionDirectory?.trim() || getCurrentProject()?.worktree?.trim() || "";
+): Promise<string | undefined> {
+  const directory = sessionDirectory?.trim();
+  if (!directory) {
+    logger.warn(`[BackgroundNotice] No source directory for ${notification.sessionId}`);
+    return undefined;
+  }
   const [session, project] = await Promise.all([
     confirmedTitle === undefined
       ? resolveAssistantSessionTitle(notification, directory)
@@ -100,7 +102,7 @@ async function formatBackgroundSessionNotification(
   notification: BackgroundSessionNotification,
   directory: string | undefined,
   confirmedTitle: string | undefined,
-): Promise<string> {
+): Promise<string | undefined> {
   switch (notification.kind) {
     case "assistant_response":
     case "context_compacted":
@@ -148,11 +150,11 @@ export function createBackgroundNoticeDelivery(
       confirmedTitle = session?.title ?? (compaction ? undefined : (notification.sessionTitle ?? ""));
     }
     if (isExcluded && (!directory?.trim() || isExcluded(directory))) return;
-    if (!isExcluded && !directory?.trim()) directory = notification.directoryHint;
+    if (compaction && !isExcluded && !directory?.trim()) directory = notification.directoryHint;
     if (!inScope(directory)) return;
 
     const text = await formatBackgroundSessionNotification(notification, directory, confirmedTitle);
-    if (!canNotify() || !inScope(directory)) return;
+    if (!text || !canNotify() || !inScope(directory)) return;
     await delivery.sendText(destination, text, {
       reply_markup: buildBackgroundSessionOpenKeyboard(notification.sessionId, notification.kind),
     });
