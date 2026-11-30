@@ -137,6 +137,21 @@ describe("on-demand dashboard", () => {
     expect(api.sendMessage.mock.calls[0]?.[1]).toContain("Project (/repo): main");
   });
 
+  it("keeps a deep relative Files path when Git metadata is unavailable", async () => {
+    selected.git.mockRejectedValue(new Error("not a Git repository"));
+    const { api, deps, open } = fixture();
+    deps.sessionMetricsManager.snapshot.mockResolvedValue({
+      tokensUsed: null, tokensLimit: 200_000, cost: null,
+      changedFiles: [{ file: "packages/app/src/views/screen.ts", additions: 2, deletions: 0 }],
+    });
+
+    await open();
+
+    expect(api.sendMessage.mock.calls[0]?.[1]).toContain(
+      "Files (1):\n  packages/app/src/views/screen.ts (+2)",
+    );
+  });
+
   it("fits extreme title and project headings into one card without dropping cost and file totals", () => {
     const text = renderDashboard({
       session: { ...selected.session, title: "🚀".repeat(2000) },

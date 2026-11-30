@@ -1,3 +1,4 @@
+import { win32 } from "node:path";
 import type { SessionMetrics } from "../../app/managers/session-metrics-manager.js";
 import type { ProjectInfo } from "../../app/types/project.js";
 import type { SessionInfo } from "../../app/types/session.js";
@@ -14,6 +15,7 @@ interface DashboardProject {
 
 function relativeFilePath(file: string, directory: string): string {
   const normalized = file.replace(/\\/g, "/");
+  if (!win32.isAbsolute(normalized)) return normalized;
   const prefix = `${directory.replace(/\\/g, "/").replace(/\/+$/u, "")}/`;
   if (normalized.startsWith(prefix)) return normalized.slice(prefix.length);
   const segments = normalized.split("/");

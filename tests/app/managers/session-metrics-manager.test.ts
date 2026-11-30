@@ -3,15 +3,27 @@ import { SessionMetricsManager } from "../../../src/app/managers/session-metrics
 import { deferred } from "../../helpers/deferred.js";
 
 const mocks = vi.hoisted(() => ({
+  serverVersion: "v1",
   messages: vi.fn(),
   get: vi.fn(),
   diff: vi.fn(),
+  dashboardDiff: vi.fn(),
+  latestLocationChange: vi.fn(),
   limit: vi.fn(),
   waitForLimit: vi.fn(),
 }));
 
 vi.mock("../../../src/opencode/client.js", () => ({
   opencodeClient: { session: { messages: mocks.messages, get: mocks.get, diff: mocks.diff } },
+  opencodeV2Client: {
+    session: {
+      dashboardDiff: mocks.dashboardDiff,
+      latestLocationChange: mocks.latestLocationChange,
+    },
+  },
+  get opencodeServerVersion() {
+    return mocks.serverVersion;
+  },
 }));
 vi.mock("../../../src/app/services/model-selection-service.js", () => ({
   getStoredModel: () => ({ providerID: "provider", modelID: "model" }),
@@ -36,9 +48,12 @@ describe("session metrics", () => {
 
   beforeEach(() => {
     vi.resetAllMocks();
+    mocks.serverVersion = "v1";
     mocks.messages.mockResolvedValue({ data: [] });
     mocks.get.mockResolvedValue({ data: {} });
     mocks.diff.mockResolvedValue({ data: [] });
+    mocks.dashboardDiff.mockResolvedValue({ data: [] });
+    mocks.latestLocationChange.mockResolvedValue({ data: null });
     mocks.limit.mockResolvedValue(200_000);
     mocks.waitForLimit.mockResolvedValue(null);
     metrics = new SessionMetricsManager();
@@ -62,6 +77,7 @@ describe("session metrics", () => {
     expect(mocks.messages).toHaveBeenCalledWith({
       sessionID: session.id, directory: session.directory, limit: 100,
     });
+    expect(mocks.dashboardDiff).not.toHaveBeenCalled();
   });
 
   it("keeps last-good values on failure without applying them to a different selection", async () => {
@@ -149,5 +165,95 @@ describe("session metrics", () => {
     pending.resolve({ data: [assistant(100, 200, 100, 0)] });
     await old;
     expect(metrics.getContextInfo()?.tokensUsed).toBe(0);
+  });
+
+  describe("V2 dashboard files", () => {
+    beforeEach(async () => {
+      mocks.serverVersion = "v2";
+      await metrics.prepare(session);
+    });
+
+    it("reads the range on a tap without preloading a single-turn diff or using a diff event", async () => {
+      expect(mocks.dashboardDiff).not.toHaveBeenCalled();
+      mocks.dashboardDiff.mockResolvedValueOnce({ data: files });
+      expect((await metrics.snapshot(session)).changedFiles).toEqual(files);
+      expect(mocks.dashboardDiff).toHaveBeenCalledExactlyOnceWith(session.id);
+      expect(mocks.diff).not.toHaveBeenCalled();
+
+      metrics.onSessionDiff(session.id, []);
+      mocks.dashboardDiff.mockResolvedValue({ error: "temporary failure" });
+      expect((await metrics.snapshot(session)).changedFiles).toEqual(files);
+    });
+
+    it("shows fresh files even with an unverifiable checkpoint but never reuses them", async () => {
+      mocks.latestLocationChange.mockResolvedValueOnce({ error: "unavailable" });
+      mocks.dashboardDiff.mockResolvedValueOnce({ data: files });
+      expect((await metrics.snapshot(session)).changedFiles).toEqual(files);
+
+      mocks.dashboardDiff.mockResolvedValue({ error: "temporary failure" });
+      expect((await metrics.snapshot(session)).changedFiles).toBeNull();
+    });
+
+    it("hides previously loaded Files when the directory cannot be verified on failure", async () => {
+      mocks.dashboardDiff.mockResolvedValueOnce({ data: files });
+      await metrics.snapshot(session);
+
+      mocks.dashboardDiff.mockResolvedValue({ error: "offline" });
+      mocks.latestLocationChange.mockResolvedValue({ error: "offline" });
+      expect((await metrics.snapshot(session)).changedFiles).toBeNull();
+    });
+
+    it.each([{ data: null }, { data: [] }])("does not resurrect Files after $data", async ({ data }) => {
+      mocks.dashboardDiff.mockResolvedValueOnce({ data: files }).mockResolvedValueOnce({ data });
+      await metrics.snapshot(session);
+      expect((await metrics.snapshot(session)).changedFiles).toEqual(data);
+
+      mocks.dashboardDiff.mockResolvedValue({ error: "temporary failure" });
+      expect((await metrics.snapshot(session)).changedFiles ?? []).toEqual([]);
+    });
+
+    it("invalidates pre-move fallback even when the session is back in the same directory", async () => {
+      mocks.dashboardDiff.mockResolvedValueOnce({ data: files });
+      await metrics.snapshot(session);
+
+      mocks.dashboardDiff.mockResolvedValueOnce({ error: "temporary failure" });
+      mocks.latestLocationChange.mockResolvedValue({ data: "move-back" });
+      expect((await metrics.snapshot(session)).changedFiles).toBeNull();
+
+      mocks.dashboardDiff.mockResolvedValueOnce({ data: files });
+      expect((await metrics.snapshot(session)).changedFiles).toEqual(files);
+    });
+
+    it("does not let a previous attachment's late diff seed fallback after reattaching", async () => {
+      const pending = deferred<{ data: typeof files }>();
+      mocks.dashboardDiff.mockReturnValueOnce(pending.promise);
+      const previous = metrics.snapshot(session);
+      await vi.waitFor(() => expect(mocks.dashboardDiff).toHaveBeenCalled());
+
+      metrics.clear();
+      await metrics.prepare(session);
+      pending.resolve({ data: files });
+      await previous;
+
+      mocks.dashboardDiff.mockResolvedValue({ error: "temporary failure" });
+      expect((await metrics.snapshot(session)).changedFiles).toBeNull();
+    });
+
+    it("keeps the newer result as fallback when overlapping taps finish out of order", async () => {
+      const pending = deferred<{ data: typeof files }>();
+      const newerFiles = [{ file: "src/b.ts", additions: 3, deletions: 0 }];
+      mocks.dashboardDiff
+        .mockReturnValueOnce(pending.promise)
+        .mockResolvedValueOnce({ data: newerFiles })
+        .mockResolvedValueOnce({ error: "temporary failure" });
+
+      const older = metrics.snapshot(session);
+      await vi.waitFor(() => expect(mocks.dashboardDiff).toHaveBeenCalledTimes(1));
+      expect((await metrics.snapshot(session)).changedFiles).toEqual(newerFiles);
+      pending.resolve({ data: files });
+      await older;
+
+      expect((await metrics.snapshot(session)).changedFiles).toEqual(newerFiles);
+    });
   });
 });

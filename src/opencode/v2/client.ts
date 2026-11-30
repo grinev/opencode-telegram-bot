@@ -1,4 +1,10 @@
-import type { Event, FilePartInput, OpencodeClient, TextPartInput } from "@opencode-ai/sdk/v2";
+import type {
+  Event,
+  FilePartInput,
+  OpencodeClient,
+  SnapshotFileDiff,
+  TextPartInput,
+} from "@opencode-ai/sdk/v2";
 import {
   OpenCode,
   type FormInfo,
@@ -60,6 +66,10 @@ export interface V2ClientExtension {
       list: (params: { sessionID: string }) => Promise<Result<string[]>>;
       cancel: (params: { sessionID: string; inboxID: string }) => Promise<Result<true>>;
     };
+    /** The net session diff, or null if OpenCode rejects a range spanning a location change. */
+    dashboardDiff: (sessionID: string) => Promise<Result<SnapshotFileDiff[] | null>>;
+    /** A null ID means the recorded session has never changed locations. */
+    latestLocationChange: (sessionID: string) => Promise<Result<string | null>>;
     manualCompaction: {
       start: (sessionID: string, id: string) => Promise<Result<string>>;
       inspect: (sessionID: string, id: string, signal?: AbortSignal) => Promise<Result<V2CompactionState>>;
@@ -320,6 +330,35 @@ export function createV2OpencodeClient(options: V2ClientOptions): OpencodeClient
       cursor = next;
     }
     return all;
+  }
+
+  async function readDashboardDiff(sessionID: string): Promise<SnapshotFileDiff[] | null> {
+    const { data: [first] } = await client.message.list({
+      sessionID, type: "user", order: "asc", limit: 1,
+    });
+    if (!first) return [];
+    const { data: [last] } = await client.message.list({
+      sessionID, type: "user", order: "desc", limit: 1,
+    });
+    if (!last) return [];
+    if (first.type !== "user" || last.type !== "user") {
+      throw new Error("OpenCode returned a non-user message for the dashboard diff range");
+    }
+    try {
+      const diff = await client.session.diff({ sessionID, from: first.id, to: last.id, context: 0 });
+      return diff.map(toV1FileDiff);
+    } catch (error) {
+      if (
+        error instanceof Error &&
+        error.name === "InvalidRequestError" &&
+        "field" in error &&
+        error.field === "to" &&
+        error.message === "Turn range spans a location change"
+      ) {
+        return null;
+      }
+      throw error;
+    }
   }
 
   async function sessionMessages(sessionID: string, limit?: number): Promise<V1MessageWithParts[]> {
@@ -708,6 +747,17 @@ export function createV2OpencodeClient(options: V2ClientOptions): OpencodeClient
         run(async () =>
           (await client.session.diff({ sessionID: params.sessionID })).map(toV1FileDiff),
         ),
+      dashboardDiff: (sessionID: string) => run(() => readDashboardDiff(sessionID)),
+      latestLocationChange: (sessionID: string) =>
+        run(async () => {
+          const { data: [change] } = await client.message.list({
+            sessionID, type: "location-switched", order: "desc", limit: 1,
+          });
+          if (change && change.type !== "location-switched") {
+            throw new Error("OpenCode returned a non-location message for the dashboard checkpoint");
+          }
+          return change?.id ?? null;
+        }),
       fork: (params: { sessionID: string; messageID?: string }) =>
         run(async () =>
           toV1Session(

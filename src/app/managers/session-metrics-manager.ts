@@ -1,4 +1,4 @@
-import { opencodeClient } from "../../opencode/client.js";
+import { opencodeClient, opencodeServerVersion, opencodeV2Client } from "../../opencode/client.js";
 import { logger } from "../../utils/logger.js";
 import { safeBackgroundTask } from "../../utils/safe-background-task.js";
 import {
@@ -23,6 +23,7 @@ interface LiveMetrics extends SessionMetrics {
   contextRevision: number;
   costRevision: number;
   diffRevision: number;
+  filesLocationChange: string | null | undefined;
   snapshotRevision: number;
   lastSnapshotCost: number | null;
 }
@@ -68,6 +69,14 @@ async function readContext(
   return { tokensUsed, cost: sessionCost ?? Math.max(previousCost ?? 0, windowCost) };
 }
 
+function summarizeFiles(
+  files: ReadonlyArray<{ file?: string; additions: number; deletions: number }>,
+): FileChange[] {
+  return files.flatMap(({ file, additions, deletions }) =>
+    file ? [{ file, additions, deletions }] : [],
+  );
+}
+
 async function readFiles(session: SessionLocation): Promise<FileChange[] | null> {
   try {
     const { data, error } = await opencodeClient.session.diff({
@@ -75,9 +84,7 @@ async function readFiles(session: SessionLocation): Promise<FileChange[] | null>
       directory: session.directory,
     });
     if (!error && data) {
-      return data.flatMap(({ file, additions, deletions }) =>
-        file ? [{ file, additions, deletions }] : [],
-      );
+      return summarizeFiles(data);
     }
   } catch (error) {
     logger.debug(`[SessionMetrics] Could not load diff for ${session.id}:`, error);
@@ -142,13 +149,15 @@ export class SessionMetricsManager {
       contextRevision: 0,
       costRevision: 0,
       diffRevision: 0,
+      filesLocationChange: undefined,
       snapshotRevision: 0,
       lastSnapshotCost: null,
     };
     this.live = live;
     const task = Promise.all([
       this.refreshContextLimit(),
-      ...(created ? [] : [this.refreshContext(live), this.refreshFiles(live)]),
+      ...(created ? [] : [this.refreshContext(live)]),
+      ...(!created && opencodeServerVersion === "v1" ? [this.refreshFiles(live)] : []),
     ]).then(() => {});
     this.preparing = task;
     try {
@@ -206,9 +215,40 @@ export class SessionMetricsManager {
 
   onSessionDiff(sessionId: string, files: FileChange[]): void {
     const live = this.live;
-    if (live?.session.id !== sessionId) return;
+    if (opencodeServerVersion === "v2" || live?.session.id !== sessionId) return;
     live.diffRevision++;
     live.changedFiles = files;
+  }
+
+  private async snapshotV2Files(
+    sessionId: string,
+    live: LiveMetrics | null,
+    revision: number | undefined,
+  ): Promise<FileChange[] | null> {
+    const isCurrent = () => this.live === live && live?.diffRevision === revision;
+    const { data: before } = await opencodeV2Client.session.latestLocationChange(sessionId);
+    const { data, error } = await opencodeV2Client.session.dashboardDiff(sessionId);
+    if (data !== undefined) {
+      const files = data === null ? null : summarizeFiles(data);
+      if (live && isCurrent()) {
+        // Associate this read with the location before it started, never a later move.
+        live.filesLocationChange = before;
+        live.changedFiles = before === undefined ? null : files;
+      }
+      return files;
+    }
+
+    logger.debug(`[SessionMetrics] Could not load session diff for ${sessionId}:`, error);
+    if (!live || !isCurrent() || !live.changedFiles) return null;
+    const { data: after } = await opencodeV2Client.session.latestLocationChange(sessionId);
+    if (!isCurrent()) return null;
+    if (
+      (before !== undefined && before !== live.filesLocationChange) ||
+      (after !== undefined && after !== live.filesLocationChange)
+    ) {
+      live.changedFiles = null;
+    }
+    return after === undefined ? null : live.changedFiles;
   }
 
   async snapshot(session: SessionLocation): Promise<SessionMetrics & { tokensLimit: number }> {
@@ -220,12 +260,13 @@ export class SessionMetricsManager {
     const previousCosts = [live?.cost, live?.lastSnapshotCost].filter((cost) => cost != null);
     const previousCost = previousCosts.length ? Math.max(...previousCosts) : null;
     const { providerID, modelID } = getStoredModel();
+    const useV2Diff = opencodeServerVersion === "v2";
     const [context, files, tokensLimit] = await Promise.all([
       readContext(session, previousCost),
-      readFiles(session),
+      useV2Diff ? this.snapshotV2Files(session.id, live, diffRevision) : readFiles(session),
       getModelContextLimit(providerID, modelID).catch(() => DEFAULT_CONTEXT_LIMIT),
     ]);
-    if (live && this.live === live && live.diffRevision === diffRevision && files) {
+    if (!useV2Diff && live && this.live === live && live.diffRevision === diffRevision && files) {
       live.changedFiles = files;
     }
     const readCost = context.cost ?? previousCost;
@@ -243,10 +284,11 @@ export class SessionMetricsManager {
         null,
       tokensLimit,
       cost,
-      changedFiles:
-        (live?.diffRevision !== diffRevision ? live?.changedFiles : files) ??
-        live?.changedFiles ??
-        files,
+      changedFiles: useV2Diff
+        ? files
+        : (live?.diffRevision !== diffRevision ? live?.changedFiles : files) ??
+          live?.changedFiles ??
+          files,
     };
   }
 

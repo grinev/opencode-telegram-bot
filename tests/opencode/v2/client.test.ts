@@ -268,9 +268,85 @@ describe("opencode/v2/client", () => {
 
     const result = await createClient().session.diff({ sessionID: "ses-1" });
 
+    expect(fake.client.session.diff).toHaveBeenCalledExactlyOnceWith({ sessionID: "ses-1" });
     expect(result.data).toEqual([
       { file: "src/a.ts", patch: "@@", additions: 2, deletions: 1, status: "modified" },
     ]);
+  });
+
+  it("reads the full dashboard range using only the first and latest delivered user messages", async () => {
+    const client = createClient() as unknown as V2ClientExtension;
+    const file = { file: "src/a.ts", patch: "@@", additions: 2, deletions: 1, status: "modified" };
+    fake.client.message.list
+      .mockResolvedValueOnce({ data: [{ id: "msg-first", type: "user" }] })
+      .mockResolvedValueOnce({ data: [{ id: "msg-steered", type: "user" }] });
+    fake.client.session.diff.mockResolvedValue([file]);
+
+    expect((await client.session.dashboardDiff("ses-1")).data).toEqual([file]);
+    expect(fake.client.message.list.mock.calls).toEqual([
+      [{ sessionID: "ses-1", type: "user", order: "asc", limit: 1 }],
+      [{ sessionID: "ses-1", type: "user", order: "desc", limit: 1 }],
+    ]);
+    expect(fake.client.session.diff).toHaveBeenCalledExactlyOnceWith({
+      sessionID: "ses-1", from: "msg-first", to: "msg-steered", context: 0,
+    });
+  });
+
+  it("returns an empty dashboard diff when the session has no user turns", async () => {
+    const client = createClient() as unknown as V2ClientExtension;
+    fake.client.message.list.mockResolvedValue({ data: [] });
+
+    expect((await client.session.dashboardDiff("ses-1")).data).toEqual([]);
+    expect(fake.client.session.diff).not.toHaveBeenCalled();
+  });
+
+  it("uses the same bound twice for one user turn and preserves an empty response", async () => {
+    const client = createClient() as unknown as V2ClientExtension;
+    fake.client.message.list.mockResolvedValue({ data: [{ id: "msg-only", type: "user" }] });
+    fake.client.session.diff.mockResolvedValue([]);
+
+    expect((await client.session.dashboardDiff("ses-1")).data).toEqual([]);
+    expect(fake.client.session.diff).toHaveBeenCalledExactlyOnceWith({
+      sessionID: "ses-1", from: "msg-only", to: "msg-only", context: 0,
+    });
+  });
+
+  it("distinguishes the cross-location rejection from other validation errors", async () => {
+    const client = createClient() as unknown as V2ClientExtension;
+    fake.client.message.list.mockResolvedValue({ data: [{ id: "msg-user", type: "user" }] });
+    const invalidRange = Object.assign(new Error("A different validation error"), {
+      name: "InvalidRequestError", field: "to",
+    });
+    fake.client.session.diff
+      .mockRejectedValueOnce(Object.assign(new Error("Turn range spans a location change"), {
+        name: "InvalidRequestError", field: "to",
+      }))
+      .mockRejectedValueOnce(invalidRange);
+
+    expect(await client.session.dashboardDiff("ses-1")).toEqual({ data: null, error: undefined });
+    expect((await client.session.dashboardDiff("ses-1")).error).toBe(invalidRange);
+  });
+
+  it("leaves a failed history lookup as an ordinary error", async () => {
+    const client = createClient() as unknown as V2ClientExtension;
+    const offline = new Error("offline");
+    fake.client.message.list.mockRejectedValue(offline);
+
+    expect((await client.session.dashboardDiff("ses-1")).error).toBe(offline);
+    expect(fake.client.session.diff).not.toHaveBeenCalled();
+  });
+
+  it("reads a durable location-change checkpoint without loading the transcript", async () => {
+    const client = createClient() as unknown as V2ClientExtension;
+    fake.client.message.list
+      .mockResolvedValueOnce({ data: [{ id: "msg-move", type: "location-switched" }] })
+      .mockResolvedValueOnce({ data: [] });
+
+    expect((await client.session.latestLocationChange("ses-1")).data).toBe("msg-move");
+    expect(fake.client.message.list).toHaveBeenCalledExactlyOnceWith({
+      sessionID: "ses-1", type: "location-switched", order: "desc", limit: 1,
+    });
+    expect((await client.session.latestLocationChange("ses-1")).data).toBeNull();
   });
 
   it("switches the session model before admitting a prompt with queue delivery", async () => {
