@@ -2,7 +2,7 @@ import { InlineKeyboard, type Api, type Context } from "grammy";
 import type { AppContainer } from "../../app/bootstrap/app-container.js";
 import { formatDashboardGoalLine } from "../../app/formatters/goal-text.js";
 import type { DashboardCardManager } from "../../app/managers/dashboard-card-manager.js";
-import { getGitWorktreeContext } from "../../app/services/worktree-service.js";
+import { getGitWorktreeDisplayContext } from "../../app/services/worktree-service.js";
 import { t } from "../../i18n/index.js";
 import { logger } from "../../utils/logger.js";
 import { getDashboardButtonLabel, getDashboardSelection } from "../keyboards/dashboard-button.js";
@@ -53,7 +53,7 @@ export async function handleDashboardOpen(ctx: Context, deps: DashboardDeps): Pr
     const [metrics, git] = await Promise.all([
       session ? sessionMetricsManager.snapshot(session) : null,
       project
-        ? getGitWorktreeContext(project.worktree).catch((error: unknown) => {
+        ? getGitWorktreeDisplayContext(project.worktree).catch((error: unknown) => {
             logger.debug(`[Dashboard] Could not load worktree for ${project.worktree}:`, error);
             return null;
           })

@@ -14,7 +14,7 @@ const mocked = vi.hoisted(() => ({
   getCurrentProjectMock: vi.fn(),
   fetchCurrentAgentMock: vi.fn(),
   fetchCurrentModelMock: vi.fn(),
-  getGitWorktreeContextMock: vi.fn(),
+  getGitWorktreeDisplayContextMock: vi.fn(),
   keyboardInitializeMock: vi.fn(),
   keyboardUpdateContextMock: vi.fn(),
   keyboardGetKeyboardMock: vi.fn(),
@@ -66,7 +66,7 @@ vi.mock("../../../src/app/services/model-selection-service.js", () => ({
 }));
 
 vi.mock("../../../src/app/services/worktree-service.js", () => ({
-  getGitWorktreeContext: mocked.getGitWorktreeContextMock,
+  getGitWorktreeDisplayContext: mocked.getGitWorktreeDisplayContextMock,
 }));
 
 vi.mock("../../../src/bot/messages/telegram-text.js", () => ({
@@ -97,7 +97,7 @@ describe("bot/commands/status-command", () => {
     mocked.getCurrentProjectMock.mockReset();
     mocked.fetchCurrentAgentMock.mockReset();
     mocked.fetchCurrentModelMock.mockReset();
-    mocked.getGitWorktreeContextMock.mockReset();
+    mocked.getGitWorktreeDisplayContextMock.mockReset();
     mocked.keyboardInitializeMock.mockReset();
     mocked.keyboardUpdateContextMock.mockReset();
     mocked.keyboardGetKeyboardMock.mockReset();
@@ -118,7 +118,7 @@ describe("bot/commands/status-command", () => {
     mocked.getCurrentProjectMock.mockReturnValue({ id: "p1", worktree: "/repo", name: "Repo" });
     mocked.fetchCurrentAgentMock.mockResolvedValue("build");
     mocked.fetchCurrentModelMock.mockReturnValue({ providerID: "openai", modelID: "gpt-5" });
-    mocked.getGitWorktreeContextMock.mockResolvedValue(null);
+    mocked.getGitWorktreeDisplayContextMock.mockResolvedValue(null);
     mocked.keyboardGetKeyboardMock.mockReturnValue({ inline_keyboard: [] });
     mocked.pinnedGetContextLimitMock.mockReturnValue(200000);
     mocked.pinnedRefreshContextLimitMock.mockResolvedValue(undefined);
@@ -171,12 +171,11 @@ describe("bot/commands/status-command", () => {
       worktree: "/repo-feature",
       name: "Repo",
     });
-    mocked.getGitWorktreeContextMock.mockResolvedValue({
+    mocked.getGitWorktreeDisplayContextMock.mockResolvedValue({
       mainProjectPath: "/repo-main",
       activeWorktreePath: "/repo-feature",
       branch: "feature/mobile",
       isLinkedWorktree: true,
-      worktrees: [],
     });
 
     const ctx = {

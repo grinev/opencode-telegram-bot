@@ -20,7 +20,9 @@ vi.mock("../../../src/app/stores/settings-store.js", () => ({
   getCurrentProject: selected.getCurrentProject,
   getCurrentSession: selected.getCurrentSession,
 }));
-vi.mock("../../../src/app/services/worktree-service.js", () => ({ getGitWorktreeContext: selected.git }));
+vi.mock("../../../src/app/services/worktree-service.js", () => ({
+  getGitWorktreeDisplayContext: selected.git,
+}));
 
 function fixture(label = "📋 [Project] Full session title") {
   const api = { sendMessage: vi.fn(), deleteMessage: vi.fn().mockResolvedValue(true) };

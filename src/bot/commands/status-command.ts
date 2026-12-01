@@ -1,7 +1,7 @@
 import { CommandContext, Context } from "grammy";
 import type { AppContainer } from "../../app/bootstrap/app-container.js";
 import { checkOpencodeHealth } from "../../opencode/server-health.js";
-import { getGitWorktreeContext } from "../../app/services/worktree-service.js";
+import { getGitWorktreeDisplayContext } from "../../app/services/worktree-service.js";
 import { fetchSessionTitle, getCurrentSession } from "../../app/services/session-service.js";
 import { formatSessionTitle } from "../../app/formatters/session-title-formatter.js";
 import { getCurrentProject } from "../../app/stores/settings-store.js";
@@ -53,7 +53,7 @@ export async function statusCommand(ctx: CommandContext<Context>, deps: StatusCo
       let linkedWorktreePath: string | null = null;
 
       try {
-        const worktreeContext = await getGitWorktreeContext(currentProject.worktree);
+        const worktreeContext = await getGitWorktreeDisplayContext(currentProject.worktree);
         if (worktreeContext) {
           projectDisplay = worktreeContext.branch
             ? `${worktreeContext.mainProjectPath}: ${worktreeContext.branch}`

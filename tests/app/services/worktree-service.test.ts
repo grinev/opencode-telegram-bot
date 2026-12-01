@@ -36,6 +36,7 @@ import {
   findWorktreeOwner,
   getCurrentFolderWorktreeContext,
   getGitWorktreeContext,
+  getGitWorktreeDisplayContext,
   resolveGitDir,
 } from "../../../src/app/services/worktree-service.js";
 
@@ -134,6 +135,41 @@ prunable gitdir file points to non-existent location
 
     await expect(resolveGitDir(path.resolve("D:/repo"))).resolves.toBeNull();
     await expect(getGitWorktreeContext(path.resolve("D:/repo"))).resolves.toBeNull();
+    await expect(getGitWorktreeDisplayContext(path.resolve("D:/repo"))).resolves.toBeNull();
+  });
+
+  it("reads the project's branch from HEAD without invoking Git", async () => {
+    const repoPath = path.resolve("D:/repo");
+    mocked.statMock.mockResolvedValue({ isDirectory: () => true });
+    mocked.readFileMock.mockResolvedValue("ref: refs/heads/main\n");
+
+    await expect(getGitWorktreeDisplayContext(repoPath)).resolves.toEqual({
+      mainProjectPath: repoPath,
+      activeWorktreePath: repoPath,
+      branch: "main",
+      isLinkedWorktree: false,
+    });
+    expect(mocked.readFileMock).toHaveBeenCalledWith(path.join(repoPath, ".git", "HEAD"), "utf-8");
+    expect(mocked.execFileMock).not.toHaveBeenCalled();
+  });
+
+  it("reads the linked worktree's own HEAD for display", async () => {
+    const mainWorktree = path.resolve("D:/repo");
+    const linkedWorktree = path.resolve("D:/repo-feature");
+    const linkedGitDir = path.join(mainWorktree, ".git", "worktrees", "feature");
+    mocked.statMock.mockResolvedValue({ isDirectory: () => false, isFile: () => true });
+    mocked.readFileMock
+      .mockResolvedValueOnce(`gitdir: ${linkedGitDir}\n`)
+      .mockResolvedValueOnce("ref: refs/heads/feature/worktree\n");
+
+    await expect(getGitWorktreeDisplayContext(linkedWorktree)).resolves.toEqual({
+      mainProjectPath: mainWorktree,
+      activeWorktreePath: linkedWorktree,
+      branch: "feature/worktree",
+      isLinkedWorktree: true,
+    });
+    expect(mocked.readFileMock).toHaveBeenLastCalledWith(path.join(linkedGitDir, "HEAD"), "utf-8");
+    expect(mocked.execFileMock).not.toHaveBeenCalled();
   });
 
   it("resolves main worktree metadata from git worktree list", async () => {
