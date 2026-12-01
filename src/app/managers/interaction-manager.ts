@@ -24,6 +24,8 @@ export const DEFAULT_ALLOWED_INTERACTION_COMMANDS = [
   "/opencode_stop",
 ] as const;
 
+export const SEARCH_INTERACTION_TTL_MS = 10 * 60 * 1000;
+
 function normalizeCommand(command: string): string | null {
   const trimmed = command.trim().toLowerCase();
   if (!trimmed) {
@@ -72,12 +74,7 @@ function isAgentRequestKind(kind: InteractionState["kind"]): boolean {
 }
 
 export type InteractionErrorScope =
-  | "question"
-  | "permission"
-  | "rename"
-  | "taskCreation"
-  | "interaction"
-  | "none";
+  "question" | "permission" | "rename" | "taskCreation" | "interaction" | "none";
 
 const SCOPE_TO_INTERACTION_KIND: Record<
   Exclude<InteractionErrorScope, "interaction" | "none">,

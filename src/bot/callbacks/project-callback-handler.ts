@@ -1,5 +1,6 @@
 import type { Context } from "grammy";
 import type { AppContainer } from "../../app/bootstrap/app-container.js";
+import { SEARCH_INTERACTION_TTL_MS } from "../../app/managers/interaction-manager.js";
 import { getListedProjects, getProjects } from "../../app/services/project-service.js";
 import {
   isForegroundBusy,
@@ -152,6 +153,7 @@ function startSearch(deps: ProjectSelectDeps): void {
     kind: "custom",
     expectedInput: "text",
     allowedCommands: [],
+    expiresInMs: SEARCH_INTERACTION_TTL_MS,
     metadata: { flow: "project-search", stage: "input", token: Symbol("project-search") },
   });
 }
@@ -177,6 +179,7 @@ export async function handleProjectSearchTextInput(
     if (!isSameSearch(deps, state)) return true;
     deps.interactionManager.transition({
       expectedInput: "callback",
+      expiresInMs: SEARCH_INTERACTION_TTL_MS,
       metadata: {
         ...state,
         stage: "results",

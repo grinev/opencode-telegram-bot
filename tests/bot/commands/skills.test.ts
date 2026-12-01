@@ -98,7 +98,8 @@ function createTextContext(text: string): Context {
 
 function createDeps(): ExecuteCommandDeps {
   return {
-    ...container, ensureEventSubscription: vi.fn(),
+    ...container,
+    ensureEventSubscription: vi.fn(),
     bot: {} as Bot<Context>,
   };
 }
@@ -317,7 +318,9 @@ describe("bot/commands/skills", () => {
     expect(handled).toBe(true);
     expect(ctx.editMessageText).toHaveBeenCalledTimes(1);
 
-    const [text, options] = defined((ctx.editMessageText as ReturnType<typeof vi.fn>).mock.calls[0]) as [
+    const [text, options] = defined(
+      (ctx.editMessageText as ReturnType<typeof vi.fn>).mock.calls[0],
+    ) as [
       string,
       { reply_markup: { inline_keyboard: Array<Array<{ callback_data?: string; text: string }>> } },
     ];
@@ -367,6 +370,7 @@ describe("bot/commands/skills", () => {
         kind: "custom",
         expectedInput: "text",
         allowedCommands: [],
+        expiresAt: expect.any(Number),
         metadata: { flow: "skills-search", stage: "input" },
       });
     });
@@ -499,11 +503,13 @@ describe("bot/commands/skills", () => {
         expect(container.interactionManager.getSnapshot()).toMatchObject({
           expectedInput: "mixed",
           allowedCommands: expect.arrayContaining(["/help", "/status", "/abort"]),
+          expiresAt: null,
           metadata: { flow: "skills", stage: "confirm", skillName: "skill-11", messageId: 903 },
         });
-        const execution = action === "arguments"
-          ? createTextContext("some arguments")
-          : createCallbackContext("skills:execute", 903);
+        const execution =
+          action === "arguments"
+            ? createTextContext("some arguments")
+            : createCallbackContext("skills:execute", 903);
         if (action === "arguments") {
           await handleSkillTextArguments(execution, deps);
         } else {
@@ -550,9 +556,10 @@ describe("bot/commands/skills", () => {
           container.foregroundSessionState.markBusy("session-1", "D:\\Projects\\Repo");
           return { data: catalog, error: null };
         });
-        const ctx = stage === "input"
-          ? createTextContext("skill")
-          : createCallbackContext("skills:search:page:1", 903);
+        const ctx =
+          stage === "input"
+            ? createTextContext("skill")
+            : createCallbackContext("skills:search:page:1", 903);
         if (stage === "input") {
           await handleSkillsSearchTextInput(ctx, createDeps());
           expect(ctx.reply).toHaveBeenCalledExactlyOnceWith(t("bot.session_busy"));
@@ -583,17 +590,26 @@ describe("bot/commands/skills", () => {
         expect(ctx.deleteMessage).not.toHaveBeenCalled();
         expect(container.interactionManager.getSnapshot()).toEqual(before);
         container.interactionManager.clear("agent_request_ended");
-        expect(await handleSkillsSearchTextInput(createTextContext("skill"), createDeps())).toBe(false);
+        expect(await handleSkillsSearchTextInput(createTextContext("skill"), createDeps())).toBe(
+          false,
+        );
       },
     );
 
     it.each([
-      "load", "send", "page load", "page edit", "selection edit", "start delete", "again delete",
+      "load",
+      "send",
+      "page load",
+      "page edit",
+      "selection edit",
+      "start delete",
+      "again delete",
     ])("does not overwrite a replacement interaction during %s", async (boundary) => {
-      const replace = () => startInteractionForTest(container.interactionManager, {
-        kind: "permission",
-        expectedInput: "callback",
-      });
+      const replace = () =>
+        startInteractionForTest(container.interactionManager, {
+          kind: "permission",
+          expectedInput: "callback",
+        });
       if (boundary === "start delete") {
         await skillsCommand(createCommandContext(100) as never, createDeps());
         const ctx = createCallbackContext("skills:search", 100);
@@ -621,9 +637,12 @@ describe("bot/commands/skills", () => {
         if (boundary === "load") expect(ctx.reply).not.toHaveBeenCalled();
       } else {
         await showResults();
-        const data = boundary === "selection edit"
-          ? "result:0"
-          : boundary === "again delete" ? "again" : "page:1";
+        const data =
+          boundary === "selection edit"
+            ? "result:0"
+            : boundary === "again delete"
+              ? "again"
+              : "page:1";
         const ctx = createCallbackContext(`skills:search:${data}`, 903);
         if (boundary === "page load") {
           mocked.commandListMock.mockImplementationOnce(async () => {
@@ -668,7 +687,10 @@ describe("bot/commands/skills", () => {
         await showResults();
         const ctx = createCallbackContext("skills:search:result:0", 903);
         vi.mocked(ctx.editMessageText).mockImplementationOnce(async () => {
-          startInteractionForTest(container.interactionManager, { kind, expectedInput: "callback" });
+          startInteractionForTest(container.interactionManager, {
+            kind,
+            expectedInput: "callback",
+          });
           throw new Error("Telegram edit failed");
         });
         await expect(handleSkillsCallback(ctx, createDeps())).resolves.toBe(true);
@@ -684,7 +706,9 @@ describe("bot/commands/skills", () => {
       vi.mocked(ctx.editMessageText).mockRejectedValueOnce(new Error("Telegram edit failed"));
       await expect(handleSkillsCallback(ctx, createDeps())).resolves.toBe(true);
       expect(container.interactionManager.getSnapshot()).toBeNull();
-      expect(ctx.answerCallbackQuery).toHaveBeenCalledWith({ text: t("callback.processing_error") });
+      expect(ctx.answerCallbackQuery).toHaveBeenCalledWith({
+        text: t("callback.processing_error"),
+      });
       expect(mocked.processUserPromptMock).not.toHaveBeenCalled();
     });
 
@@ -701,13 +725,18 @@ describe("bot/commands/skills", () => {
       "keeps the initial notice without Search for %s",
       async (reason) => {
         if (reason === "no project") mocked.currentProject = null;
-        if (reason === "empty catalog") mocked.commandListMock.mockResolvedValueOnce({ data: [], error: null });
-        if (reason === "catalog error") mocked.commandListMock.mockRejectedValueOnce(new Error("offline"));
+        if (reason === "empty catalog")
+          mocked.commandListMock.mockResolvedValueOnce({ data: [], error: null });
+        if (reason === "catalog error")
+          mocked.commandListMock.mockRejectedValueOnce(new Error("offline"));
         const ctx = createCommandContext(100);
         await skillsCommand(ctx as never, createDeps());
-        const key = reason === "no project"
-          ? "bot.project_not_selected"
-          : reason === "empty catalog" ? "skills.empty" : "skills.fetch_error";
+        const key =
+          reason === "no project"
+            ? "bot.project_not_selected"
+            : reason === "empty catalog"
+              ? "skills.empty"
+              : "skills.fetch_error";
         expect(ctx.reply).toHaveBeenCalledWith(t(key));
         expect(container.interactionManager.getSnapshot()).toBeNull();
       },

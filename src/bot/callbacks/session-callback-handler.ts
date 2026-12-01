@@ -1,5 +1,6 @@
 import type { Bot, Context } from "grammy";
 import type { AppContainer } from "../../app/bootstrap/app-container.js";
+import { SEARCH_INTERACTION_TTL_MS } from "../../app/managers/interaction-manager.js";
 import { opencodeClient } from "../../opencode/client.js";
 import {
   getStoredAgent,
@@ -98,6 +99,7 @@ function startSessionSearch(deps: SessionSearchDeps): void {
     kind: "custom",
     expectedInput: "text",
     allowedCommands: [],
+    expiresInMs: SEARCH_INTERACTION_TTL_MS,
     metadata: { flow: "session-search", stage: "input", token: Symbol("session-search") },
   });
 }
@@ -121,6 +123,7 @@ export async function handleSessionSearchTextInput(
     if (!sameSessionSearch(deps, state)) return true;
     deps.interactionManager.transition({
       expectedInput: "callback",
+      expiresInMs: SEARCH_INTERACTION_TTL_MS,
       metadata: {
         ...state,
         stage: "results",
@@ -570,10 +573,11 @@ export async function handleBackgroundSessionOpen(
     if (rollback) {
       await restoreSelectionAfterFailedOpen(ctx, deps, rollback);
     }
-    if (ctx.chat && (
-      getCurrentProject()?.worktree !== previousProject?.worktree ||
-      getCurrentSession()?.id !== previousSession?.id
-    )) {
+    if (
+      ctx.chat &&
+      (getCurrentProject()?.worktree !== previousProject?.worktree ||
+        getCurrentSession()?.id !== previousSession?.id)
+    ) {
       await deps.keyboardManager.sendKeyboardUpdate(ctx.chat.id);
     }
     await ctx

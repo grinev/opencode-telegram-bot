@@ -1,9 +1,15 @@
 import type { Context } from "grammy";
 import type { AppContainer } from "../../app/bootstrap/app-container.js";
 import { config } from "../../config.js";
-import { loadSkillsCatalog, type SkillCatalogItem } from "../../app/services/skills-catalog-service.js";
+import {
+  loadSkillsCatalog,
+  type SkillCatalogItem,
+} from "../../app/services/skills-catalog-service.js";
 import { isForegroundBusy } from "../../app/services/run-control-service.js";
-import { DEFAULT_ALLOWED_INTERACTION_COMMANDS } from "../../app/managers/interaction-manager.js";
+import {
+  DEFAULT_ALLOWED_INTERACTION_COMMANDS,
+  SEARCH_INTERACTION_TTL_MS,
+} from "../../app/managers/interaction-manager.js";
 import { replyBusyBlocked } from "../messages/busy-blocked-renderer.js";
 import { getCurrentProject } from "../../app/stores/settings-store.js";
 import type { InteractionState } from "../../app/types/interaction.js";
@@ -328,6 +334,7 @@ function startSkillsSearch(deps: SkillsSearchDeps): void {
     kind: "custom",
     expectedInput: "text",
     allowedCommands: [],
+    expiresInMs: SEARCH_INTERACTION_TTL_MS,
     metadata: { flow: "skills-search", stage: "input", token: Symbol("skills-search") },
   });
 }
@@ -354,6 +361,7 @@ export async function handleSkillsSearchTextInput(
     if (!sameSkillsSearch(deps, state)) return true;
     deps.interactionManager.transition({
       expectedInput: "callback",
+      expiresInMs: SEARCH_INTERACTION_TTL_MS,
       metadata: {
         ...state,
         stage: "results",
@@ -426,10 +434,7 @@ async function handleSkillsSearchCallback(
     try {
       const project = getCurrentProject();
       if (!project) throw new Error("Project no longer selected");
-      const skills = filterSkillsForSearch(
-        await loadSkillsCatalog(project.worktree),
-        state.query,
-      );
+      const skills = filterSkillsForSearch(await loadSkillsCatalog(project.worktree), state.query);
       if (!sameSkillsSearch(deps, state)) {
         await ctx.answerCallbackQuery().catch(() => {});
         return true;
@@ -478,6 +483,7 @@ async function handleSkillsSearchCallback(
       deps.interactionManager.transition({
         expectedInput: "mixed",
         allowedCommands: [...DEFAULT_ALLOWED_INTERACTION_COMMANDS],
+        expiresInMs: null,
         metadata: {
           flow: "skills",
           stage: "confirm",

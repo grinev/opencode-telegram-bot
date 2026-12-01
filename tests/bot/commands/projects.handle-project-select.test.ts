@@ -1,6 +1,8 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Context } from "grammy";
 import { t } from "../../../src/i18n/index.js";
+import { SEARCH_INTERACTION_TTL_MS } from "../../../src/app/managers/interaction-manager.js";
+import { resolveInteractionGuardDecision } from "../../../src/bot/middleware/interaction-guard-decision.js";
 import {
   handleProjectSearchCallback,
   handleProjectSearchTextInput,
@@ -280,6 +282,43 @@ describe("bot/commands/projects handleProjectSelect", () => {
     await handleProjectSearchCallback(ctx, createDeps());
     expect(mocked.clearAllInteractionStateMock).toHaveBeenCalledWith("project_select_error");
     expect(ctx.answerCallbackQuery).toHaveBeenCalledWith({ text: t("projects.select_error") });
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("expires abandoned project search so commands recover after SEARCH_INTERACTION_TTL_MS", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-01-01T00:00:00.000Z"));
+
+    container.interactionManager.start({
+      kind: "inline",
+      expectedInput: "callback",
+      metadata: { menuKind: "project", messageId: 9 },
+    });
+    const ctx = createCallbackContext("projects:search");
+    Object.assign(ctx, { deleteMessage: vi.fn().mockResolvedValue(undefined) });
+    await handleProjectSearchCallback(ctx, createDeps());
+
+    const snapshot = container.interactionManager.getSnapshot();
+    expect(snapshot?.expiresAt).toBe(Date.now() + SEARCH_INTERACTION_TTL_MS);
+
+    vi.advanceTimersByTime(SEARCH_INTERACTION_TTL_MS);
+
+    const expiredDecision = resolveInteractionGuardDecision(
+      { message: { text: "/status" } } as Context,
+      container,
+    );
+    expect(expiredDecision.allow).toBe(false);
+    expect(expiredDecision.reason).toBe("expired");
+    expect(container.interactionManager.isActive()).toBe(false);
+
+    const nextDecision = resolveInteractionGuardDecision(
+      { message: { text: "/status" } } as Context,
+      container,
+    );
+    expect(nextDecision.allow).toBe(true);
   });
 
   it("does not reset a replacement interaction when selecting a result", async () => {
