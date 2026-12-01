@@ -414,10 +414,7 @@ describe("bot/commands/commands", () => {
         entities: [{ type: "code", offset: t("commands.executing_prefix").length + 1, length: 5 }],
       },
     );
-    expect(mocked.suppressionRegisterMock).toHaveBeenCalledWith(
-      "session-1",
-      "/poem about spring",
-    );
+    expect(mocked.suppressionRegisterMock).toHaveBeenCalledWith("session-1", "/poem about spring");
     expect(mocked.sessionCommandMock).toHaveBeenCalledWith({
       sessionID: "session-1",
       directory: "D:\\Projects\\Repo",
@@ -708,7 +705,9 @@ describe("bot/commands/commands", () => {
     expect(handled).toBe(true);
     expect(ctx.editMessageText).toHaveBeenCalledTimes(1);
 
-    const [text, options] = defined((ctx.editMessageText as ReturnType<typeof vi.fn>).mock.calls[0]) as [
+    const [text, options] = defined(
+      (ctx.editMessageText as ReturnType<typeof vi.fn>).mock.calls[0],
+    ) as [
       string,
       { reply_markup: { inline_keyboard: Array<Array<{ callback_data?: string; text: string }>> } },
     ];
@@ -822,6 +821,7 @@ describe("bot/commands/commands", () => {
         kind: "custom",
         expectedInput: "text",
         allowedCommands: [],
+        expiresAt: expect.any(Number),
         metadata: { flow: "commands-search", stage: "input" },
       });
     });
@@ -951,6 +951,7 @@ describe("bot/commands/commands", () => {
       expect(container.interactionManager.getSnapshot()).toMatchObject({
         expectedInput: "mixed",
         allowedCommands: expect.arrayContaining(["/help", "/status", "/abort"]),
+        expiresAt: null,
         metadata: { flow: "commands", stage: "confirm", commandName: "command-11", messageId: 903 },
       });
       await handleCommandTextArguments(createTextContext("some arguments"), createDeps());
@@ -1099,7 +1100,10 @@ describe("bot/commands/commands", () => {
         await showResults();
         const ctx = createCallbackContext("commands:search:result:0", 903);
         vi.mocked(ctx.editMessageText).mockImplementationOnce(async () => {
-          startInteractionForTest(container.interactionManager, { kind, expectedInput: "callback" });
+          startInteractionForTest(container.interactionManager, {
+            kind,
+            expectedInput: "callback",
+          });
           throw new Error("Telegram edit failed");
         });
         await expect(handleCommandsCallback(ctx, createDeps())).resolves.toBe(true);
@@ -1115,7 +1119,9 @@ describe("bot/commands/commands", () => {
       vi.mocked(ctx.editMessageText).mockRejectedValueOnce(new Error("Telegram edit failed"));
       await expect(handleCommandsCallback(ctx, createDeps())).resolves.toBe(true);
       expect(container.interactionManager.getSnapshot()).toBeNull();
-      expect(ctx.answerCallbackQuery).toHaveBeenCalledWith({ text: t("callback.processing_error") });
+      expect(ctx.answerCallbackQuery).toHaveBeenCalledWith({
+        text: t("callback.processing_error"),
+      });
       expect(mocked.sessionCommandMock).not.toHaveBeenCalled();
     });
 

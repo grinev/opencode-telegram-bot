@@ -16,7 +16,10 @@ import {
 import type { SessionInfo } from "../../app/types/session.js";
 import { ingestSessionInfoForCache } from "../../app/services/session-cache-service.js";
 import type { InteractionState } from "../../app/types/interaction.js";
-import { DEFAULT_ALLOWED_INTERACTION_COMMANDS } from "../../app/managers/interaction-manager.js";
+import {
+  DEFAULT_ALLOWED_INTERACTION_COMMANDS,
+  SEARCH_INTERACTION_TTL_MS,
+} from "../../app/managers/interaction-manager.js";
 import { getStoredAgent, resolveProjectAgent } from "../../app/services/agent-selection-service.js";
 import { getStoredModel } from "../../app/services/model-selection-service.js";
 import { safeBackgroundTask } from "../../utils/safe-background-task.js";
@@ -235,7 +238,10 @@ async function ensureSessionForProject(
     deps.keyboardManager.initialize(ctx.api, ctx.chat!.id);
     deps.keyboardManager.clearContext();
     const keyboard = deps.keyboardManager.getKeyboard();
-    await ctx.reply(t("bot.session_reset_project_mismatch"), keyboard ? { reply_markup: keyboard } : undefined);
+    await ctx.reply(
+      t("bot.session_reset_project_mismatch"),
+      keyboard ? { reply_markup: keyboard } : undefined,
+    );
     currentSession = null;
   }
 
@@ -516,6 +522,7 @@ function startCommandsSearch(deps: CommandsSearchDeps): void {
     kind: "custom",
     expectedInput: "text",
     allowedCommands: [],
+    expiresInMs: SEARCH_INTERACTION_TTL_MS,
     metadata: { flow: "commands-search", stage: "input", token: Symbol("commands-search") },
   });
 }
@@ -538,6 +545,7 @@ export async function handleCommandsSearchTextInput(
     if (!sameCommandsSearch(deps, state)) return true;
     deps.interactionManager.transition({
       expectedInput: "callback",
+      expiresInMs: SEARCH_INTERACTION_TTL_MS,
       metadata: {
         ...state,
         stage: "results",
@@ -658,6 +666,7 @@ async function handleCommandsSearchCallback(
       deps.interactionManager.transition({
         expectedInput: "mixed",
         allowedCommands: [...DEFAULT_ALLOWED_INTERACTION_COMMANDS],
+        expiresInMs: null,
         metadata: {
           flow: "commands",
           stage: "confirm",
