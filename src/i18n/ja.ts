@@ -591,6 +591,8 @@ export const ja: I18nDictionary = {
   "pinned.files.item": "  {path}{diff}",
   "pinned.files.more": "  ... ほか{count}件",
 
+  "tool.local_page.hint":
+    "🌐 このステップは {url} を使用します。このアドレスは OpenCode を実行しているマシンでのみ開けます。エージェントが止まって見える場合は、そのマシンでページを開くか /abort で実行を中断してください。",
   "tool.todo.overflow": "*（ほか{count}件のタスク）*",
   "tool.file_header.write":
     "ファイル/パスに書き込み：{path}\n============================================================\n\n",

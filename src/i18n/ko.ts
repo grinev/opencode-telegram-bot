@@ -527,6 +527,8 @@ export const ko: I18nDictionary = {
   "pinned.files.item": "  {path}{diff}",
   "pinned.files.more": "  ... 외 {count}개",
 
+  "tool.local_page.hint":
+    "🌐 이 단계는 {url}을(를) 사용합니다. 이 주소는 OpenCode가 실행 중인 컴퓨터에서만 열 수 있습니다. 에이전트가 멈춘 것 같으면 그 컴퓨터에서 페이지를 열거나 /abort로 실행을 중단하세요.",
   "tool.todo.overflow": "*({count}개 작업 더 보기)*",
   "tool.file_header.write":
     "파일 쓰기 경로: {path}\n============================================================\n\n",

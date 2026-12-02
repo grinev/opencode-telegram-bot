@@ -537,6 +537,8 @@ export const es: I18nDictionary = {
   "pinned.files.item": "  {path}{diff}",
   "pinned.files.more": "  ... y {count} más",
 
+  "tool.local_page.hint":
+    "🌐 Este paso usa {url}, disponible solo en la máquina que ejecuta OpenCode. Si el agente parece atascado, abre la página allí o detén la ejecución con /abort.",
   "tool.todo.overflow": "*({count} tareas más)*",
   "tool.file_header.write":
     "Escribir archivo/ruta: {path}\n============================================================\n\n",

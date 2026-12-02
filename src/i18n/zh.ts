@@ -485,6 +485,8 @@ export const zh: I18nDictionary = {
   "pinned.files.item": "  {path}{diff}",
   "pinned.files.more": "  ... 还有 {count} 个",
 
+  "tool.local_page.hint":
+    "🌐 此步骤使用 {url}，该地址只能在运行 OpenCode 的机器上打开。如果代理看起来卡住了，请在那台机器上打开页面，或用 /abort 中断运行。",
   "tool.todo.overflow": "*(还有 {count} 个任务)*",
   "tool.file_header.write":
     "写入文件/路径: {path}\n============================================================\n\n",

@@ -574,6 +574,8 @@ export const en = {
   "pinned.files.item": "  {path}{diff}",
   "pinned.files.more": "  ... and {count} more",
 
+  "tool.local_page.hint":
+    "🌐 This step uses {url} — reachable only on the machine running OpenCode. If the agent looks stuck, open the page there or stop the run with /abort.",
   "tool.todo.overflow": "*({count} more tasks)*",
   "tool.file_header.write":
     "Write File/Path: {path}\n============================================================\n\n",
