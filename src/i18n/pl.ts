@@ -567,6 +567,8 @@ export const pl: I18nDictionary = {
   "pinned.files.title": "Pliki ({count}):",
   "pinned.files.item": "  {path}{diff}",
   "pinned.files.more": "  ... i {count} więcej",
+  "tool.local_page.hint":
+    "🌐 Ten krok używa {url} — dostępnego tylko na maszynie z OpenCode. Jeśli agent wygląda na zawieszonego, otwórz stronę tam lub przerwij uruchomienie poleceniem /abort.",
   "tool.todo.overflow": "*({count} więcej zadań)*",
   "tool.file_header.write":
     "Zapis pliku/ścieżki: {path}\n============================================================\n\n",

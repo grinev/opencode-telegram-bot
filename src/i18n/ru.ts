@@ -528,6 +528,8 @@ export const ru: I18nDictionary = {
   "pinned.files.item": "  {path}{diff}",
   "pinned.files.more": "  ... и еще {count}",
 
+  "tool.local_page.hint":
+    "🌐 Этот шаг использует {url} — адрес открывается только на машине с OpenCode. Если агент выглядит зависшим, откройте страницу там или прервите прогон командой /abort.",
   "tool.todo.overflow": "*(ещё {count} задач)*",
   "tool.file_header.write":
     "Write File/Path: {path}\n============================================================\n\n",

@@ -520,6 +520,8 @@ export const tr: I18nDictionary = {
   "pinned.files.item": "  {path}{diff}",
   "pinned.files.more": "  ... ve {count} tane daha",
 
+  "tool.local_page.hint":
+    "🌐 Bu adım {url} kullanıyor — yalnızca OpenCode'un çalıştığı makineden açılabilir. Aracı takılmış görünüyorsa sayfayı orada açın veya çalışmayı /abort ile durdurun.",
   "tool.todo.overflow": "*({count} görev daha)*",
   "tool.file_header.write":
     "Dosya/Yol yaz: {path}\n============================================================\n\n",
