@@ -1,4 +1,5 @@
 import { logger } from "../../../utils/logger.js";
+import { t } from "../../../i18n/index.js";
 import {
   outlivesParentTurn,
   type SubagentInfo,
@@ -361,6 +362,54 @@ async function refreshSubagentCards(
   }
 }
 
+// A page on the machine that runs OpenCode. The host must end here, so a
+// localhost-looking subdomain such as localhost.example.com does not count.
+const LOCAL_PAGE_URL_PATTERN =
+  /https?:\/\/(?:localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\])(?::\d{1,5})?(?=[/\s"'<>]|$)[^\s"'<>]*/i;
+const HINTED_CALL_LIMIT = 1000;
+const hintedLocalPageCalls = new Set<string>();
+
+/** The first local page the call mentions, or null when it mentions none. */
+export function findLocalPageUrl(toolInfo: ToolInfo): string | null {
+  const state = toolInfo.state;
+  const candidates = [
+    toolInfo.title,
+    toolInfo.input ? JSON.stringify(toolInfo.input) : undefined,
+    state.status === "pending" ? state.raw : undefined,
+    "metadata" in state && typeof state.metadata?.output === "string"
+      ? state.metadata.output
+      : undefined,
+  ];
+
+  for (const candidate of candidates) {
+    const match = candidate ? LOCAL_PAGE_URL_PATTERN.exec(candidate) : null;
+    if (match) {
+      return match[0].replace(/[.,;:!?]+$/, "");
+    }
+  }
+
+  return null;
+}
+
+/**
+ * Tells the user once per call that a step sits on a page only the machine with
+ * OpenCode can open, so a run waiting there does not look like an idle one.
+ */
+function notifyLocalPageHint(deps: ToolActivityDeps, sessionId: string, url: string): void {
+  const destination = deps.policy.getDestination(sessionId);
+  if (!destination) {
+    return;
+  }
+
+  void destination.api
+    .sendMessage(destination.chatId, t("tool.local_page.hint", { url }), {
+      link_preview_options: { is_disabled: true },
+    })
+    .catch((error) => {
+      logger.error("[Bot] Failed to send the local page hint", error);
+    });
+}
+
 /** Tool lines, live timers, subagent cards, tool files and compact activity. */
 export function registerToolActivityHandlers(deps: ToolActivityDeps): void {
   const { runtime, policy, summaryAggregator } = deps;
@@ -379,6 +428,16 @@ export function registerToolActivityHandlers(deps: ToolActivityDeps): void {
     }
 
     const status = "status" in toolInfo.state ? toolInfo.state.status : undefined;
+    if ((status === "running" || status === "pending") && !hintedLocalPageCalls.has(callId)) {
+      const localPageUrl = findLocalPageUrl(toolInfo);
+      if (localPageUrl) {
+        if (hintedLocalPageCalls.size >= HINTED_CALL_LIMIT) {
+          hintedLocalPageCalls.clear();
+        }
+        hintedLocalPageCalls.add(callId);
+        notifyLocalPageHint(deps, sessionId, localPageUrl);
+      }
+    }
     const compactMode = isCompactProgressMode();
     const fullMode = isFullProgressMode();
     // In full mode the subagent card already reports what the child agent is
