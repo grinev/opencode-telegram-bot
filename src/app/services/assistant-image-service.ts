@@ -1,6 +1,10 @@
 import path from "node:path";
 import { opencodeClient } from "../../opencode/client.js";
 import { logger } from "../../utils/logger.js";
+import {
+  resolveAllowedAbsolutePath,
+  resolveTargetForDirectory,
+} from "../../bot/render/assistant-file-links.js";
 
 export const TELEGRAM_PHOTO_MAX_BYTES = 10 * 1024 * 1024;
 export type AssistantImageFailure = "unavailable" | "unsupported" | "too_large";
@@ -10,7 +14,10 @@ export type AssistantImageResult =
 export function normalizeAssistantImagePath(source: string): string | undefined {
   try {
     const decoded = decodeURIComponent(source).replace(/\\/g, "/");
-    if (!decoded || /[\u0000-\u001f:%]/u.test(decoded) || decoded.startsWith("/")) return undefined;
+    if (!decoded || /[\u0000-\u001f:%]/u.test(decoded)) return undefined;
+    if (decoded.startsWith("/")) {
+      return resolveAllowedAbsolutePath(decoded);
+    }
     const relative = path.posix.normalize(decoded);
     if (relative === "." || relative === ".." || relative.startsWith("../")) return undefined;
     return relative;
@@ -43,8 +50,9 @@ export async function readAssistantImage(
 ): Promise<AssistantImageResult> {
   const relative = normalizeAssistantImagePath(source);
   if (!directory || !relative) return { reason: "unavailable" };
+  const target = resolveTargetForDirectory(directory, relative);
   try {
-    const result = await opencodeClient.file.read({ directory, path: relative });
+    const result = await opencodeClient.file.read({ directory: target.directory, path: target.path });
     if (result.error || !result.data?.content) return { reason: "unavailable" };
     if (result.data.type !== "binary" || result.data.encoding !== "base64")
       return { reason: "unsupported" };
