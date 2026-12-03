@@ -240,6 +240,15 @@ export async function handleDocumentMessage(
     ];
 
     if (DOCUMENT_MIME_TYPES.includes(mimeType)) {
+      if (doc.file_size && doc.file_size > MAX_FILE_SIZE_BYTES) {
+        const maxSizeMb = String(MAX_FILE_SIZE_BYTES / (1024 * 1024));
+        logger.warn(
+          `[Document] File exceeds the Telegram Bot API download limit: ${filename} (${doc.file_size} bytes)`,
+        );
+        await ctx.reply(t("bot.file_too_large", { maxSizeMb }));
+        return;
+      }
+
       const storedModel = getStored();
       const capabilities = await getCapabilities(storedModel.providerID, storedModel.modelID);
 
@@ -309,6 +318,13 @@ export async function handleDocumentMessage(
     );
     await saveAndSubmit();
   } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    if (/too large|file is too big/i.test(msg)) {
+      const maxSizeMb = String(MAX_FILE_SIZE_BYTES / (1024 * 1024));
+      logger.warn(`[Document] Rejected oversized file: ${msg}`);
+      await ctx.reply(t("bot.file_too_large", { maxSizeMb }));
+      return;
+    }
     logger.error("[Document] Error handling document message:", err);
     await ctx.reply(t("bot.file_download_error"));
   }
