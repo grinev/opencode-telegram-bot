@@ -19,6 +19,7 @@ const mocked = vi.hoisted(() => ({
   sendTtsResponseForSession: vi.fn(),
   classifyDocuments: vi.fn(),
   readDocument: vi.fn(),
+  readSessionTodos: vi.fn(),
 }));
 
 vi.mock("../../../src/app/services/assistant-document-service.js", async (original) => ({
@@ -35,6 +36,10 @@ vi.mock("../../../src/bot/handlers/tts-response-handler.js", async (importOrigin
 vi.mock("../../../src/opencode/events.js", () => ({
   subscribeToEvents: mocked.subscribeToEvents,
   stopEventListening: mocked.stopEventListening,
+}));
+
+vi.mock("../../../src/app/services/session-todo-service.js", () => ({
+  readSessionTodos: mocked.readSessionTodos,
 }));
 
 type FakeBotApi = {
@@ -562,6 +567,7 @@ describe("bot/services/event-subscription-service", () => {
     mocked.sendTtsResponseForSession.mockResolvedValue(false);
     mocked.classifyDocuments.mockReset().mockResolvedValue(new Map());
     mocked.readDocument.mockReset().mockResolvedValue({ bytes: Buffer.from("remote file") });
+    mocked.readSessionTodos.mockReset().mockResolvedValue(null);
 
     const settingsStore = await import("../../../src/app/stores/settings-store.js");
     settingsStore.__resetSettingsForTests();

@@ -453,6 +453,7 @@ export const zh: I18nDictionary = {
   "dashboard.button.no_session": "未选会话",
   "dashboard.button.unnamed_session": "新会话",
   "dashboard.card.no_project": "未选择项目。请使用 /projects。",
+  "dashboard.todo.title": "📝 待办事项：{counts}",
   "dashboard.card.no_session": "未选择会话。请使用 /sessions 或 /new。",
   "dashboard.keyboard.restored": "已连接到会话“{title}”",
 
@@ -481,9 +482,9 @@ export const zh: I18nDictionary = {
   "subagent.status.running": "运行中",
   "subagent.status.completed": "已完成",
   "subagent.status.error": "错误",
-  "pinned.files.title": "文件（{count}）：",
-  "pinned.files.item": "  {path}{diff}",
-  "pinned.files.more": "  ... 还有 {count} 个",
+  "pinned.files.title": "📄 文件：{count}{diff}",
+  "pinned.files.item": "{path}{diff}",
+  "pinned.files.more": "... 还有 {count} 个",
 
   "tool.todo.overflow": "*(还有 {count} 个任务)*",
   "tool.file_header.write":

@@ -495,6 +495,7 @@ export const ko: I18nDictionary = {
   "dashboard.button.no_session": "세션 없음",
   "dashboard.button.unnamed_session": "새 세션",
   "dashboard.card.no_project": "선택된 프로젝트가 없습니다. /projects를 사용하세요.",
+  "dashboard.todo.title": "📝 할 일: {counts}",
   "dashboard.card.no_session": "선택된 세션이 없습니다. /sessions 또는 /new를 사용하세요.",
   "dashboard.keyboard.restored": "“{title}” 세션에 연결되었습니다",
 
@@ -523,9 +524,9 @@ export const ko: I18nDictionary = {
   "subagent.status.running": "실행 중",
   "subagent.status.completed": "완료됨",
   "subagent.status.error": "오류",
-  "pinned.files.title": "파일 ({count}):",
-  "pinned.files.item": "  {path}{diff}",
-  "pinned.files.more": "  ... 외 {count}개",
+  "pinned.files.title": "📄 파일: {count}{diff}",
+  "pinned.files.item": "{path}{diff}",
+  "pinned.files.more": "... 외 {count}개",
 
   "tool.todo.overflow": "*({count}개 작업 더 보기)*",
   "tool.file_header.write":

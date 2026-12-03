@@ -65,6 +65,49 @@ const SESSION = {
   location: { directory: "D:/repo" },
 };
 
+type TestTodo = { content: string; status: string; priority?: string; id?: string };
+
+function todoItem(id: string, content: string): TestTodo {
+  return { id, content, status: "pending", priority: "high" };
+}
+
+function todoToolPart(
+  id: string,
+  status: "streaming" | "running" | "completed" | "error",
+  inputTodos: TestTodo[],
+  resultTodos?: TestTodo[],
+) {
+  return {
+    type: "tool",
+    id,
+    name: "todowrite",
+    time:
+      status === "streaming"
+        ? { created: 1 }
+        : status === "running"
+          ? { created: 1, ran: 2 }
+          : { created: 1, ran: 2, completed: 3 },
+    state: {
+      status,
+      input: { todos: inputTodos },
+      ...(resultTodos !== undefined ? { metadata: { todos: resultTodos } } : {}),
+      ...(status === "completed" ? { content: [{ type: "text", text: "Updated todos" }] } : {}),
+      ...(status === "error" ? { error: { message: "Todo write failed" } } : {}),
+    },
+  };
+}
+
+function assistantMessage(id: string, content: unknown[], completed = true) {
+  return {
+    id,
+    type: "assistant",
+    agent: "build",
+    model: { id: "m", providerID: "p" },
+    time: { created: 1, ...(completed ? { completed: 2 } : {}) },
+    content,
+  };
+}
+
 function createClient(): OpencodeClient {
   return createV2OpencodeClient({
     baseUrl: "http://127.0.0.1:49374",
@@ -701,6 +744,213 @@ describe("opencode/v2/client", () => {
       sessionID: "ses-1",
       limit: 60,
       order: "desc",
+    });
+  });
+
+  it("returns the result todos of the newest completed todowrite call", async () => {
+    const inputTodos = [todoItem("input", "Before write")];
+    const resultTodos = [todoItem("result", "After write")];
+    fake.client.message.list.mockResolvedValue({
+      data: [
+        assistantMessage("msg-1", [todoToolPart("call-1", "completed", inputTodos, resultTodos)]),
+      ],
+      cursor: {},
+    });
+
+    const result = await createClient().session.todo({ sessionID: "ses-1", directory: "D:/repo" });
+
+    expect(result).toEqual({ data: resultTodos, error: undefined });
+    expect(fake.client.message.list).toHaveBeenCalledExactlyOnceWith({
+      sessionID: "ses-1",
+      type: "assistant",
+      order: "desc",
+      limit: 50,
+      location: { directory: "D:/repo" },
+    });
+  });
+
+  it("passes the todo request signal to V2 message listing", async () => {
+    const signal = new AbortController().signal;
+    fake.client.message.list.mockResolvedValue({ data: [], cursor: {} });
+
+    await createClient().session.todo({ sessionID: "ses-1" }, { signal });
+
+    expect(fake.client.message.list).toHaveBeenCalledWith(
+      {
+        sessionID: "ses-1",
+        type: "assistant",
+        order: "desc",
+        limit: 50,
+      },
+      { signal },
+    );
+  });
+
+  it("returns input todos while the newest todowrite call is running", async () => {
+    const inputTodos = [todoItem("input", "Current list")];
+    const staleMetadataTodos = [todoItem("metadata", "Stale result")];
+    fake.client.message.list.mockResolvedValue({
+      data: [
+        assistantMessage("msg-1", [
+          todoToolPart("call-1", "running", inputTodos, staleMetadataTodos),
+        ]),
+      ],
+      cursor: {},
+    });
+
+    const result = await createClient().session.todo({ sessionID: "ses-1" });
+
+    expect(result.data).toEqual(inputTodos);
+  });
+
+  it("returns result metadata from a failed todowrite call", async () => {
+    const resultTodos = [todoItem("result", "Retained after failure")];
+    fake.client.message.list.mockResolvedValue({
+      data: [assistantMessage("msg-1", [todoToolPart("call-1", "error", [], resultTodos)])],
+      cursor: {},
+    });
+
+    const result = await createClient().session.todo({ sessionID: "ses-1" });
+
+    expect(result.data).toEqual(resultTodos);
+  });
+
+  it("keeps V2 todo items that only include content and status", async () => {
+    fake.client.message.list.mockResolvedValue({
+      data: [
+        assistantMessage("msg-1", [
+          todoToolPart("call-1", "completed", [], [
+            { content: "Todo without V1-only fields", status: "in_progress" },
+          ]),
+        ]),
+      ],
+      cursor: {},
+    });
+
+    const result = await createClient().session.todo({ sessionID: "ses-1" });
+
+    expect(result.data).toEqual([
+      {
+        content: "Todo without V1-only fields",
+        status: "in_progress",
+        priority: "",
+        id: "",
+      },
+    ]);
+  });
+
+  it("falls back to an earlier list when the newest todowrite is still streaming", async () => {
+    const earlierTodos = [todoItem("earlier", "Previous list")];
+    fake.client.message.list.mockResolvedValue({
+      data: [
+        assistantMessage("msg-new", [todoToolPart("call-new", "streaming", [])], false),
+        assistantMessage("msg-old", [todoToolPart("call-old", "completed", [], earlierTodos)]),
+      ],
+      cursor: {},
+    });
+
+    const result = await createClient().session.todo({ sessionID: "ses-1" });
+
+    expect(result.data).toEqual(earlierTodos);
+  });
+
+  it("falls back to an earlier todowrite part in the same message when the newest is streaming", async () => {
+    const earlierTodos = [todoItem("earlier", "Previous list")];
+    fake.client.message.list.mockResolvedValue({
+      data: [
+        assistantMessage("msg-1", [
+          todoToolPart("call-earlier", "completed", [], earlierTodos),
+          todoToolPart("call-new", "streaming", []),
+        ]),
+      ],
+      cursor: {},
+    });
+
+    const result = await createClient().session.todo({ sessionID: "ses-1" });
+
+    expect(result.data).toEqual(earlierTodos);
+  });
+
+  it("falls back to an earlier list when the newest errored todowrite has no result list", async () => {
+    const earlierTodos = [todoItem("earlier", "Previous list")];
+    fake.client.message.list.mockResolvedValue({
+      data: [
+        assistantMessage("msg-new", [todoToolPart("call-new", "error", [])]),
+        assistantMessage("msg-old", [todoToolPart("call-old", "completed", [], earlierTodos)]),
+      ],
+      cursor: {},
+    });
+
+    const result = await createClient().session.todo({ sessionID: "ses-1" });
+
+    expect(result.data).toEqual(earlierTodos);
+  });
+
+  it("keeps an explicit empty todo list instead of falling back to an older list", async () => {
+    const olderTodos = [todoItem("older", "Older list")];
+    fake.client.message.list.mockResolvedValue({
+      data: [
+        assistantMessage("msg-new", [todoToolPart("call-new", "running", [])], false),
+        assistantMessage("msg-old", [todoToolPart("call-old", "completed", [], olderTodos)]),
+      ],
+      cursor: {},
+    });
+
+    const result = await createClient().session.todo({ sessionID: "ses-1" });
+
+    expect(result.data).toEqual([]);
+  });
+
+  it("prefers the todowrite call in the newest assistant message", async () => {
+    const newestTodos = [todoItem("new", "Newest list")];
+    const olderTodos = [todoItem("old", "Older list")];
+    fake.client.message.list.mockResolvedValue({
+      data: [
+        assistantMessage("msg-new", [todoToolPart("call-new", "completed", [], newestTodos)]),
+        assistantMessage("msg-old", [todoToolPart("call-old", "completed", [], olderTodos)]),
+      ],
+      cursor: {},
+    });
+
+    const result = await createClient().session.todo({ sessionID: "ses-1" });
+
+    expect(result.data).toEqual(newestTodos);
+  });
+
+  it("returns an empty list after scanning at most four assistant message pages", async () => {
+    fake.client.message.list
+      .mockResolvedValueOnce({
+        data: [assistantMessage("msg-1", [])],
+        cursor: { next: "cursor-1" },
+      })
+      .mockResolvedValueOnce({
+        data: [assistantMessage("msg-2", [])],
+        cursor: { next: "cursor-2" },
+      })
+      .mockResolvedValueOnce({
+        data: [assistantMessage("msg-3", [])],
+        cursor: { next: "cursor-3" },
+      })
+      .mockResolvedValueOnce({
+        data: [assistantMessage("msg-4", [])],
+        cursor: { next: "cursor-4" },
+      });
+
+    const result = await createClient().session.todo({ sessionID: "ses-1" });
+
+    expect(result.data).toEqual([]);
+    expect(fake.client.message.list).toHaveBeenCalledTimes(4);
+    expect(fake.client.message.list).toHaveBeenNthCalledWith(1, {
+      sessionID: "ses-1",
+      type: "assistant",
+      order: "desc",
+      limit: 50,
+    });
+    expect(fake.client.message.list).toHaveBeenNthCalledWith(2, {
+      sessionID: "ses-1",
+      type: "assistant",
+      cursor: "cursor-1",
+      limit: 50,
     });
   });
 
