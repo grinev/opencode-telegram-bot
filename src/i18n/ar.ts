@@ -505,9 +505,9 @@ export const ar: I18nDictionary = {
   "subagent.status.running": "قيد التشغيل",
   "subagent.status.completed": "مكتملة",
   "subagent.status.error": "خطأ",
-  "pinned.files.title": "الملفات ({count}):",
-  "pinned.files.item": "  {path}{diff}",
-  "pinned.files.more": "  ... و{count} أخرى",
+  "pinned.files.title": "📄 الملفات: {count}{diff}",
+  "pinned.files.item": "{path}{diff}",
+  "pinned.files.more": "... و{count} أخرى",
 
   "tool.todo.overflow": "*({count} مهام أخرى)*",
   "tool.file_header.write":

@@ -517,9 +517,9 @@ export const id: I18nDictionary = {
   "subagent.status.running": "berjalan",
   "subagent.status.completed": "selesai",
   "subagent.status.error": "kesalahan",
-  "pinned.files.title": "File ({count}):",
-  "pinned.files.item": "  {path}{diff}",
-  "pinned.files.more": "  ... dan {count} lagi",
+  "pinned.files.title": "📄 File: {count}{diff}",
+  "pinned.files.item": "{path}{diff}",
+  "pinned.files.more": "... dan {count} lagi",
 
   "tool.todo.overflow": "*({count} tugas lagi)*",
   "tool.file_header.write":

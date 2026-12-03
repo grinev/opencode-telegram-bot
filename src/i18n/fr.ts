@@ -538,9 +538,9 @@ export const fr: I18nDictionary = {
   "subagent.status.running": "en cours",
   "subagent.status.completed": "termine",
   "subagent.status.error": "erreur",
-  "pinned.files.title": "Fichiers ({count}) :",
-  "pinned.files.item": "  {path}{diff}",
-  "pinned.files.more": "  ... et encore {count}",
+  "pinned.files.title": "📄 Fichiers : {count}{diff}",
+  "pinned.files.item": "{path}{diff}",
+  "pinned.files.more": "... et encore {count}",
 
   "tool.todo.overflow": "*({count} tâches supplémentaires)*",
   "tool.file_header.write":

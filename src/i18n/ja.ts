@@ -588,9 +588,9 @@ export const ja: I18nDictionary = {
   "subagent.status.running": "実行中",
   "subagent.status.completed": "完了",
   "subagent.status.error": "エラー",
-  "pinned.files.title": "ファイル（{count}）：",
-  "pinned.files.item": "  {path}{diff}",
-  "pinned.files.more": "  ... ほか{count}件",
+  "pinned.files.title": "📄 ファイル: {count}{diff}",
+  "pinned.files.item": "{path}{diff}",
+  "pinned.files.more": "... ほか{count}件",
 
   "tool.todo.overflow": "*（ほか{count}件のタスク）*",
   "tool.file_header.write":

@@ -524,9 +524,9 @@ export const ko: I18nDictionary = {
   "subagent.status.running": "실행 중",
   "subagent.status.completed": "완료됨",
   "subagent.status.error": "오류",
-  "pinned.files.title": "파일 ({count}):",
-  "pinned.files.item": "  {path}{diff}",
-  "pinned.files.more": "  ... 외 {count}개",
+  "pinned.files.title": "📄 파일: {count}{diff}",
+  "pinned.files.item": "{path}{diff}",
+  "pinned.files.more": "... 외 {count}개",
 
   "tool.todo.overflow": "*({count}개 작업 더 보기)*",
   "tool.file_header.write":

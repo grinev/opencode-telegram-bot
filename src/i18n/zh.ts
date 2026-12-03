@@ -482,9 +482,9 @@ export const zh: I18nDictionary = {
   "subagent.status.running": "运行中",
   "subagent.status.completed": "已完成",
   "subagent.status.error": "错误",
-  "pinned.files.title": "文件（{count}）：",
-  "pinned.files.item": "  {path}{diff}",
-  "pinned.files.more": "  ... 还有 {count} 个",
+  "pinned.files.title": "📄 文件：{count}{diff}",
+  "pinned.files.item": "{path}{diff}",
+  "pinned.files.more": "... 还有 {count} 个",
 
   "tool.todo.overflow": "*(还有 {count} 个任务)*",
   "tool.file_header.write":

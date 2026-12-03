@@ -46,6 +46,11 @@ function fitHeadings(headings: string[], budget: number): string[] {
   return result;
 }
 
+function formatDiff(additions: number, deletions: number): string {
+  const counts = [...(additions > 0 ? [`+${additions}`] : []), ...(deletions > 0 ? [`-${deletions}`] : [])];
+  return counts.length ? ` (${counts.join(" ")})` : "";
+}
+
 function getInsertedSectionLength(sectionLines: string[]): number {
   return sectionLines.reduce((length, line) => length + line.length, sectionLines.length + 1);
 }
@@ -91,7 +96,9 @@ export function renderDashboard({
   const files = session ? metrics?.changedFiles : null;
   const moreFiles = (count: number) => t("pinned.files.more", { count });
   if (files?.length) {
-    details.push("", t("pinned.files.title", { count: files.length }));
+    const additions = files.reduce((sum, file) => sum + file.additions, 0);
+    const deletions = files.reduce((sum, file) => sum + file.deletions, 0);
+    details.push("", t("pinned.files.title", { count: files.length, diff: formatDiff(additions, deletions) }));
   }
   const detailsLength = details.reduce((length, line) => length + line.length + 1, 0);
   const moreLength = files?.length ? moreFiles(files.length).length + 1 : 0;
@@ -105,11 +112,7 @@ export function renderDashboard({
     let totalLength = [...headingLines, ...details].join("\n").length;
     for (const file of files.slice(0, 10)) {
       const path = relativeFilePath(file.file, project.worktree);
-      const counts = [
-        ...(file.additions > 0 ? [`+${file.additions}`] : []),
-        ...(file.deletions > 0 ? [`-${file.deletions}`] : []),
-      ];
-      const line = t("pinned.files.item", { path, diff: counts.length ? ` (${counts.join(" ")})` : "" });
+      const line = t("pinned.files.item", { path, diff: formatDiff(file.additions, file.deletions) });
       const remainingFiles = files.length - shown - 1;
       const tailLength = remainingFiles ? moreFiles(remainingFiles).length + 1 : 0;
       if (totalLength + line.length + 1 + tailLength > TELEGRAM_TEXT_MESSAGE_LIMIT) break;
@@ -120,10 +123,25 @@ export function renderDashboard({
     if (shown < files.length) fileLines.push(moreFiles(files.length - shown));
   }
 
+  const filesBlockLength = files?.length ? [details.at(-1)!, ...fileLines].join("\n").length : 0;
+  const withFilesEntity = (text: string, entities: MessageEntity[]) => ({
+    text,
+    entities: filesBlockLength
+      ? [
+          ...entities,
+          {
+            type: "expandable_blockquote" as const,
+            offset: text.length - filesBlockLength,
+            length: filesBlockLength,
+          },
+        ]
+      : entities,
+  });
+
   let fittedHeadings = headingLines;
   let lines = [...fittedHeadings, ...details, ...fileLines];
   let text = lines.join("\n");
-  if (!todos?.length) return { text, entities: [] };
+  if (!todos?.length) return withFilesEntity(text, []);
 
   const overviewLine = t("dashboard.todo.title", {
     counts: formatTodoCounts(countTodos(todos)),
@@ -163,7 +181,7 @@ export function renderDashboard({
         }
       }
 
-      if (!fittedTodoLines) return { text, entities: [] };
+      if (!fittedTodoLines) return withFilesEntity(text, []);
       todoLines = fittedTodoLines;
     }
   }
@@ -173,14 +191,11 @@ export function renderDashboard({
   lines.splice(todoInsertionIndex, 0, "", ...todoLines);
   text = lines.join("\n");
 
-  return {
-    text,
-    entities: [
-      {
-        type: "expandable_blockquote",
-        offset: blockquoteOffset,
-        length: blockquoteText.length,
-      },
-    ],
-  };
+  return withFilesEntity(text, [
+    {
+      type: "expandable_blockquote",
+      offset: blockquoteOffset,
+      length: blockquoteText.length,
+    },
+  ]);
 }

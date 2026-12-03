@@ -565,9 +565,9 @@ export const pl: I18nDictionary = {
   "subagent.status.running": "uruchomione",
   "subagent.status.completed": "zakończone",
   "subagent.status.error": "błąd",
-  "pinned.files.title": "Pliki ({count}):",
-  "pinned.files.item": "  {path}{diff}",
-  "pinned.files.more": "  ... i {count} więcej",
+  "pinned.files.title": "📄 Pliki: {count}{diff}",
+  "pinned.files.item": "{path}{diff}",
+  "pinned.files.more": "... i {count} więcej",
   "tool.todo.overflow": "*({count} więcej zadań)*",
   "tool.file_header.write":
     "Zapis pliku/ścieżki: {path}\n============================================================\n\n",

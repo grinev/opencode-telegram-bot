@@ -525,9 +525,9 @@ export const ru: I18nDictionary = {
   "subagent.status.running": "в работе",
   "subagent.status.completed": "завершен",
   "subagent.status.error": "ошибка",
-  "pinned.files.title": "Файлы ({count}):",
-  "pinned.files.item": "  {path}{diff}",
-  "pinned.files.more": "  ... и еще {count}",
+  "pinned.files.title": "📄 Файлы: {count}{diff}",
+  "pinned.files.item": "{path}{diff}",
+  "pinned.files.more": "... и еще {count}",
 
   "tool.todo.overflow": "*(ещё {count} задач)*",
   "tool.file_header.write":
