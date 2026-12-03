@@ -511,6 +511,7 @@ export const ja: I18nDictionary = {
   "dashboard.button.no_session": "セッションなし",
   "dashboard.button.unnamed_session": "新しいセッション",
   "dashboard.card.no_project": "プロジェクトが選択されていません。/projects を使ってください。",
+  "dashboard.todo.title": "📝 やること: {counts}",
   "dashboard.card.no_session": "セッションが選択されていません。/sessions または /new を使ってください。",
   "dashboard.keyboard.restored": "セッション「{title}」に接続しました",
 

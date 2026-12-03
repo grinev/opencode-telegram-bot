@@ -509,6 +509,7 @@ export const fr: I18nDictionary = {
   "dashboard.button.no_session": "Aucune session",
   "dashboard.button.unnamed_session": "Nouvelle session",
   "dashboard.card.no_project": "Aucun projet sélectionné. Utilisez /projects.",
+  "dashboard.todo.title": "📝 TÂCHES : {counts}",
   "dashboard.card.no_session": "Aucune session sélectionnée. Utilisez /sessions ou /new.",
   "dashboard.keyboard.restored": "Connexion établie à la session « {title} »",
 

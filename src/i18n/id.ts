@@ -488,6 +488,7 @@ export const id: I18nDictionary = {
   "dashboard.button.no_session": "Tidak ada sesi",
   "dashboard.button.unnamed_session": "Sesi baru",
   "dashboard.card.no_project": "Belum ada proyek yang dipilih. Gunakan /projects.",
+  "dashboard.todo.title": "📝 TUGAS: {counts}",
   "dashboard.card.no_session": "Belum ada sesi yang dipilih. Gunakan /sessions atau /new.",
   "dashboard.keyboard.restored": "Terhubung ke sesi “{title}”",
 

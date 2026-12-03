@@ -488,6 +488,7 @@ export const tr: I18nDictionary = {
   "dashboard.button.no_session": "Oturum yok",
   "dashboard.button.unnamed_session": "Yeni oturum",
   "dashboard.card.no_project": "Proje seçilmedi. /projects komutunu kullanın.",
+  "dashboard.todo.title": "📝 YAPILACAKLAR: {counts}",
   "dashboard.card.no_session": "Oturum seçilmedi. /sessions veya /new komutunu kullanın.",
   "dashboard.keyboard.restored": "“{title}” oturumuna bağlanıldı",
 

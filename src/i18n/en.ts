@@ -494,6 +494,7 @@ export const en = {
   "dashboard.button.no_session": "No session",
   "dashboard.button.unnamed_session": "New session",
   "dashboard.card.no_project": "Project not selected. Use /projects.",
+  "dashboard.todo.title": "📝 TODO: {counts}",
   "dashboard.card.no_session": "Session not selected. Use /sessions or /new.",
   "dashboard.keyboard.restored": "Connected to session “{title}”",
 

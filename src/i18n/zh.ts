@@ -453,6 +453,7 @@ export const zh: I18nDictionary = {
   "dashboard.button.no_session": "未选会话",
   "dashboard.button.unnamed_session": "新会话",
   "dashboard.card.no_project": "未选择项目。请使用 /projects。",
+  "dashboard.todo.title": "📝 待办事项：{counts}",
   "dashboard.card.no_session": "未选择会话。请使用 /sessions 或 /new。",
   "dashboard.keyboard.restored": "已连接到会话“{title}”",
 

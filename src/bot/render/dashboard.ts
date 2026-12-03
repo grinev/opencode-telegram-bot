@@ -1,4 +1,11 @@
 import { win32 } from "node:path";
+import type { MessageEntity } from "grammy/types";
+import {
+  countTodos,
+  formatTodoCounts,
+  formatTodoItemLine,
+  type TodoItem,
+} from "../../app/formatters/todo-progress-formatter.js";
 import type { SessionMetrics } from "../../app/managers/session-metrics-manager.js";
 import type { ProjectInfo } from "../../app/types/project.js";
 import type { SessionInfo } from "../../app/types/session.js";
@@ -39,20 +46,26 @@ function fitHeadings(headings: string[], budget: number): string[] {
   return result;
 }
 
+function getInsertedSectionLength(sectionLines: string[]): number {
+  return sectionLines.reduce((length, line) => length + line.length, sectionLines.length + 1);
+}
+
 export function renderDashboard({
   project,
   session,
   git,
   goal,
   metrics,
+  todos,
 }: {
   project: ProjectInfo | undefined;
   session: SessionInfo | undefined;
   git: DashboardProject | null;
   goal: string | null;
   metrics: (SessionMetrics & { tokensLimit: number }) | null;
-}): string {
-  if (!project) return t("dashboard.card.no_project");
+  todos: TodoItem[] | null;
+}): { text: string; entities: MessageEntity[] } {
+  if (!project) return { text: t("dashboard.card.no_project"), entities: [] };
   const projectPath = git?.mainProjectPath ?? project.worktree;
   const projectName =
     project.name && project.name !== projectPath && project.name !== project.worktree
@@ -83,11 +96,13 @@ export function renderDashboard({
   const detailsLength = details.reduce((length, line) => length + line.length + 1, 0);
   const moreLength = files?.length ? moreFiles(files.length).length + 1 : 0;
   const headingBudget = TELEGRAM_TEXT_MESSAGE_LIMIT - detailsLength - moreLength;
-  const lines = [...fitHeadings(headings, headingBudget), ...details];
+  const headingLines = fitHeadings(headings, headingBudget);
+  const todoInsertionIndex = headingLines.length + (files?.length ? details.length - 2 : details.length);
+  const fileLines: string[] = [];
 
   if (files?.length) {
     let shown = 0;
-    let totalLength = lines.join("\n").length;
+    let totalLength = [...headingLines, ...details].join("\n").length;
     for (const file of files.slice(0, 10)) {
       const path = relativeFilePath(file.file, project.worktree);
       const counts = [
@@ -98,11 +113,74 @@ export function renderDashboard({
       const remainingFiles = files.length - shown - 1;
       const tailLength = remainingFiles ? moreFiles(remainingFiles).length + 1 : 0;
       if (totalLength + line.length + 1 + tailLength > TELEGRAM_TEXT_MESSAGE_LIMIT) break;
-      lines.push(line);
+      fileLines.push(line);
       totalLength += line.length + 1;
       shown++;
     }
-    if (shown < files.length) lines.push(moreFiles(files.length - shown));
+    if (shown < files.length) fileLines.push(moreFiles(files.length - shown));
   }
-  return lines.join("\n");
+
+  let fittedHeadings = headingLines;
+  let lines = [...fittedHeadings, ...details, ...fileLines];
+  let text = lines.join("\n");
+  if (!todos?.length) return { text, entities: [] };
+
+  const overviewLine = t("dashboard.todo.title", {
+    counts: formatTodoCounts(countTodos(todos)),
+  });
+  const allTodoLines = [overviewLine, ...todos.map(formatTodoItemLine)];
+  let availableSpace = TELEGRAM_TEXT_MESSAGE_LIMIT - text.length;
+  let todoLines = allTodoLines;
+
+  if (getInsertedSectionLength(allTodoLines) > availableSpace) {
+    const minimumTodoLines = [overviewLine, moreFiles(todos.length)];
+    const minimumSectionLength = getInsertedSectionLength(minimumTodoLines);
+    if (minimumSectionLength > availableSpace) {
+      const headingLength = fittedHeadings.reduce((length, line) => length + line.length, 0);
+      const deficit = minimumSectionLength - availableSpace;
+      const targetHeadingLength = Math.max(fittedHeadings.length, headingLength - deficit);
+      fittedHeadings = fitHeadings(headings, targetHeadingLength + fittedHeadings.length - 1);
+      lines = [...fittedHeadings, ...details, ...fileLines];
+      text = lines.join("\n");
+      availableSpace = TELEGRAM_TEXT_MESSAGE_LIMIT - text.length;
+    }
+
+    if (getInsertedSectionLength(allTodoLines) > availableSpace) {
+      const openTodos = todos.filter((todo) => todo.status !== "completed");
+      const openTodoLines = openTodos.map(formatTodoItemLine);
+      let fittedTodoLines: string[] | null = null;
+
+      for (let shown = openTodos.length; shown >= 0; shown--) {
+        const hidden = todos.length - shown;
+        const candidate = [
+          overviewLine,
+          ...openTodoLines.slice(0, shown),
+          ...(hidden > 0 ? [moreFiles(hidden)] : []),
+        ];
+        if (getInsertedSectionLength(candidate) <= availableSpace) {
+          fittedTodoLines = candidate;
+          break;
+        }
+      }
+
+      if (!fittedTodoLines) return { text, entities: [] };
+      todoLines = fittedTodoLines;
+    }
+  }
+
+  const blockquoteText = todoLines.join("\n");
+  const blockquoteOffset = lines.slice(0, todoInsertionIndex).join("\n").length + 2;
+  lines.splice(todoInsertionIndex, 0, "", ...todoLines);
+  text = lines.join("\n");
+
+  return {
+    text,
+    entities: [
+      {
+        type: "expandable_blockquote",
+        offset: blockquoteOffset,
+        length: blockquoteText.length,
+      },
+    ],
+  };
 }

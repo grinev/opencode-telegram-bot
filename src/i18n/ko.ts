@@ -495,6 +495,7 @@ export const ko: I18nDictionary = {
   "dashboard.button.no_session": "세션 없음",
   "dashboard.button.unnamed_session": "새 세션",
   "dashboard.card.no_project": "선택된 프로젝트가 없습니다. /projects를 사용하세요.",
+  "dashboard.todo.title": "📝 할 일: {counts}",
   "dashboard.card.no_session": "선택된 세션이 없습니다. /sessions 또는 /new를 사용하세요.",
   "dashboard.keyboard.restored": "“{title}” 세션에 연결되었습니다",
 

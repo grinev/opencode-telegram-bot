@@ -496,6 +496,7 @@ export const ru: I18nDictionary = {
   "dashboard.button.no_session": "Нет сессии",
   "dashboard.button.unnamed_session": "Новая сессия",
   "dashboard.card.no_project": "Проект не выбран. Используйте /projects.",
+  "dashboard.todo.title": "📝 ЗАДАЧИ: {counts}",
   "dashboard.card.no_session": "Сессия не выбрана. Используйте /sessions или /new.",
   "dashboard.keyboard.restored": "Подключён к сессии «{title}»",
 
