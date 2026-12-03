@@ -1,5 +1,7 @@
+import fs from "node:fs";
 import http from "node:http";
 import https from "node:https";
+import path from "node:path";
 import { URL } from "node:url";
 import type { Context } from "grammy";
 import { HttpsProxyAgent } from "https-proxy-agent";
@@ -23,6 +25,8 @@ import { takeArrivalTicket, tryEnqueuePromptIfBusy } from "./prompt-queue-dispat
 
 const TELEGRAM_DOWNLOAD_TIMEOUT_MS = 30_000;
 const TELEGRAM_DOWNLOAD_MAX_REDIRECTS = 3;
+// Self-hosted Telegram Bot API in --local mode supports files up to 2000 MB.
+const MAX_LOCAL_FILE_SIZE_BYTES = 2000 * 1024 * 1024;
 
 let telegramDownloadAgent: https.RequestOptions["agent"] | null | undefined;
 
@@ -134,6 +138,32 @@ async function downloadTelegramFile(
     if (!file.file_path) {
       logger.error("[Voice] Telegram getFile returned no file_path");
       return null;
+    }
+
+    // Self-hosted Telegram Bot API in --local mode returns an absolute local
+    // filesystem path instead of a relative URL path; read directly from disk.
+    if (path.isAbsolute(file.file_path)) {
+      if (file.file_size && file.file_size > MAX_LOCAL_FILE_SIZE_BYTES) {
+        const sizeMb = (file.file_size / (1024 * 1024)).toFixed(2);
+        logger.error(`[Voice] Local Bot API file exceeds local read limit: ${sizeMb}MB`);
+        return null;
+      }
+
+      try {
+        const buffer = fs.readFileSync(file.file_path);
+        const filename = path.basename(file.file_path);
+
+        logger.debug(
+          `[Voice] Read ${buffer.length} bytes from local Bot API path ${file.file_path}`,
+        );
+        return {
+          buffer,
+          filename: filename.endsWith(".oga") ? `${filename.slice(0, -4)}.ogg` : filename,
+        };
+      } catch (err) {
+        logger.error(`[Voice] Failed to read local Bot API file ${file.file_path}:`, err);
+        return null;
+      }
     }
 
     const fileUrl = buildTelegramFileUrl(file.file_path);
