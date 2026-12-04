@@ -21,6 +21,7 @@ import { authMiddleware } from "./middleware/auth.js";
 import { tierGuardMiddleware } from "./middleware/tier-guard.js";
 import { interactionGuardMiddleware } from "./middleware/interaction-guard.js";
 import { staleUpdateMiddleware } from "./middleware/stale-update.js";
+import { promptReceiptMiddleware } from "./middleware/prompt-receipt.js";
 import {
   ensureCommandsInitialized,
   registerCommandRouter,
@@ -219,6 +220,7 @@ export function createBot(localCommandRegistry = LocalCommandRegistry.empty()): 
   bot.use(tierGuardMiddleware);
   bot.use(staleUpdateMiddleware);
   bot.on("message:rich_message", normalizeRichMessage);
+  bot.use(promptReceiptMiddleware);
   bot.use((ctx, next) => ensureCommandsInitialized(ctx, next, localCommandRegistry));
   bot.use((ctx, next) => interactionGuardMiddleware(ctx, next, localCommandRegistry));
 

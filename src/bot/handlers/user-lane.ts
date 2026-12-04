@@ -12,7 +12,7 @@ import { ingestSessionInfoForCache } from "../../app/services/session-cache-serv
 import { getStoredAgent, resolveProjectAgent } from "../../app/services/agent-selection-service.js";
 import { getStoredInlineModel } from "../../app/services/model-selection-service.js";
 import { backgroundSessionTracker } from "../../app/managers/background-session-manager.js";
-import { withAgentContext } from "../../app/services/agent-context-service.js";
+import { prepareAgentContext } from "../../app/services/agent-context-service.js";
 import { prepareGuestFiles, type GuestFileInput } from "../inline/guest-files.js";
 import { downloadTelegramFile } from "../../app/services/file-download-service.js";
 import {
@@ -254,11 +254,12 @@ export async function processUserLaneMessage(ctx: Context): Promise<void> {
     { providerID: inlineModel.providerID, modelID: inlineModel.modelID },
     files,
   );
-  const notedText = withAgentContext(
+  const context = prepareAgentContext(
     prependText ? `${prependText}${promptText}` : promptText,
-    undefined,
+    { sessionID: session.id, directory: session.directory, providerID: inlineModel.providerID, modelID: inlineModel.modelID },
     { github: false },
   );
+  const notedText = context.text;
 
   const placeholder = await ctx
     .reply(t("inline.posted.text", { query: displayQuestion.slice(0, 200) }))
@@ -288,6 +289,8 @@ export async function processUserLaneMessage(ctx: Context): Promise<void> {
         void ctx.api
           .editMessageText(chatId, placeholder.message_id, t("bot.prompt_send_error"))
           .catch(() => {});
+      } else {
+        context.commit();
       }
     },
     onError: (error) => {

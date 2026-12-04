@@ -4,23 +4,39 @@ import { config } from "../../config.js";
 import { t } from "../../i18n/index.js";
 import { getModelCapabilities, supportsInput } from "../../app/services/model-capabilities-service.js";
 import { getStoredModel } from "../../app/services/model-selection-service.js";
+import { opencodeServerVersion } from "../../opencode/client.js";
 import { logger } from "../../utils/logger.js";
 import {
   downloadTelegramFile,
   isFileSizeAllowed,
   isTextMimeType,
+  MAX_FILE_SIZE_BYTES,
   toDataUri,
 } from "../../app/services/file-download-service.js";
+import {
+  getBinaryUploadExtension,
+  stageBinaryUpload,
+  type BinaryUploadExtension,
+} from "../../app/services/binary-upload-service.js";
 import { processUserPrompt, type ProcessPromptDeps } from "./prompt.js";
 import { createIncomingPrompt, type IncomingPrompt } from "../../app/types/prompt.js";
 import { flushPendingPrompt } from "./message-merger.js";
 import { handleUnsupportedMessages } from "./unsupported-message-handler.js";
+import {
+  getTelegramVideoInput,
+  videoErrorMessageKey,
+  type TelegramVideoInput,
+} from "./video-handler.js";
+import { isVideoFile, prepareVideo } from "../../app/services/video-preparation-service.js";
 import {
   rejectQueuedMediaBeforePreparation,
   tryEnqueuePromptIfBusy,
 } from "./prompt-queue-dispatch.js";
 
 const DEFAULT_MEDIA_GROUP_DEBOUNCE_MS = 1_000;
+// One sampling budget and one processing deadline cover every video in an album.
+const ALBUM_VIDEO_FRAME_BUDGET = 24;
+const VIDEO_PREPARATION_DEADLINE_MS = 45_000;
 
 type TelegramDocument = NonNullable<NonNullable<Context["message"]>["document"]>;
 type TelegramPhoto = NonNullable<NonNullable<Context["message"]>["photo"]>;
@@ -39,13 +55,17 @@ type PendingMediaGroupItem = {
       document: TelegramDocument;
     }
   | {
+      kind: "video";
+      video: TelegramVideoInput;
+    }
+  | {
       kind: "unsupported";
     }
 );
 
 type ValidMediaGroupItem =
   | {
-      kind: "file";
+      kind: "file" | "video";
       ctx: Context;
       messageId: number;
       fileId: string;
@@ -57,6 +77,13 @@ type ValidMediaGroupItem =
       ctx: Context;
       fileId: string;
       filename: string;
+    }
+  | {
+      kind: "binary";
+      ctx: Context;
+      fileId: string;
+      filename: string;
+      extension: BinaryUploadExtension;
     };
 
 interface MediaGroupBatch {
@@ -66,6 +93,7 @@ interface MediaGroupBatch {
 
 interface ValidatedMediaGroup {
   items: ValidMediaGroupItem[];
+  capabilities: Model["capabilities"] | null;
 }
 
 interface MediaGroupValidationError {
@@ -73,6 +101,7 @@ interface MediaGroupValidationError {
 }
 
 export interface MediaGroupHandlerDeps extends ProcessPromptDeps {
+  prepareVideo?: typeof prepareVideo;
   downloadFile?: (
     api: Context["api"],
     fileId: string,
@@ -171,6 +200,9 @@ export class MediaGroupAttachmentHandler {
       };
     }
 
+    const video = getTelegramVideoInput(ctx);
+    if (video) return { ...baseItem, kind: "video", video };
+
     return {
       ...baseItem,
       kind: "unsupported",
@@ -208,7 +240,7 @@ export class MediaGroupAttachmentHandler {
     logger.info(`[MediaGroup] Processing Telegram media group: key=${key}, items=${items.length}`);
 
     try {
-      // One unsupported sibling (e.g. a video in a photo album) must not
+      // One unsupported sibling must not
       // silently discard the valid rest of the album: report it and keep
       // processing whatever is supported.
       const supportedItems = items.filter((item) => item.kind !== "unsupported");
@@ -236,6 +268,9 @@ export class MediaGroupAttachmentHandler {
         if (item.kind === "document") {
           return item.document.file_size === undefined ? undefined : total + item.document.file_size;
         }
+        if (item.kind === "video") {
+          return item.video.fileSize === undefined ? undefined : total + item.video.fileSize;
+        }
         return total;
       }, 0);
       if (await rejectQueuedMediaBeforePreparation(replyCtx, mediaBytes)) {
@@ -247,13 +282,23 @@ export class MediaGroupAttachmentHandler {
         logger.warn(
           `[MediaGroup] Rejecting media group: key=${key}, reason=${validationResult.reason}`,
         );
-        await replyCtx.reply(t("bot.media_group_not_processed"));
+        if (validationResult.reason === "binary_too_large") {
+          await replyCtx.reply(t("bot.file_too_large", { maxSizeMb: MAX_FILE_SIZE_BYTES / 1024 ** 2 }));
+          return;
+        }
+        const rejectionKey: Parameters<typeof t>[0] =
+          validationResult.reason === "video_too_large"
+            ? "bot.video_too_large"
+            : validationResult.reason.startsWith("model_no_video")
+              ? "bot.video_model_unsupported"
+              : "bot.media_group_not_processed";
+        await replyCtx.reply(t(rejectionKey));
         return;
       }
 
       await replyCtx.reply(t("bot.files_downloading"));
 
-      const { promptText, fileParts } = await this.preparePrompt(validationResult.items, items);
+      const { promptText, fileParts } = await this.preparePrompt(validationResult.items, items, validationResult.capabilities);
       const processPrompt = this.deps.processPrompt ?? processUserPrompt;
 
       logger.info(
@@ -278,7 +323,10 @@ export class MediaGroupAttachmentHandler {
       logger.error(`[MediaGroup] Failed to process media group: key=${key}`, err);
       // This runs from a timer: a failed error reply (chat gone, 429) must
       // not escape as an unhandled rejection.
-      await replyCtx.reply(t("bot.media_group_download_error")).catch((replyErr: unknown) => {
+      const errorText = t(
+        videoErrorMessageKey(err, "bot.media_group_download_error"),
+      );
+      await replyCtx.reply(errorText).catch((replyErr: unknown) => {
         logger.warn(`[MediaGroup] Failed to report media group error: key=${key}`, replyErr);
       });
     }
@@ -291,6 +339,8 @@ export class MediaGroupAttachmentHandler {
     const validItems: ValidMediaGroupItem[] = [];
     let needsImageSupport = false;
     let needsPdfSupport = false;
+    let needsVideoSupport = false;
+    let capabilities: Model["capabilities"] | null = null;
 
     for (const item of items) {
       if (item.kind === "unsupported") {
@@ -314,9 +364,42 @@ export class MediaGroupAttachmentHandler {
         continue;
       }
 
+      if (item.kind === "video") {
+        if (item.video.fileSize !== undefined && item.video.fileSize > MAX_FILE_SIZE_BYTES) {
+          return { reason: "video_too_large" };
+        }
+        needsVideoSupport = true;
+        validItems.push({ kind: "video", ctx: item.ctx, messageId: item.messageId, ...item.video });
+        continue;
+      }
+
       const document = item.document;
       const mimeType = document.mime_type || "";
       const filename = document.file_name || "document";
+      const binaryExtension = getBinaryUploadExtension(document.file_name, mimeType);
+
+      if (binaryExtension) {
+        if (document.file_size !== undefined && document.file_size > MAX_FILE_SIZE_BYTES) {
+          return { reason: "binary_too_large" };
+        }
+        validItems.push({
+          kind: "binary",
+          ctx: item.ctx,
+          fileId: document.file_id,
+          filename: document.file_name || `file${binaryExtension}`,
+          extension: binaryExtension,
+        });
+        continue;
+      }
+
+      if (isVideoFile(mimeType, filename)) {
+        if (document.file_size !== undefined && document.file_size > MAX_FILE_SIZE_BYTES) {
+          return { reason: "video_too_large" };
+        }
+        needsVideoSupport = true;
+        validItems.push({ kind: "video", ctx: item.ctx, messageId: item.messageId, fileId: document.file_id, mime: mimeType, filename });
+        continue;
+      }
 
       if (isTextMimeType(mimeType, filename)) {
         if (!isFileSizeAllowed(document.file_size, config.files.maxFileSizeKb)) {
@@ -361,9 +444,18 @@ export class MediaGroupAttachmentHandler {
       return { reason: `unsupported_document_mime:${mimeType || "unknown"}` };
     }
 
-    if (needsImageSupport || needsPdfSupport) {
+    if (needsImageSupport || needsPdfSupport || needsVideoSupport) {
       const getCapabilities = this.deps.getModelCapabilities ?? getModelCapabilities;
-      const capabilities = await getCapabilities(storedModel.providerID, storedModel.modelID);
+      capabilities = await getCapabilities(storedModel.providerID, storedModel.modelID);
+
+      const allowNativeVideo = opencodeServerVersion === "v1";
+      if (
+        needsVideoSupport &&
+        !(allowNativeVideo && supportsInput(capabilities, "video")) &&
+        !supportsInput(capabilities, "image")
+      ) {
+        return { reason: `model_no_video:${storedModel.providerID}/${storedModel.modelID}` };
+      }
 
       if (needsImageSupport && !supportsInput(capabilities, "image")) {
         return { reason: `model_no_image:${storedModel.providerID}/${storedModel.modelID}` };
@@ -374,25 +466,54 @@ export class MediaGroupAttachmentHandler {
       }
     }
 
-    return { items: validItems };
+    return { items: validItems, capabilities };
   }
 
   private async preparePrompt(
     validItems: ValidMediaGroupItem[],
     originalItems: PendingMediaGroupItem[],
+    capabilities: Model["capabilities"] | null,
   ): Promise<{ promptText: string; fileParts: FilePartInput[] }> {
     const downloadFile = this.deps.downloadFile ?? downloadTelegramFile;
     const textSections: string[] = [];
     const fileParts: FilePartInput[] = [];
+    const videoCount = validItems.filter((item) => item.kind === "video").length;
+    const maxFramesPerVideo =
+      videoCount > 0 ? Math.max(1, Math.floor(ALBUM_VIDEO_FRAME_BUDGET / videoCount)) : undefined;
+    const videoDeadline =
+      videoCount > 0 ? Date.now() + VIDEO_PREPARATION_DEADLINE_MS : undefined;
 
     for (const item of validItems) {
       const downloadedFile = await downloadFile(item.ctx.api, item.fileId);
+
+      if (item.kind === "binary") {
+        textSections.push(
+          await stageBinaryUpload(downloadedFile.buffer, item.filename, item.extension),
+        );
+        continue;
+      }
 
       if (item.kind === "text") {
         const textContent = downloadedFile.buffer.toString("utf-8");
         textSections.push(
           `--- Content of ${item.filename} ---\n${textContent}\n--- End of file ---`,
         );
+        continue;
+      }
+
+      if (item.kind === "video") {
+        const prepared = await (this.deps.prepareVideo ?? prepareVideo)(downloadedFile.buffer, {
+          filename: item.filename,
+          mime: item.mime,
+          capabilities,
+          allowNativeVideo: opencodeServerVersion === "v1",
+          ...(maxFramesPerVideo === undefined ? {} : { maxFrames: maxFramesPerVideo }),
+          attachmentOffset: fileParts.length,
+          framePrefix: `video-${item.messageId}`,
+          ...(videoDeadline === undefined ? {} : { deadline: videoDeadline }),
+        });
+        if (prepared.text) textSections.push(prepared.text);
+        fileParts.push(...prepared.fileParts);
         continue;
       }
 

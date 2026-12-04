@@ -30,6 +30,7 @@ describe("bot/routers/message-router", () => {
       "message",
       "message:photo",
       "message:document",
+      ["message:video", "message:animation", "message:video_note"],
       "message:text",
       "message",
     ]);

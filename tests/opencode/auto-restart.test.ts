@@ -72,14 +72,6 @@ vi.mock("../../src/runtime/container.js", () => ({
 
 import { OpencodeAutoRestartService } from "../../src/opencode/auto-restart.js";
 
-const readyLifecycle = {
-  notifyReady: mocked.notifyReadyMock,
-  notifyUnavailable: mocked.notifyUnavailableMock,
-} as unknown as {
-  notifyReady: (...args: unknown[]) => Promise<unknown>;
-  notifyUnavailable: (...args: unknown[]) => void;
-};
-
 function createChildProcess(pid: number): ChildProcess {
   return {
     pid,
@@ -231,7 +223,7 @@ describe("opencode/auto-restart", () => {
     mocked.config.opencode.autoRestartEnabled = true;
     mocked.healthMock.mockRejectedValue(new Error("offline"));
     mocked.canStartLocalOpencodeServerMock.mockResolvedValue(false);
-    const service = new OpencodeAutoRestartService(readyLifecycle);
+    const service = new OpencodeAutoRestartService();
 
     await service.start();
     await vi.advanceTimersByTimeAsync(300_000);
@@ -250,7 +242,7 @@ describe("opencode/auto-restart", () => {
   it("explains a started server that never becomes ready, once per problem", async () => {
     mocked.config.opencode.autoRestartEnabled = true;
     mocked.healthMock.mockRejectedValue(new Error("offline"));
-    const service = new OpencodeAutoRestartService(readyLifecycle);
+    const service = new OpencodeAutoRestartService();
 
     const startPromise = service.start();
     await vi.advanceTimersByTimeAsync(10_500);

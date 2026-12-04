@@ -9,6 +9,7 @@ vi.mock("../../../src/opencode/client.js", () => ({
 import { promptQueue, type QueuedPrompt } from "../../../src/app/managers/prompt-queue-manager.js";
 import {
   reconcileInboxPrompts,
+  takeInboxPickup,
   withdrawInboxPrompt,
   withdrawPromptQueue,
 } from "../../../src/app/services/prompt-inbox-service.js";
@@ -116,6 +117,30 @@ describe("app/services/prompt-inbox-service", () => {
       await reconcileInboxPrompts("ses-1");
 
       expect(inboxMock.list).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("takeInboxPickup", () => {
+    it("drops the button of a mirrored prompt and returns it", () => {
+      const item = mirror("msg-1");
+
+      const picked = takeInboxPickup("msg-1");
+
+      expect(picked).toMatchObject({
+        id: item.id,
+        displayText: "msg-1",
+        inbox: { sessionId: "ses-1", inboxId: "msg-1", delivery: "steer" },
+      });
+      expect(promptQueue.size()).toBe(0);
+      expect(promptQueue.wasInboxIdDelivered("msg-1")).toBe(false);
+    });
+
+    it("remembers an unmatched inbox id for a late admission", () => {
+      const picked = takeInboxPickup("msg-late");
+
+      expect(picked).toBeNull();
+      expect(promptQueue.wasInboxIdDelivered("msg-late")).toBe(true);
+      expect(promptQueue.size()).toBe(0);
     });
   });
 });

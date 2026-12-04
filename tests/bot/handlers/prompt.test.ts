@@ -30,6 +30,7 @@ const mocked = vi.hoisted(() => ({
   safeBackgroundTaskMock: vi.fn(),
   setSessionSummaryMock: vi.fn(),
   setBotAndChatIdMock: vi.fn(),
+  startTypingMock: vi.fn(),
   attachToSessionMock: vi.fn(),
   getTtsModeMock: vi.fn(),
   dispatchNextQueuedPromptMock: vi.fn(),
@@ -65,6 +66,7 @@ vi.mock("../../../src/app/stores/settings-store.js", () => ({
 }));
 
 vi.mock("../../../src/app/services/agent-context-service.js", () => ({
+  prepareAgentContext: (text: string) => ({ text, commit: () => {} }),
   withAgentContext: (text: string) => text,
   buildDefaultContextNote: () => "",
   stripAgentContext: (text: string) => text,
@@ -109,6 +111,8 @@ vi.mock("../../../src/app/managers/summary-aggregation-manager.js", () => ({
     setSession: mocked.setSessionSummaryMock,
     setBotAndChatId: mocked.setBotAndChatIdMock,
     clear: vi.fn(),
+    startTypingIndicator: mocked.startTypingMock,
+    stopTypingIndicator: vi.fn(),
   },
 }));
 
@@ -273,7 +277,7 @@ describe("bot/handlers/prompt", () => {
     const handled = await processUserPrompt(createContext(), "Review README", deps);
 
     expect(handled).toBe(true);
-    expect(deps.bot.api.sendChatAction).toHaveBeenCalledWith(expect.any(Number), "typing");
+    expect(mocked.startTypingMock).toHaveBeenCalled();
     expect(mocked.attachToSessionMock).toHaveBeenCalledWith({
       bot: expect.any(Object),
       chatId: 777,
@@ -297,16 +301,7 @@ describe("bot/handlers/prompt", () => {
       error: null,
     });
     const ctx = createContext();
-    const baseDeps = createDeps();
-    const deps: ProcessPromptDeps = {
-      ...baseDeps,
-      keyboardManager: {
-        ...baseDeps.keyboardManager,
-        getContextInfo: vi.fn(() => null),
-      } as unknown as AppContainer["keyboardManager"],
-    };
-
-    await processUserPrompt(ctx, "Review README", deps);
+    await processUserPrompt(ctx, "Review README", createDeps());
 
     expect(mocked.attachToSessionMock).toHaveBeenCalledWith(
       expect.objectContaining({

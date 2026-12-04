@@ -51,7 +51,12 @@ No public inbound ports are required for normal usage.
 ### Task handling
 
 - Send text prompts to OpenCode
+- Session guidance explains background shell work, completion notifications, and scoped delegation to available subagents without changing account-wide settings
+- Session guidance delegates suitable independent work to verified zero-cost OpenCode models by task difficulty; OpenAI use is limited to GPT-6.1 Sol with low/medium/high reasoning, without automatically changing the primary session model
+- Free-model selection compares actual input capabilities, implementation/reasoning quality, tool reliability, context limits and measured responsiveness; reuse relevant results and use identical small probes when needed rather than making name-based rankings
 - Accept voice/audio messages, transcribe via Whisper-compatible STT API, and forward recognized text as prompts
+- Accept videos, animations, video notes and video documents (including albums); on V2 use local FFmpeg/ffprobe and timestamped images because its transport does not forward raw video, within the shared 20 MiB download cap and per-batch frame/time budgets
+- Accept ZIP, DVP and DPA documents from the owner, including document albums, up to 20 MiB per file; store the original bytes privately for tool access instead of opening or extracting them automatically
 - Interrupt current task (ESC equivalent)
 - Optionally queue text, transcribed voice, photos, rich formatted messages with photos, supported documents, and media groups sent while a task is running; hold at most `MAX_QUEUED_PROMPTS` (5) items and 20 MiB of raw Telegram media bytes, checked from reliable `file_size` before downloads
 - Handle OpenCode questions with inline options and custom text answers
@@ -60,6 +65,7 @@ No public inbound ports are required for normal usage.
 
 ### Result delivery
 
+- Acknowledge received owner messages immediately with a reaction (localized text fallback), and keep typing active during silent foreground work before the first assistant token; stop it on idle, failure, or detach
 - Send each completed assistant response after completion signal from SSE
 - If that send fails, the reply is not sent again; when Telegram accepts sends again, the chat gets a notice that the last assistant reply was not delivered
 - After a mid-session Telegram outage, the next new message is answered without restarting the app
@@ -80,6 +86,8 @@ No public inbound ports are required for normal usage.
 - Keep a pinned status message in the chat; it can be turned off in `/settings` (default on)
 - Show session title, project, model, context usage, and changed files; when a variant is set, the model line is `provider/id (variant)`
 - Auto-update status from SSE and tool events
+- For the active OpenAI account, refresh compatible Codex 5-hour/weekly quota every minute; show an explicit unavailable state and the Usage link for unsupported SIWC/API-key sign-ins (never infer subscription quota from token counts)
+- Use an endpoint-scoped IPv4 connection for subscription usage so an unreachable IPv6 route does not hide a valid Codex login's quota
 - Preserve pinned message ID across bot restarts
 
 ### Security
@@ -100,6 +108,7 @@ No public inbound ports are required for normal usage.
 - Configurable commands list size (default: 10)
 - Configurable scheduled task limit (default: 10)
 - Configurable bot locale
+- Telegram guidance is seeded once per session/provider/model in runtime memory, re-seeded after compaction or restart, and never stored as account-wide instructions
 - Configurable visibility for thinking content and diff-file attachments
 - Configurable compact output, assistant footer, pinned session dashboard, message queue, and TTS modes (`/settings`)
 - Configurable opt-in display of full thinking/reasoning content
@@ -194,6 +203,7 @@ Agent picker behavior:
 - [x] Service message visibility controls (thinking content and diff-file attachments)
 - [x] Sending code blocks as text files when needed
 - [x] Image attachments support (send photos/screenshots from Telegram to OpenCode, including multiple files in one Telegram album)
+- [x] Video attachments support with local, bounded timestamped frame sampling when the selected model cannot accept native video; no model switch or external video service required
 - [x] PDF attachments support (send documents from Telegram to OpenCode)
 - [x] Text file attachments support (send code/config/log files from Telegram to OpenCode)
 - [x] Voice/audio transcription via Whisper-compatible APIs (OpenAI/Groq/Together and compatible providers)

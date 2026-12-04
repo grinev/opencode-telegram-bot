@@ -19,6 +19,8 @@ import { t } from "../../i18n/index.js";
 import { formatSessionTitle } from "../../app/formatters/session-title-formatter.js";
 import { alert, failure } from "./feedback.js";
 import { attachToSession } from "../../app/services/attach-service.js";
+import { switchToProject } from "../../app/services/project-switch-service.js";
+import { createProjectSwitchPresentation } from "../services/project-switch-presentation.js";
 import { renderAssistantFinalPartsSafe } from "../messages/assistant-rendering.js";
 import { sendLongOutputAsFile, shouldSendLongOutputAsFile } from "../messages/send-output-file.js";
 import { sendRenderedBotPart } from "../messages/telegram-text.js";
@@ -233,6 +235,45 @@ function shouldBlockBackgroundSessionOpen(): boolean {
   return activeInteraction !== null && activeInteraction.kind !== "inline";
 }
 
+export async function handleRecentSelect(ctx: Context, deps: SessionSelectDeps): Promise<boolean> {
+  const data = ctx.callbackQuery?.data;
+  if (!data?.startsWith("recent:")) return false;
+  if (isForegroundBusy()) {
+    await replyBusyBlocked(ctx);
+    return true;
+  }
+  if (!ctx.chat || !(await ensureActiveInlineMenu(ctx, "recent"))) return true;
+  const index = /^recent:(\d+)$/.exec(data)?.[1];
+  const sessions = interactionManager.getSnapshot()?.metadata.sessions;
+  const selected: unknown = Array.isArray(sessions) && index !== undefined ? sessions[Number(index)] : null;
+  if (!selected || typeof selected !== "object" || !("id" in selected) ||
+      !("directory" in selected) || typeof selected.id !== "string" || typeof selected.directory !== "string") {
+    await alert(ctx, "inline.inactive_callback");
+    return true;
+  }
+
+  const { id: sessionID, directory } = selected;
+  const { data: session, error } = await opencodeClient.session.get({ sessionID, directory });
+  if (error || !session || session.directory !== directory || session.parentID) {
+    await alert(ctx, "inline.inactive_callback");
+    return true;
+  }
+
+  if (getCurrentProject()?.worktree !== directory) {
+    switchSessionCleanup(ctx.chat.id, "recent_project_switched");
+    await switchToProject(ctx, { id: session.projectID, name: directory, worktree: directory }, "recent_project_switched", {
+      presentation: createProjectSwitchPresentation(),
+    });
+  }
+  await selectSessionById(ctx, deps, sessionID, {
+    source: "menu",
+    deleteCallbackMessage: true,
+    removeCallbackReplyMarkup: false,
+    postSelectAction: "latest_assistant_response",
+  });
+  return true;
+}
+
 export async function handleBackgroundSessionOpen(
   ctx: Context,
   deps: SessionSelectDeps,
@@ -311,7 +352,8 @@ export async function handleSessionSelect(ctx: Context, deps: SessionSelectDeps)
     if (page !== null) {
       try {
         const pageSize = config.bot.sessionsListLimit;
-        const pageData = await loadSessionPage(currentProject.worktree, page, pageSize);
+        const search = interactionManager.getSnapshot()?.metadata.search;
+        const pageData = await loadSessionPage(currentProject.worktree, page, pageSize, typeof search === "string" ? search : "");
         if (pageData.sessions.length === 0) {
           await ctx.answerCallbackQuery({ text: t("sessions.page_empty_callback") });
           return true;

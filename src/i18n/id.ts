@@ -8,6 +8,7 @@ import type { I18nDictionary } from "./en.js";
  * Keep this dictionary complete to avoid falling back to another locale.
  */
 export const id: I18nDictionary = {
+  "cmd.description.recent": "Lihat sesi terbaru dari semua proyek",
   "cmd.description.status": "Status server dan sesi",
   "cmd.description.language": "Change bot language",
   "cmd.description.new": "Buat sesi baru",
@@ -92,6 +93,7 @@ export const id: I18nDictionary = {
   "bot.session_reset_project_mismatch":
     "⚠️ Sesi aktif tidak cocok dengan proyek yang dipilih, jadi sesi direset. Gunakan /sessions untuk memilih atau /new untuk membuat sesi baru.",
   "bot.prompt_send_error": "Gagal mengirim prompt ke OpenCode.",
+  "bot.prompt_received": "👀 Pesan diterima oleh bot.",
   "bot.session_error": "🔴 OpenCode mengembalikan kesalahan: {message}",
   "bot.assistant_reply_undelivered":
     "⚠️ Balasan terakhir dari asisten tidak berhasil dikirim. Kirim ulang pesanmu jika masih membutuhkannya.",
@@ -116,6 +118,15 @@ export const id: I18nDictionary = {
   "bot.photo_no_caption":
     "💡 Tips: Tambahkan keterangan untuk menjelaskan apa yang ingin dilakukan dengan foto ini.",
   "bot.file_downloading": "⏳ Mengunduh file...",
+  "bot.video_processing": "⏳ Menyiapkan video untuk analisis visual...",
+  "bot.video_model_unsupported":
+    "⚠️ Model saat ini tidak mendukung input video maupun gambar. Video tidak dikirim.",
+  "bot.video_processor_unavailable":
+    "⚠️ Alat pemrosesan video tidak tersedia. Minta administrator untuk menginstal FFmpeg dan ffprobe.",
+  "bot.video_processing_error":
+    "⚠️ Video ini tidak dapat dibaca. Kirim ulang klip MP4 yang lebih pendek.",
+  "bot.video_too_large":
+    "⚠️ Ukuran video melebihi batas unduhan 20 MB. Kirim klip yang lebih kecil.",
   "bot.files_downloading": "⏳ Mengunduh file...",
   "bot.file_too_large": "⚠️ File terlalu besar (maks {maxSizeMb}MB)",
   "bot.file_download_error": "🔴 Gagal mengunduh file",
@@ -506,6 +517,8 @@ export const id: I18nDictionary = {
   "pinned.attach.status.busy": "aktif, sibuk",
   "pinned.line.context": "Konteks: {used} / {limit} ({percent}%)",
   "pinned.line.cost": "Biaya terpakai: {cost}",
+  "pinned.openai_quota_unavailable": "OpenAI 5h / 7d: kuota tidak tersedia",
+  "pinned.openai_quota_window": "OpenAI {window}: {used}% terpakai · {remaining}% tersisa · reset {reset}",
   "subagent.header": "Subagent {agent}: {description}",
   "subagent.line.status": "Status: {status}",
   "subagent.line.task": "Tugas: {task}",

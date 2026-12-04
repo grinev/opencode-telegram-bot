@@ -47,7 +47,7 @@ import {
 } from "../../app/services/model-capabilities-service.js";
 import type { IncomingPrompt } from "../../app/types/prompt.js";
 import type { ModelInfo } from "../../app/types/model.js";
-import { withAgentContext } from "../../app/services/agent-context-service.js";
+import { prepareAgentContext } from "../../app/services/agent-context-service.js";
 import { isAllowedTelegramUser } from "../../config.js";
 import { dispatchNextQueuedPrompt } from "./prompt-queue-dispatch.js";
 
@@ -253,6 +253,7 @@ interface PreparedPromptRequest {
   currentAgent: string;
   storedModel: ModelInfo;
   sentText: string | null;
+  commitContext: () => void;
   filePartCount: number;
   promptErrorLogContext: {
     sessionId: string;
@@ -289,12 +290,21 @@ async function preparePromptRequest(
   // The exact text sent to OpenCode (including the agent context note) is what
   // echoes back over SSE, so suppression must be registered with it, not the raw input.
   let sentText: string | null = null;
+  let commitContext = (): void => {};
+  const scope = {
+    sessionID: currentSession.id,
+    directory: currentSession.directory,
+    providerID: storedModel.providerID,
+    modelID: storedModel.modelID,
+  };
 
   // Add text part if present
   if (preparedInput.text.trim().length > 0) {
-    sentText = withAgentContext(preparedInput.text, undefined, {
+    const context = prepareAgentContext(preparedInput.text, scope, {
       github: isAllowedTelegramUser(ctx.from?.id),
     });
+    sentText = context.text;
+    commitContext = context.commit;
     parts.push({ type: "text", text: sentText });
   }
 
@@ -328,9 +338,11 @@ async function preparePromptRequest(
       // Files without text - add a minimal system prompt
       const attachmentText =
         preparedInput.fileParts.length === 1 ? "See attached file" : "See attached files";
-      sentText = withAgentContext(attachmentText, undefined, {
+      const context = prepareAgentContext(attachmentText, scope, {
         github: isAllowedTelegramUser(ctx.from?.id),
       });
+      sentText = context.text;
+      commitContext = context.commit;
       parts.unshift({ type: "text", text: sentText });
     }
   }
@@ -370,7 +382,7 @@ async function preparePromptRequest(
     fileCount: filePartCount,
   };
 
-  return { promptOptions, currentAgent, storedModel, sentText, filePartCount, promptErrorLogContext };
+  return { promptOptions, currentAgent, storedModel, sentText, commitContext, filePartCount, promptErrorLogContext };
 }
 
 /** Opens a run for a prompt OpenCode picked up from its inbox, with the stored agent and model. */
@@ -429,6 +441,7 @@ export async function admitPromptToInbox(
       return null;
     }
 
+    prepared.commitContext();
     if (prepared.sentText) {
       externalUserInputSuppressionManager.register(currentSession.id, prepared.sentText);
     }
@@ -639,15 +652,8 @@ export async function processUserPrompt(
     });
     setPromptResponseMode(currentSession.id, responseMode);
 
-    // Show typing at once: the aggregator only starts its own indicator with
-    // the first assistant token, which can lag far behind on a loaded backend.
-    try {
-      void (bot.api.sendChatAction(ctx.chat!.id, "typing") as Promise<unknown>).catch((err) => {
-        logger.debug("[Bot] Failed to send immediate typing action:", err);
-      });
-    } catch (err) {
-      logger.debug("[Bot] Failed to send immediate typing action:", err);
-    }
+    // Keep typing alive before the first token, including silent tool work.
+    summaryAggregator.startTypingIndicator();
 
     if (sentText) {
       externalUserInputSuppressionManager.register(currentSession.id, sentText);
@@ -677,6 +683,7 @@ export async function processUserPrompt(
 
           // Send user-friendly error via API directly because ctx is no longer available
           if (attachManager.isAttachedSession(currentSession.id)) {
+            summaryAggregator.stopTypingIndicator();
             void bot.api.sendMessage(ctx.chat!.id, t("bot.prompt_send_error")).catch(() => {});
           }
           drainQueueIfSessionCurrent(currentSession.id);
@@ -684,6 +691,7 @@ export async function processUserPrompt(
         }
 
         logger.info("[Bot] session.promptAsync accepted");
+        prepared.commitContext();
       },
       onError: (error) => {
         foregroundSessionState.markIdle(currentSession.id);
@@ -695,6 +703,7 @@ export async function processUserPrompt(
         logger.error("[Bot] session.promptAsync background failure details:", details);
         logger.error("[Bot] session.promptAsync raw background error object:", error);
         if (attachManager.isAttachedSession(currentSession.id)) {
+          summaryAggregator.stopTypingIndicator();
           void bot.api.sendMessage(ctx.chat!.id, t("bot.prompt_send_error")).catch(() => {});
         }
         drainQueueIfSessionCurrent(currentSession.id);
@@ -705,6 +714,9 @@ export async function processUserPrompt(
   } catch (err) {
     releaseSlot();
     if (currentSession) {
+      if (attachManager.isAttachedSession(currentSession.id)) {
+        summaryAggregator.stopTypingIndicator();
+      }
       foregroundSessionState.markIdle(currentSession.id);
       await markAttachedSessionIdle(currentSession.id);
       assistantRunState.clearRun(currentSession.id, "session_prompt_handler_error");

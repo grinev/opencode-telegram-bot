@@ -1,5 +1,6 @@
 import { Bot, Context, InputFile } from "grammy";
 import { config } from "../../config.js";
+import { resetAgentContext } from "../../app/services/agent-context-service.js";
 import { t } from "../../i18n/index.js";
 import {
   summaryAggregator,
@@ -35,13 +36,16 @@ import { logger } from "../../utils/logger.js";
 import { safeBackgroundTask } from "../../utils/safe-background-task.js";
 import { pinnedMessageManager } from "../pinned/pinned-message-manager.js";
 import { keyboardManager } from "../keyboards/keyboard-manager.js";
-import { clearPromptResponseMode } from "../handlers/prompt.js";
+import { clearPromptResponseMode, startInboxPromptRun } from "../handlers/prompt.js";
 import {
   reconcileBusyState,
   setPromptResponseModeClearerForReconciliation,
   setResponseStreamerForReconciliation,
 } from "../../app/services/busy-reconciliation-service.js";
 import { finalizeAssistantResponse } from "../streaming/finalize-assistant-response.js";
+import { sendAssistantMarkdownImages } from "../messages/assistant-markdown-images.js";
+import { useLiveUpdates } from "./telegram-compatibility.js";
+import { countToolCall } from "../../app/formatters/compact-summary-formatter.js";
 import { sendTtsResponseForSession } from "../handlers/tts-response-handler.js";
 import { deliverThinkingMessage } from "../messages/thinking-message.js";
 import { shouldSuppressUserAbortSessionError } from "../../app/managers/abort-suppression-manager.js";
@@ -93,6 +97,7 @@ import { buildBackgroundSessionOpenKeyboard } from "../menus/session-selection-m
 import { questionManager } from "../../app/managers/question-manager.js";
 import { permissionManager } from "../../app/managers/permission-manager.js";
 import { promptQueue } from "../../app/managers/prompt-queue-manager.js";
+import { reconcileInboxPrompts, takeInboxPickup } from "../../app/services/prompt-inbox-service.js";
 import {
   compactCurrentSession,
   shouldAutoCompact,
@@ -388,6 +393,7 @@ class EventSubscriptionService implements BotEventSubscriptionService {
   }
 
   private handleRunningToolTick(tick: RunningToolTick): void {
+    if (!useLiveUpdates()) return;
     const currentSession = getCurrentSession();
     if (!currentSession || currentSession.id !== tick.sessionId) {
       return;
@@ -487,7 +493,7 @@ class EventSubscriptionService implements BotEventSubscriptionService {
   }
 
   private async refreshSubagentCards(sessionId: string): Promise<void> {
-    if (isCompactProgressMode()) {
+    if (!useLiveUpdates() || isCompactProgressMode()) {
       return;
     }
 
@@ -615,6 +621,7 @@ class EventSubscriptionService implements BotEventSubscriptionService {
     });
 
     summaryAggregator.setOnPartial((sessionId, messageId, messageText) => {
+      if (!useLiveUpdates()) return;
       if (!this.botInstance || !this.chatIdInstance) {
         return;
       }
@@ -722,6 +729,11 @@ class EventSubscriptionService implements BotEventSubscriptionService {
             await sendLongOutputAsFile({ api: botApi, chatId, text: messageText });
           }
 
+          await sendAssistantMarkdownImages(
+            botApi, chatId, currentSession.directory, messageText,
+            () => getCurrentSession()?.id === sessionId,
+          );
+
           await sendTtsResponseForSession({
             api: botApi,
             sessionId,
@@ -747,21 +759,43 @@ class EventSubscriptionService implements BotEventSubscriptionService {
       });
     });
 
-    summaryAggregator.setOnExternalUserInput(async (sessionId, _messageId, messageText) => {
+    summaryAggregator.setOnExternalUserInput(async (sessionId, messageId, messageText) => {
+      const picked = config.opencode.serverVersion === "v2" ? takeInboxPickup(messageId) : null;
       void this.enqueueSessionCompletionTask(sessionId, async () => {
         if (!this.botInstance || !this.chatIdInstance) {
           return;
         }
 
         try {
+          if (picked) {
+            externalUserInputSuppressionManager.consume(sessionId, messageText);
+            const session = getCurrentSession();
+            if (session?.id !== sessionId) return;
+
+            if (picked.inbox?.delivery === "queue" && assistantRunState.hasRun(sessionId)) {
+              clearPromptResponseMode(sessionId);
+              const completedRun = assistantRunState.finishRun(sessionId, "inbox_queue_pickup");
+              await Promise.all([
+                this.toolMessageBatcher.flushSession(sessionId, "inbox_queue_pickup"),
+                this.toolCallStreamer.breakSession(sessionId, "inbox_queue_pickup"),
+                this.finalizeCompactProgress(sessionId),
+              ]);
+              await this.sendCompletedRunFooter(completedRun);
+            }
+
+            if (getCurrentSession()?.id !== sessionId) return;
+            if (!assistantRunState.hasRun(sessionId)) {
+              await startInboxPromptRun(session, picked.responseMode);
+            }
+          }
           await deliverExternalUserInputNotification({
             api: this.botInstance.api,
             chatId: this.chatIdInstance,
             currentSessionId: getCurrentSession()?.id ?? null,
             sessionId,
-            text: messageText,
+            text: picked?.displayText ?? messageText,
             consumeSuppressedInput: (incomingSessionId, incomingText) =>
-              externalUserInputSuppressionManager.consume(incomingSessionId, incomingText),
+              !picked && externalUserInputSuppressionManager.consume(incomingSessionId, incomingText),
           });
         } catch (err) {
           logger.error("[Bot] Failed to deliver external user input to Telegram:", err);
@@ -770,6 +804,7 @@ class EventSubscriptionService implements BotEventSubscriptionService {
     });
 
     summaryAggregator.setOnRootToolUpdate((toolInfo) => {
+      if (!useLiveUpdates()) return;
       const currentSession = getCurrentSession();
       if (!currentSession || currentSession.id !== toolInfo.sessionId) {
         return;
@@ -840,11 +875,12 @@ class EventSubscriptionService implements BotEventSubscriptionService {
       }
 
       if (status === "completed") {
-        this.compactProgressStreamer.addToolCall(toolInfo.sessionId, toolInfo.callId);
+        this.compactProgressStreamer.addToolCall(toolInfo.sessionId, toolInfo.callId, countToolCall(toolInfo));
       }
     });
 
     summaryAggregator.setOnTool(async (toolInfo) => {
+      if (!useLiveUpdates()) return;
       if (!this.botInstance || !this.chatIdInstance) {
         logger.error("Bot or chat ID not available for sending tool notification");
         return;
@@ -883,6 +919,7 @@ class EventSubscriptionService implements BotEventSubscriptionService {
     });
 
     summaryAggregator.setOnSubagent(async (sessionId, subagents) => {
+      if (!useLiveUpdates()) return;
       if (!this.botInstance || !this.chatIdInstance) {
         return;
       }
@@ -977,8 +1014,8 @@ class EventSubscriptionService implements BotEventSubscriptionService {
         return;
       }
 
-      if (isCompactProgressMode()) {
-        this.compactProgressStreamer.updateWaitingForQuestion(sessionId);
+      if (useLiveUpdates() && isCompactProgressMode()) {
+        this.compactProgressStreamer.updateActivity(sessionId, t("progress.compact.waiting_question"));
       }
 
       await Promise.all([
@@ -1032,8 +1069,8 @@ class EventSubscriptionService implements BotEventSubscriptionService {
         return;
       }
 
-      if (isCompactProgressMode()) {
-        this.compactProgressStreamer.updateWaitingForPermission(currentSession.id);
+      if (useLiveUpdates() && isCompactProgressMode()) {
+        this.compactProgressStreamer.updateActivity(currentSession.id, t("progress.compact.waiting_permission"));
       }
 
       await Promise.all([
@@ -1074,6 +1111,7 @@ class EventSubscriptionService implements BotEventSubscriptionService {
     });
 
     summaryAggregator.setOnThinking(async (update) => {
+      if (!useLiveUpdates()) return;
       if (!this.botInstance || !this.chatIdInstance) {
         return;
       }
@@ -1195,6 +1233,7 @@ class EventSubscriptionService implements BotEventSubscriptionService {
     });
 
     summaryAggregator.setOnSessionCompacted(async (sessionId, directory) => {
+      resetAgentContext(sessionId);
       if (!pinnedMessageManager.isInitialized()) {
         return;
       }
@@ -1250,27 +1289,7 @@ class EventSubscriptionService implements BotEventSubscriptionService {
 
         await this.finalizeCompactProgress(sessionId);
 
-        if (getShowAssistantRunFooter() && completedRun?.hasCompletedResponse) {
-          const agent = completedRun.actualAgent || completedRun.configuredAgent;
-          const providerID = completedRun.actualProviderID || completedRun.configuredProviderID;
-          const modelID = completedRun.actualModelID || completedRun.configuredModelID;
-
-          if (agent && providerID && modelID) {
-            const keyboard = this.getCurrentReplyKeyboard();
-            await this.botInstance.api.sendMessage(
-              this.chatIdInstance,
-              formatAssistantRunFooter({
-                agent,
-                providerID,
-                modelID,
-                elapsedMs: Date.now() - completedRun.startedAt,
-              }),
-              {
-                ...(keyboard ? { reply_markup: keyboard } : {}),
-              },
-            );
-          }
-        }
+        await this.sendCompletedRunFooter(completedRun);
       } catch (err) {
         logger.error("[Bot] Failed to send session idle footer:", err);
       } finally {
@@ -1346,6 +1365,7 @@ class EventSubscriptionService implements BotEventSubscriptionService {
     });
 
     summaryAggregator.setOnSessionRetry(async ({ sessionId, message }) => {
+      if (!useLiveUpdates()) return;
       if (!this.botInstance || !this.chatIdInstance) {
         return;
       }
@@ -1374,7 +1394,7 @@ class EventSubscriptionService implements BotEventSubscriptionService {
     });
 
     summaryAggregator.setOnSessionDiff(async (sessionId, diffs) => {
-      if (isCompactProgressMode()) {
+      if (useLiveUpdates() && isCompactProgressMode()) {
         for (const diff of diffs) {
           this.compactProgressStreamer.addFileChange(sessionId, diff.file);
         }
@@ -1392,7 +1412,7 @@ class EventSubscriptionService implements BotEventSubscriptionService {
     });
 
     summaryAggregator.setOnFileChange((change) => {
-      if (isCompactProgressMode()) {
+      if (useLiveUpdates() && isCompactProgressMode()) {
         const currentSession = getCurrentSession();
         if (currentSession) {
           this.compactProgressStreamer.addFileChange(currentSession.id, change.file);
@@ -1415,9 +1435,16 @@ class EventSubscriptionService implements BotEventSubscriptionService {
     });
 
     logger.info(`[Bot] Subscribing to OpenCode events for project: ${directory}`);
+    let reconcilingInbox = false;
     subscribeToEvents(directory, (event) => {
       if ((event as EventStreamItem).type === "server.heartbeat") {
         void reconcileBusyState(directory);
+        const session = getCurrentSession();
+        if (!reconcilingInbox && session?.directory === directory &&
+            promptQueue.list().some((item) => item.inbox?.sessionId === session.id)) {
+          reconcilingInbox = true;
+          void reconcileInboxPrompts(session.id).finally(() => { reconcilingInbox = false; });
+        }
       }
 
       const attached = attachManager.getSnapshot();
@@ -1489,6 +1516,9 @@ class EventSubscriptionService implements BotEventSubscriptionService {
   ) {
     const key = this.getAssistantResponseStreamKey(sessionId, messageId);
     const mode = this.getAssistantResponseStreamMode(sessionId, messageId);
+    if (!useLiveUpdates() && !this.assistantResponseStreamModes.has(key)) {
+      return { streamed: false, telegramMessageIds: [] };
+    }
     const result = await this.getAssistantResponseStreamer(mode).complete(
       sessionId,
       messageId,
@@ -1735,6 +1765,20 @@ class EventSubscriptionService implements BotEventSubscriptionService {
 
   private finalizeCompactProgress(sessionId: string): Promise<void> {
     return this.compactProgressStreamer.finalize(sessionId, getDeleteCompactProgressOnFinish());
+  }
+
+  private async sendCompletedRunFooter(run: ReturnType<typeof assistantRunState.finishRun>): Promise<void> {
+    if (!this.botInstance || !this.chatIdInstance || !getShowAssistantRunFooter() || !run?.hasCompletedResponse) return;
+    const agent = run.actualAgent || run.configuredAgent;
+    const providerID = run.actualProviderID || run.configuredProviderID;
+    const modelID = run.actualModelID || run.configuredModelID;
+    if (!agent || !providerID || !modelID) return;
+    const keyboard = this.getCurrentReplyKeyboard();
+    await this.botInstance.api.sendMessage(
+      this.chatIdInstance,
+      formatAssistantRunFooter({ agent, providerID, modelID, elapsedMs: Date.now() - run.startedAt }),
+      keyboard ? { reply_markup: keyboard } : {},
+    );
   }
 
   private getNextDraftId(): number {

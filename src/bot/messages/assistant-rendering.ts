@@ -4,13 +4,14 @@ import { chunkPlainText, chunkTelegramRenderedBlocks } from "../render/chunker.j
 import { renderTelegramBlocks, renderTelegramParts, toRenderedBlocks } from "../render/pipeline.js";
 import type { TelegramRenderedBlock, TelegramRenderedPart } from "../render/types.js";
 import type { StreamingMessagePayload } from "../streaming/response-streamer.js";
+import { useRichText } from "../services/telegram-compatibility.js";
 
 export function createPlainRenderedParts(text: string): TelegramRenderedPart[] {
   return chunkPlainText(text);
 }
 
 function useAssistantEntitiesFormat(): boolean {
-  return config.bot.messageFormatMode === "markdown";
+  return useRichText() && config.bot.messageFormatMode === "markdown";
 }
 
 function renderAssistantBlocksSafe(text: string): TelegramRenderedBlock[] {

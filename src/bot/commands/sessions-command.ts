@@ -25,7 +25,8 @@ export async function sessionsCommand(ctx: CommandContext<Context>) {
 
     logger.debug(`[Sessions] Fetching sessions for directory: ${currentProject.worktree}`);
 
-    const firstPage = await loadSessionPage(currentProject.worktree, 0, pageSize);
+    const search = ctx.match?.trim() ?? "";
+    const firstPage = await loadSessionPage(currentProject.worktree, 0, pageSize, search);
 
     logger.debug(`[Sessions] Found ${firstPage.sessions.length} sessions on page 1`);
     firstPage.sessions.forEach((session) => {
@@ -43,6 +44,7 @@ export async function sessionsCommand(ctx: CommandContext<Context>) {
       menuKind: "session",
       text,
       keyboard,
+      metadata: { search },
     });
   } catch (error) {
     logger.error("[Sessions] Error fetching sessions:", error);

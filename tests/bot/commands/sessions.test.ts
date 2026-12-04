@@ -311,7 +311,7 @@ describe("bot/commands/sessions", () => {
     });
 
     const ctx = createCommandContext();
-    await sessionsCommand(ctx as never, createDeps());
+    await sessionsCommand(ctx as never);
 
     const label = getKeyboardButtons(ctx)[0]?.[0]?.text;
     expect(label).toMatch(new RegExp(`^1\\. ${t("pinned.default_session_title")} \\(`));

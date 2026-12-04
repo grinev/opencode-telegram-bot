@@ -49,6 +49,10 @@ interface PromptParams {
  * reaches them only after checking that the configured server is V2.
  */
 export interface V2ClientExtension {
+  credential: {
+    /** Read only the active OpenAI grant, never another account's fallback token. */
+    activeOpenAi: () => Promise<Result<{ id: string; access: string; direct: boolean } | null>>;
+  };
   session: {
     /** Sends a prompt into the session inbox and returns the id it waits under. */
     promptAsync: (
@@ -432,7 +436,27 @@ export function createV2OpencodeClient(options: V2ClientOptions): OpencodeClient
           return true as const;
         }),
     },
+    credential: {
+      activeOpenAi: () => run(async () => {
+        const entry = (await client.credential.list()).find((item) => item.integrationID === "openai" && item.active && item.value.type === "oauth");
+        if (!entry || entry.value.type !== "oauth") return null;
+        const scopes = entry.value.metadata?.scopes;
+        return {
+          id: entry.id,
+          access: entry.value.access,
+          direct: Array.isArray(scopes) && scopes.includes("chatgpt.tokens.use.direct"),
+        };
+      }),
+    },
     file: {
+      read: (params: { path: string; directory?: string }) =>
+        run(async () => ({
+          type: "binary" as const,
+          encoding: "base64" as const,
+          content: Buffer.from(
+            await client.file.read({ path: params.path, ...location(params.directory) }),
+          ).toString("base64"),
+        })),
       list: (params: { path: string }) =>
         run(async () =>
           (await client.file.list({ path: params.path })).data.map((entry) => entry.path),

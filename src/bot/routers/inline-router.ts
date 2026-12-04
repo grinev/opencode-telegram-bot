@@ -1,4 +1,5 @@
 import type { Bot, Context } from "grammy";
+import { useLiveUpdates, useRichText } from "../services/telegram-compatibility.js";
 import type { FilePartInput } from "@opencode-ai/sdk/v2";
 import { isAllowedUser } from "../../app/stores/settings-store.js";
 import { opencodeClient } from "../../opencode/client.js";
@@ -23,7 +24,7 @@ import {
   setGuestChatSession,
   touchGuestChatSession,
 } from "../../app/managers/guest-session-manager.js";
-import { withAgentContext } from "../../app/services/agent-context-service.js";
+import { prepareAgentContext } from "../../app/services/agent-context-service.js";
 import { prepareGuestFiles, type GuestFileInput } from "../inline/guest-files.js";
 import { isSttConfigured } from "../../app/services/stt-service.js";
 import { safeBackgroundTask } from "../../utils/safe-background-task.js";
@@ -236,9 +237,13 @@ async function runInlinePrompt(
     onFailureNotice(videoUnsupported ? t("bot.video_unsupported") : t("error.generic"));
     return null;
   }
-  const notedText = withAgentContext(prependText ? `${prependText}${text}` : text, undefined, {
+  const context = prepareAgentContext(prependText ? `${prependText}${text}` : text, {
+    sessionID: inlineSession.id, directory: inlineSession.directory,
+    providerID: inlineModel.providerID, modelID: inlineModel.modelID,
+  }, {
     github: false,
   });
+  const notedText = context.text;
   const promptOptions: {
     sessionID: string;
     directory: string;
@@ -281,6 +286,8 @@ async function runInlinePrompt(
           formatErrorDetails(error, 6000),
         );
         onFailureNotice(t("bot.prompt_send_error"));
+      } else {
+        context.commit();
       }
     },
     onError: (error) => {
@@ -310,13 +317,15 @@ async function editGuestQuestionMessage(
   chatId: number,
   hint: string,
 ): Promise<void> {
-  try {
-    await api.editMessageTextInline(inlineMessageId, {
-      blocks: buildGuestQuestionBlocks(question, chatId),
-    });
-    return;
-  } catch (error) {
-    logger.debug("[Bot] Guest question rich edit failed, retrying as text", error);
+  if (useRichText()) {
+    try {
+      await api.editMessageTextInline(inlineMessageId, {
+        blocks: buildGuestQuestionBlocks(question, chatId),
+      });
+      return;
+    } catch (error) {
+      logger.debug("[Bot] Guest question rich edit failed, retrying as text", error);
+    }
   }
   await editInlineMessage(
     api,
@@ -423,8 +432,9 @@ async function streamInlineAnswer(
     // notice instead of holding the run flag until timeout.
     failFastOnInteractive: true,
     shouldAbort: () => currentInlineRunGeneration() !== generationAtStart,
-    onProgress: async (text) =>
-      editInlineMessage(api, inlineMessageId, query, text, includeQuestion),
+    onProgress: async (text) => useLiveUpdates()
+      ? editInlineMessage(api, inlineMessageId, query, text, includeQuestion)
+      : true,
     ...(guest
       ? {
           onInteractiveQuestion: async (request: {

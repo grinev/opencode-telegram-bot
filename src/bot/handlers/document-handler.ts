@@ -10,6 +10,10 @@ import {
   formatFileSize,
 } from "../../app/services/file-download-service.js";
 import { isDocExtractorConfigured, extractDocument } from "../../app/services/document-extractor-service.js";
+import {
+  getBinaryUploadExtension,
+  stageBinaryUpload,
+} from "../../app/services/binary-upload-service.js";
 import { getModelCapabilities, supportsInput } from "../../app/services/model-capabilities-service.js";
 import { getStoredModel } from "../../app/services/model-selection-service.js";
 import { logger } from "../../utils/logger.js";
@@ -17,6 +21,7 @@ import { t } from "../../i18n/index.js";
 import type { FilePartInput, Model } from "@opencode-ai/sdk/v2";
 import { flushPendingPrompt } from "./message-merger.js";
 import { createIncomingPrompt, type IncomingPrompt } from "../../app/types/prompt.js";
+import { getTelegramVideoInput, handleVideoMessage } from "./video-handler.js";
 import {
   rejectQueuedMediaBeforePreparation,
   tryEnqueuePromptIfBusy,
@@ -66,6 +71,12 @@ export async function handleDocumentMessage(
     return;
   }
 
+  const binaryExtension = getBinaryUploadExtension(doc.file_name, doc.mime_type);
+  if (!binaryExtension && getTelegramVideoInput(ctx)) {
+    await handleVideoMessage(ctx, deps);
+    return;
+  }
+
   flushPendingPrompt(ctx.chat!.id);
 
   const caption = ctx.message.caption || "";
@@ -90,6 +101,25 @@ export async function handleDocumentMessage(
   };
 
   try {
+    if (binaryExtension) {
+      if (doc.file_size !== undefined && doc.file_size > MAX_FILE_SIZE_BYTES) {
+        await ctx.reply(t("bot.file_too_large", { maxSizeMb: MAX_FILE_SIZE_BYTES / 1024 ** 2 }));
+        return;
+      }
+      if (await rejectQueuedMediaBeforePreparation(ctx, doc.file_size)) {
+        return;
+      }
+      await ctx.reply(t("bot.file_downloading"));
+      const { buffer } = await downloadFile(ctx.api, doc.file_id);
+      const note = await stageBinaryUpload(
+        buffer,
+        doc.file_name || `file${binaryExtension}`,
+        binaryExtension,
+      );
+      await submitPrompt([note, caption].filter(Boolean).join("\n\n"), [], buffer.length);
+      return;
+    }
+
     if (isTextMimeType(mimeType, filename)) {
       if (!isFileSizeAllowed(doc.file_size, config.files.maxFileSizeKb)) {
         logger.warn(

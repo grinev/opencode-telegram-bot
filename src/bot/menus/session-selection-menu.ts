@@ -3,6 +3,7 @@ import { opencodeClient } from "../../opencode/client.js";
 import { getDateLocale, t } from "../../i18n/index.js";
 import { formatSessionTitle } from "../../app/formatters/session-title-formatter.js";
 import { logger } from "../../utils/logger.js";
+import { getCurrentSession } from "../../app/stores/settings-store.js";
 
 export const SESSION_CALLBACK_PREFIX = "session:";
 const SESSION_DELETE_CALLBACK_PREFIX = "session:delete:";
@@ -134,13 +135,14 @@ export async function loadSessionPage(
   directory: string,
   page: number,
   pageSize: number,
+  search = "",
 ): Promise<SessionPage> {
   const startIndex = page * pageSize;
   const endExclusive = startIndex + pageSize;
 
   const { data: sessions, error } = await opencodeClient.session.list({
     directory,
-    limit: endExclusive + SESSION_FETCH_EXTRA_COUNT,
+    ...(!search && { limit: endExclusive + SESSION_FETCH_EXTRA_COUNT }),
     roots: true,
   });
 
@@ -148,8 +150,12 @@ export async function loadSessionPage(
     throw error || new Error("No data received from server");
   }
 
-  const hasNext = sessions.length > endExclusive;
-  const pagedSessions = sessions.slice(startIndex, endExclusive);
+  const needle = search.toLowerCase();
+  const matches = needle ? sessions.filter(({ id, title }) =>
+    id.toLowerCase().includes(needle) || title.toLowerCase().includes(needle),
+  ) : sessions;
+  const hasNext = matches.length > endExclusive;
+  const pagedSessions = matches.slice(startIndex, endExclusive);
 
   logger.debug(
     `[Sessions] Loaded page=${page + 1}, startIndex=${startIndex}, endExclusive=${endExclusive}, pageSize=${pageSize}, items=${pagedSessions.length}, hasNext=${hasNext}`,
@@ -166,10 +172,11 @@ function buildSessionsKeyboard(pageData: SessionPage, pageSize: number): InlineK
   const keyboard = new InlineKeyboard();
   const localeForDate = getDateLocale();
   const pageStartIndex = pageData.page * pageSize;
+  const current = getCurrentSession()?.id;
 
   pageData.sessions.forEach((session, index) => {
     const date = new Date(session.time.created).toLocaleDateString(localeForDate);
-    const label = `${pageStartIndex + index + 1}. ${formatSessionTitle(session.title)} (${date})`;
+    const label = `${current === session.id ? "✅ " : ""}${pageStartIndex + index + 1}. ${formatSessionTitle(session.title)} (${date})`;
     keyboard
       .text(label, `${SESSION_CALLBACK_PREFIX}${session.id}`)
       .text(t("sessions.button.delete"), `${SESSION_DELETE_CALLBACK_PREFIX}${session.id}`)

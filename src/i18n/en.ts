@@ -1,4 +1,16 @@
 export const en = {
+  "settings.compat.rich": "Rich text",
+  "settings.compat.live": "Live updates",
+  "settings.compat.legacy": "Turn both off · Telegram 12.2.10",
+  "settings.compat.legacy_enabled": "Compatibility mode enabled: Rich text and Live updates are off. Change either in /settings.",
+  "cmd.description.legacy": "Turn off rich text and live updates for older Telegram",
+  "settings.compat.note": "Using an older Telegram client? Turn off both Rich text and Live updates.",
+  "progress.compact.count.commands": "commands: {count}",
+  "progress.compact.count.edits": "edits: {count}",
+  "progress.compact.count.reads": "reads: {count}",
+  "progress.compact.count.tools": "tools: {count}",
+  "progress.compact.count.changed_files": "changed files: {count}",
+  "cmd.description.recent": "Browse recent sessions across projects",
   "cmd.description.status": "Server and session status",
   "cmd.description.language": "Change bot language",
   "cmd.description.new": "Create a new session",
@@ -115,6 +127,7 @@ export const en = {
   "bot.session_reset_project_mismatch":
     "⚠️ Active session does not match the selected project, so it was reset. Use /sessions to pick one or /new to create a new session.",
   "bot.prompt_send_error": "Failed to send request to OpenCode.",
+  "bot.prompt_received": "👀 Message received by the bot.",
   "bot.session_error": "🔴 OpenCode returned an error: {message}",
   "bot.assistant_reply_undelivered":
     "⚠️ The last assistant reply could not be delivered. Send your message again if you still need it.",
@@ -139,6 +152,14 @@ export const en = {
   "bot.photo_download_error": "🔴 Failed to download photo",
   "bot.photo_no_caption": "💡 Tip: Add a caption to describe what you want to do with this photo.",
   "bot.file_downloading": "⏳ Downloading file...",
+  "bot.video_processing": "⏳ Preparing video for visual analysis...",
+  "bot.video_model_unsupported":
+    "⚠️ Current model supports neither video nor image input. The video was not sent.",
+  "bot.video_processor_unavailable":
+    "⚠️ Video processing tools are unavailable. Please ask the administrator to install FFmpeg and ffprobe.",
+  "bot.video_processing_error": "⚠️ Could not read this video. Please resend a shorter MP4 clip.",
+  "bot.video_too_large":
+    "⚠️ Video exceeds the 20 MB download limit. Please send a smaller clip.",
   "bot.files_downloading": "⏳ Downloading files...",
   "bot.file_too_large": "⚠️ File is too large (max {maxSizeMb}MB)",
   "bot.file_download_error": "🔴 Failed to download file",
@@ -501,6 +522,8 @@ export const en = {
   "pinned.attach.status.busy": "active, busy",
   "pinned.line.context": "Context: {used} / {limit} ({percent}%)",
   "pinned.line.cost": "Cost: {cost} spent",
+  "pinned.openai_quota_unavailable": "OpenAI 5h / 7d: usage unavailable",
+  "pinned.openai_quota_window": "OpenAI {window}: {used}% used · {remaining}% left · resets {reset}",
   "subagent.header": "Subagent {agent}: {description}",
   "subagent.line.status": "Status: {status}",
   "subagent.line.task": "Task: {task}",
@@ -768,4 +791,5 @@ export const en = {
 } as const;
 
 export type I18nKey = keyof typeof en;
-export type I18nDictionary = Record<I18nKey, string>;
+type CompatibilityKey = Extract<I18nKey, `settings.compat.${string}` | `progress.compact.count.${string}` | "cmd.description.legacy">;
+export type I18nDictionary = Record<Exclude<I18nKey, CompatibilityKey>, string> & Partial<Record<CompatibilityKey, string>>;

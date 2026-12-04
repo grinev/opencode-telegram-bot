@@ -1,6 +1,7 @@
 import type { I18nDictionary } from "./en.js";
 
 export const ru: I18nDictionary = {
+  "cmd.description.recent": "Недавние сессии всех проектов",
   "cmd.description.status": "Статус сервера и сессии",
   "cmd.description.language": "Change bot language",
   "cmd.description.new": "Создать новую сессию",
@@ -84,6 +85,7 @@ export const ru: I18nDictionary = {
   "bot.session_reset_project_mismatch":
     "⚠️ Активная сессия не соответствует выбранному проекту, поэтому была сброшена. Используйте /sessions для выбора или /new для создания новой сессии.",
   "bot.prompt_send_error": "Не удалось отправить запрос в OpenCode.",
+  "bot.prompt_received": "👀 Бот получил сообщение.",
   "bot.session_error": "🔴 OpenCode вернул ошибку: {message}",
   "bot.assistant_reply_undelivered":
     "⚠️ Последний ответ ассистента не удалось доставить. Отправьте сообщение ещё раз, если оно ещё нужно.",
@@ -107,6 +109,15 @@ export const ru: I18nDictionary = {
   "bot.photo_download_error": "🔴 Не удалось скачать фото",
   "bot.photo_no_caption": "💡 Совет: Добавьте подпись, чтобы описать, что делать с этим фото.",
   "bot.file_downloading": "⏳ Скачиваю файл...",
+  "bot.video_processing": "⏳ Подготавливаю видео для визуального анализа...",
+  "bot.video_model_unsupported":
+    "⚠️ Текущая модель не поддерживает ни видео, ни изображения на входе. Видео не отправлено.",
+  "bot.video_processor_unavailable":
+    "⚠️ Инструменты обработки видео недоступны. Попросите администратора установить FFmpeg и ffprobe.",
+  "bot.video_processing_error":
+    "⚠️ Не удалось прочитать это видео. Отправьте повторно более короткий ролик в формате MP4.",
+  "bot.video_too_large":
+    "⚠️ Видео превышает лимит скачивания 20 МБ. Отправьте ролик меньшего размера.",
   "bot.files_downloading": "⏳ Скачиваю файлы...",
   "bot.file_too_large": "⚠️ Файл слишком большой (макс. {maxSizeMb}МБ)",
   "bot.file_download_error": "🔴 Не удалось скачать файл",
@@ -511,6 +522,8 @@ export const ru: I18nDictionary = {
   "pinned.attach.status.busy": "активен, busy",
   "pinned.line.context": "Контекст: {used} / {limit} ({percent}%)",
   "pinned.line.cost": "Стоимость: {cost} потрачено",
+  "pinned.openai_quota_unavailable": "OpenAI 5h / 7d: квота недоступна",
+  "pinned.openai_quota_window": "OpenAI {window}: {used}% использовано · {remaining}% осталось · сброс {reset}",
   "subagent.header": "Сабагент {agent}: {description}",
   "subagent.line.status": "Статус: {status}",
   "subagent.line.task": "Задача: {task}",

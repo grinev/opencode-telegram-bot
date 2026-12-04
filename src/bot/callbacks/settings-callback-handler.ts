@@ -11,6 +11,7 @@ import {
   getShowBottomKeyboard,
   getShowThinkingContent,
   getTtsMode,
+  isOwnerUser,
   setCompactOutputMode,
   setDeleteCompactProgressOnFinish,
   setPinnedDashboardEnabled,
@@ -31,6 +32,7 @@ import { logger } from "../../utils/logger.js";
 import { appendInlineMenuCancelButton, ensureActiveInlineMenu } from "../menus/inline-menu.js";
 import { pinnedMessageManager } from "../pinned/pinned-message-manager.js";
 import { removeKeyboard } from "../keyboards/main-reply-keyboard.js";
+import { enableTelegramLegacyMode, setTelegramCompatibility, useLiveUpdates, useRichText } from "../services/telegram-compatibility.js";
 import {
   buildSettingsMenuView,
   SETTINGS_ASSISTANT_FOOTER_CALLBACK,
@@ -42,6 +44,9 @@ import {
   SETTINGS_PIN_SESSION_DASHBOARD_CALLBACK,
   SETTINGS_PROMPT_QUEUE_CALLBACK,
   SETTINGS_RESPONSE_STREAMING_CALLBACK,
+  SETTINGS_RICH_TEXT_CALLBACK,
+  SETTINGS_LIVE_UPDATES_CALLBACK,
+  SETTINGS_LEGACY_CALLBACK,
   SETTINGS_THINKING_CONTENT_CALLBACK,
   SETTINGS_TTS_CALLBACK,
 } from "../menus/settings-menu.js";
@@ -100,6 +105,19 @@ export async function handleSettingsCallback(ctx: Context): Promise<boolean> {
   }
 
   try {
+    if (callbackData === SETTINGS_RICH_TEXT_CALLBACK || callbackData === SETTINGS_LIVE_UPDATES_CALLBACK || callbackData === SETTINGS_LEGACY_CALLBACK) {
+      if (!isOwnerUser(ctx.from?.id)) {
+        await ctx.answerCallbackQuery();
+        return true;
+      }
+      if (callbackData === SETTINGS_RICH_TEXT_CALLBACK) setTelegramCompatibility("richText", !useRichText());
+      else if (callbackData === SETTINGS_LIVE_UPDATES_CALLBACK) setTelegramCompatibility("liveUpdates", !useLiveUpdates());
+      else enableTelegramLegacyMode();
+      const { text, keyboard } = buildSettingsMenuView();
+      await ctx.answerCallbackQuery({ text: t("settings.saved") });
+      await ctx.editMessageText(text, { reply_markup: appendInlineMenuCancelButton(keyboard, "settings") });
+      return true;
+    }
     if (callbackData === SETTINGS_COMPACT_OUTPUT_CALLBACK) {
       setCompactOutputMode(!getCompactOutputMode());
       const { text, keyboard } = buildSettingsMenuView();

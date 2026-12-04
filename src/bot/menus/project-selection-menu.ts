@@ -7,6 +7,13 @@ import { config } from "../../config.js";
 import type { ProjectInfo } from "../../app/types/project.js";
 
 const MAX_INLINE_BUTTON_LABEL_LENGTH = 64;
+export function filterProjects(projects: ProjectInfo[], search: string): ProjectInfo[] {
+  const needle = search.trim().toLowerCase();
+  if (!needle) return projects;
+  return projects.filter((project) =>
+    [project.name, getProjectFolderName(project.worktree)].some((name) => name?.toLowerCase().includes(needle)),
+  );
+}
 export const PROJECT_PAGE_CALLBACK_PREFIX = "projects:page:";
 
 interface ProjectsPaginationRange {

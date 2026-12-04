@@ -46,7 +46,8 @@ describe("i18n placeholder consistency", () => {
 
       for (const key of Object.keys(en) as I18nKey[]) {
         const expected = extractPlaceholders(en[key]);
-        const actual = extractPlaceholders(dictionary[key]);
+        // The runtime uses English for keys that are intentionally untranslated.
+        const actual = extractPlaceholders(dictionary[key] ?? en[key]);
 
         if (expected.size !== actual.size || [...expected].some((p) => !actual.has(p))) {
           mismatches.push(

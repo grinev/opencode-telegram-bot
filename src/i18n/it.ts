@@ -1,6 +1,7 @@
 import type { I18nDictionary } from "./en.js";
 
 export const it: I18nDictionary = {
+  "cmd.description.recent": "Vedi le sessioni recenti di tutti i progetti",
   "cmd.description.status": "Stato del server e della sessione",
   "cmd.description.language": "Change bot language",
   "cmd.description.new": "Crea una nuova sessione",
@@ -88,6 +89,7 @@ export const it: I18nDictionary = {
   "bot.session_reset_project_mismatch":
     "⚠️ La sessione attiva non corrisponde al progetto selezionato, quindi è stata reimpostata. Usa /sessions per sceglierne una o /new per crearne una nuova.",
   "bot.prompt_send_error": "Invio della richiesta a OpenCode non riuscito.",
+  "bot.prompt_received": "👀 Messaggio ricevuto dal bot.",
   "bot.session_error": "🔴 OpenCode ha restituito un errore: {message}",
   "bot.assistant_reply_undelivered":
     "⚠️ The last assistant reply could not be delivered. Send your message again if you still need it.",
@@ -113,6 +115,15 @@ export const it: I18nDictionary = {
   "bot.photo_no_caption":
     "💡 Suggerimento: aggiungi una didascalia per descrivere cosa vuoi fare con questa foto.",
   "bot.file_downloading": "⏳ Scarico il file...",
+  "bot.video_processing": "⏳ Preparo il video per l'analisi visiva...",
+  "bot.video_model_unsupported":
+    "⚠️ Il modello attuale non supporta né video né immagini in ingresso. Il video non è stato inviato.",
+  "bot.video_processor_unavailable":
+    "⚠️ Gli strumenti di elaborazione video non sono disponibili. Chiedi all'amministratore di installare FFmpeg e ffprobe.",
+  "bot.video_processing_error":
+    "⚠️ Impossibile leggere questo video. Invia di nuovo un clip MP4 più breve.",
+  "bot.video_too_large":
+    "⚠️ Il video supera il limite di download di 20 MB. Invia un clip di dimensioni inferiori.",
   "bot.files_downloading": "⏳ Scarico i file...",
   "bot.file_too_large": "⚠️ Il file è troppo grande (max {maxSizeMb}MB)",
   "bot.file_download_error": "🔴 Download del file non riuscito",
@@ -524,6 +535,8 @@ export const it: I18nDictionary = {
   "pinned.attach.status.busy": "attivo, occupato",
   "pinned.line.context": "Contesto: {used} / {limit} ({percent}%)",
   "pinned.line.cost": "Costo: {cost} spesi",
+  "pinned.openai_quota_unavailable": "OpenAI 5h / 7d: quota non disponibile",
+  "pinned.openai_quota_window": "OpenAI {window}: {used}% usato · {remaining}% rimanente · ripristino {reset}",
   "subagent.header": "Subagente {agent}: {description}",
   "subagent.line.status": "Stato: {status}",
   "subagent.line.task": "Attività: {task}",

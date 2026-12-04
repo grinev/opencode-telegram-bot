@@ -177,6 +177,7 @@ async function readCappedBody(response: Awaited<ReturnType<typeof nodeFetch>>): 
   const body = response.body as unknown as {
     on(event: "data", listener: (chunk: Buffer) => void): unknown;
     on(event: "end", listener: () => void): unknown;
+    on(event: "close", listener: () => void): unknown;
     on(event: "error", listener: (error: Error) => void): unknown;
     destroy?: () => void;
   } | null;
@@ -206,6 +207,11 @@ async function readCappedBody(response: Awaited<ReturnType<typeof nodeFetch>>): 
     });
     body.on("end", () => resolve());
     body.on("error", (error: Error) => reject(error));
+    // A proxy can close the socket without an error or an end event. A clean
+    // end has already settled this promise; a premature close is retryable.
+    body.on("close", () => reject(Object.assign(new Error("Telegram file stream closed early"), {
+      code: "ECONNRESET",
+    })));
   });
 
   return Buffer.concat(chunks);

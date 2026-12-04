@@ -16,12 +16,16 @@ import {
 import type { PromptQueueMode } from "../../app/types/settings.js";
 import { t } from "../../i18n/index.js";
 import { opencodeServerVersion } from "../../opencode/client.js";
+import { useLiveUpdates, useRichText } from "../services/telegram-compatibility.js";
 
 export const SETTINGS_CALLBACK_PREFIX = "settings:";
 export const SETTINGS_COMPACT_OUTPUT_CALLBACK = `${SETTINGS_CALLBACK_PREFIX}compact_output`;
 export const SETTINGS_DELETE_PROGRESS_ON_FINISH_CALLBACK = `${SETTINGS_CALLBACK_PREFIX}delete_progress_on_finish`;
 export const SETTINGS_THINKING_CONTENT_CALLBACK = `${SETTINGS_CALLBACK_PREFIX}thinking_content`;
 export const SETTINGS_RESPONSE_STREAMING_CALLBACK = `${SETTINGS_CALLBACK_PREFIX}response_streaming`;
+export const SETTINGS_RICH_TEXT_CALLBACK = `${SETTINGS_CALLBACK_PREFIX}rich_text`;
+export const SETTINGS_LIVE_UPDATES_CALLBACK = `${SETTINGS_CALLBACK_PREFIX}live_updates`;
+export const SETTINGS_LEGACY_CALLBACK = `${SETTINGS_CALLBACK_PREFIX}legacy`;
 export const SETTINGS_DIFF_FILES_CALLBACK = `${SETTINGS_CALLBACK_PREFIX}diff_files`;
 export const SETTINGS_ASSISTANT_FOOTER_CALLBACK = `${SETTINGS_CALLBACK_PREFIX}assistant_footer`;
 export const SETTINGS_PIN_SESSION_DASHBOARD_CALLBACK = `${SETTINGS_CALLBACK_PREFIX}pin_session_dashboard`;
@@ -129,10 +133,22 @@ export function buildSettingsMenuView(): { text: string; keyboard: InlineKeyboar
     .text(
       `${t("settings.bottom_keyboard.label")}: ${formatBooleanSettingValue(showBottomKeyboard)}`,
       SETTINGS_BOTTOM_KEYBOARD_CALLBACK,
-    );
+    )
+    .row()
+    .text(
+      `${t("settings.compat.rich")}: ${formatBooleanSettingValue(useRichText())}`,
+      SETTINGS_RICH_TEXT_CALLBACK,
+    )
+    .row()
+    .text(
+      `${t("settings.compat.live")}: ${formatBooleanSettingValue(useLiveUpdates())}`,
+      SETTINGS_LIVE_UPDATES_CALLBACK,
+    )
+    .row()
+    .text(t("settings.compat.legacy"), SETTINGS_LEGACY_CALLBACK);
 
   return {
-    text: t("settings.menu.title"),
+    text: `${t("settings.menu.title")}\n\n${t("settings.compat.note")}`,
     keyboard,
   };
 }

@@ -31,6 +31,7 @@ import { handleRenameCancel } from "./rename-callback-handler.js";
 import { handleSettingsCallback } from "./settings-callback-handler.js";
 import {
   handleBackgroundSessionOpen,
+  handleRecentSelect,
   handleSessionSelect,
 } from "./session-callback-handler.js";
 import { handleSkillsCallback } from "./skills-catalog-callback-handler.js";
@@ -221,6 +222,14 @@ export function registerCallbackRouter(bot: Bot<Context>, deps: CallbackRouterDe
     [
       "restart",
       { name: "restart", handlers: [handleRestartCallback], errorScope: "none" },
+    ],
+    [
+      "recent",
+      {
+        name: "recent",
+        handlers: [(ctx) => handleRecentSelect(ctx, { bot, ensureEventSubscription: deps.ensureEventSubscription })],
+        errorScope: "interaction",
+      },
     ],
     [
       "session",

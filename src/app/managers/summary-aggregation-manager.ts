@@ -328,6 +328,7 @@ class SummaryAggregator {
   private chatId: number | null = null;
   private typingTimer: ReturnType<typeof setInterval> | null = null;
   private typingIndicatorEnabled = true;
+  private sessionBusy = false;
   private partHashes: Map<string, Set<string>> = new Map();
   private trackedSessionParents: Map<string, string | null> = new Map();
   private subagentStates: Map<string, SubagentState> = new Map();
@@ -442,7 +443,7 @@ class SummaryAggregator {
     }
   }
 
-  private startTypingIndicator(): void {
+  startTypingIndicator(): void {
     if (!this.typingIndicatorEnabled) {
       return;
     }
@@ -464,6 +465,7 @@ class SummaryAggregator {
   }
 
   stopTypingIndicator(): void {
+    this.sessionBusy = false;
     if (this.typingTimer) {
       clearInterval(this.typingTimer);
       this.typingTimer = null;
@@ -1829,7 +1831,7 @@ class SummaryAggregator {
     this.thinkingFiredForMessages.delete(messageId);
     this.thinkingFinishedForMessages.delete(messageId);
 
-    if (this.textMessageStates.size === 0) {
+    if (this.textMessageStates.size === 0 && !this.sessionBusy) {
       logger.debug("[Aggregator] No more active messages, stopping typing indicator");
       this.stopTypingIndicator();
     }
@@ -2051,6 +2053,13 @@ class SummaryAggregator {
       return;
     }
 
+    if (status?.type === "busy" || status?.type === "retry") {
+      this.sessionBusy = true;
+      this.startTypingIndicator();
+    } else if (status?.type === "idle") {
+      this.stopTypingIndicator();
+    }
+
     if (status?.type !== "retry" || !this.onSessionRetryCallback) {
       return;
     }
@@ -2179,6 +2188,7 @@ class SummaryAggregator {
     }
 
     logger.info(`[Aggregator] Question asked: requestID=${id}, questions=${questions.length}`);
+    this.stopTypingIndicator();
 
     if (this.onQuestionCallback) {
       const callback = this.onQuestionCallback;
@@ -2239,6 +2249,9 @@ class SummaryAggregator {
     logger.info(
       `[Aggregator] Permission asked: requestID=${request.id}, type=${request.permission}, patterns=${request.patterns.length}, subagent=${isTrackedChild}`,
     );
+    if (isCurrent) {
+      this.stopTypingIndicator();
+    }
 
     if (this.onPermissionCallback) {
       const callback = this.onPermissionCallback;

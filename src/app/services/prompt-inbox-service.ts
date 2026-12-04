@@ -9,6 +9,26 @@ import {
 export type InboxWithdrawResult = "removed" | "gone" | "failed";
 
 /**
+ * A user message arrived on the event stream. When it is a prompt the bot mirrored,
+ * its button is dropped and the mirror returned for the event layer to quote and
+ * switch runs; otherwise the inbox id is remembered so a late admission answered
+ * afterwards knows OpenCode already delivered it. Returns null when unmatched.
+ */
+export function takeInboxPickup(messageId: string): QueuedPrompt | null {
+  const mirrored = promptQueue.findByInboxId(messageId);
+  if (mirrored) {
+    promptQueue.removeById(mirrored.id);
+    logger.info(
+      `[PromptInbox] Inbox prompt picked up: inboxId=${mirrored.inbox?.inboxId}, delivery=${mirrored.inbox?.delivery}`,
+    );
+    return mirrored;
+  }
+
+  promptQueue.rememberDeliveredInboxId(messageId);
+  return null;
+}
+
+/**
  * Withdraws one mirrored prompt from the OpenCode V2 session inbox. OpenCode answers a
  * cancel of an already delivered prompt with success too, so the inbox list decides
  * whether the prompt was still waiting.

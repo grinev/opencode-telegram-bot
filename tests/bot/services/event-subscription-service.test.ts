@@ -1069,19 +1069,21 @@ describe("bot/services/event-subscription-service", () => {
 
       useTrackerFakeTimers();
       emitThinkingPart(summaryAggregator, "run-a");
+      emitBashTool(summaryAggregator, "completed", { callId: "run-a-tool" });
       await flushPendingDispatch();
       emitSessionIdle(summaryAggregator);
       await flushPendingDispatch();
 
       emitAssistantMessage(summaryAggregator, "message-2");
       emitThinkingPart(summaryAggregator, "run-b", "message-2");
+      emitBashTool(summaryAggregator, "completed", { callId: "run-b-tool" });
       await flushPendingDispatch();
       emitSessionIdle(summaryAggregator);
       await flushPendingDispatch();
 
       expect(api.editMessageText).toHaveBeenCalledTimes(2);
       expect(
-        api.editMessageText.mock.calls.every((call) => String(call[2]).includes("✅ Finished Work")),
+        api.editMessageText.mock.calls.every((call) => String(call[2]).includes("✅ commands: 1")),
       ).toBe(true);
 
       releaseFirstEdit?.();
@@ -1095,11 +1097,12 @@ describe("bot/services/event-subscription-service", () => {
 
       useTrackerFakeTimers();
       emitThinkingPart(summaryAggregator, "planning");
+      emitBashTool(summaryAggregator, "completed");
       await flushPendingDispatch();
       emitSessionIdle(summaryAggregator);
       await flushPendingDispatch();
 
-      expect(collectSentTexts(api).some((text) => text.includes("✅ Finished Work"))).toBe(true);
+      expect(collectSentTexts(api).some((text) => text.includes("✅ commands: 1"))).toBe(true);
     });
   });
 
@@ -1147,6 +1150,32 @@ describe("bot/services/event-subscription-service", () => {
     expect(api.editMessageText).not.toHaveBeenCalled();
     expect(api.sendMessageDraft).not.toHaveBeenCalled();
   }, 30_000);
+
+  it("delivers the final plain reply and permission prompts with legacy mode enabled", async () => {
+    const { enableTelegramLegacyMode } = await import("../../../src/bot/services/telegram-compatibility.js");
+    enableTelegramLegacyMode();
+    const { api, summaryAggregator } = await setupService(false, {
+      responseStreamingMode: "draft",
+      showAssistantRunFooter: false,
+    });
+
+    useTrackerFakeTimers();
+    emitThinkingPart(summaryAggregator, "deliberation");
+    emitAssistantTextPart(summaryAggregator, "Final **answer**");
+    await flushPendingDispatch();
+    expect(api.sendMessage).not.toHaveBeenCalled();
+    expect(api.sendMessageDraft).not.toHaveBeenCalled();
+
+    emitAssistantCompleted(summaryAggregator);
+    await flushPendingDispatch();
+    expect(collectSentTexts(api).join(" ")).toMatch(/Final.*answer/s);
+    expect(api.sendRichMessage).not.toHaveBeenCalled();
+
+    const sent = api.sendMessage.mock.calls.length;
+    emitPermissionAsked(summaryAggregator, "legacy-permission");
+    await flushPendingDispatch();
+    expect(api.sendMessage.mock.calls.length).toBeGreaterThan(sent);
+  });
 
   it("does not send assistant run footer when it is disabled", async () => {
     const { api, summaryAggregator } = await setupService(true, {

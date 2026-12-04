@@ -13,11 +13,17 @@ import {
   supportsInput,
 } from "../../app/services/model-capabilities-service.js";
 import { isSttConfigured, markTranscribedAudio, transcribeAudio } from "../../app/services/stt-service.js";
+import { opencodeServerVersion } from "../../opencode/client.js";
 import { logger } from "../../utils/logger.js";
 import type { FilePartInput } from "@opencode-ai/sdk/v2";
+import { isVideoFile, prepareVideo, VideoPreparationError } from "../../app/services/video-preparation-service.js";
 
 /** Guest/inline attachments cap: everything above is skipped. */
 export const GUEST_FILE_MAX_BYTES = 10 * 1024 * 1024;
+
+// Every guest video shares one sampling budget and one processing deadline.
+const GUEST_VIDEO_FRAME_BUDGET = 24;
+const GUEST_VIDEO_DEADLINE_MS = 45_000;
 
 import type {
   GuestDocumentInput,
@@ -61,6 +67,15 @@ function wrapFileContent(filename: string, content: string): string {
   return `--- Content of ${filename} ---\n${content}\n--- End of file ---\n\n`;
 }
 
+function guestFileMedia(file: GuestFileInput): { filename: string; mime: string } {
+  return {
+    filename:
+      ("filename" in file && file.filename) ||
+      (file.kind === "photo" ? "photo.jpg" : "document"),
+    mime: ("mime" in file && file.mime) || (file.kind === "photo" ? "image/jpeg" : ""),
+  };
+}
+
 /**
  * Downloads guest attachments (photos, documents, voice) and converts them
  * into prompt text and file parts, mirroring the DM pipeline rules:
@@ -79,8 +94,19 @@ export async function prepareGuestFiles(
   const capabilities = await getModelCapabilities(model.providerID, model.modelID).catch(
     () => null,
   );
+  const videoCount = files.filter((file) => {
+    if (file.kind === "voice") {
+      return false;
+    }
+    const { filename, mime } = guestFileMedia(file);
+    return isVideoFile(mime, filename);
+  }).length;
+  const maxFramesPerVideo =
+    videoCount > 0 ? Math.max(1, Math.floor(GUEST_VIDEO_FRAME_BUDGET / videoCount)) : undefined;
+  const videoDeadline =
+    videoCount > 0 ? Date.now() + GUEST_VIDEO_DEADLINE_MS : undefined;
 
-  for (const file of files) {
+  for (const [fileIndex, file] of files.entries()) {
     if (isTooBig(file.fileSize)) {
       logger.warn(`[GuestFiles] Skipping oversized file: bytes=${file.fileSize}`);
       continue;
@@ -102,11 +128,7 @@ export async function prepareGuestFiles(
         }
         continue;
       }
-      const filename =
-        ("filename" in file && file.filename) ||
-        (file.kind === "photo" ? "photo.jpg" : "document");
-      const mime =
-        ("mime" in file && file.mime) || (file.kind === "photo" ? "image/jpeg" : "");
+      const { filename, mime } = guestFileMedia(file);
 
       if (isTextMimeType(mime, filename)) {
         const downloaded = await downloadTelegramFile(api, file.fileId);
@@ -114,6 +136,37 @@ export async function prepareGuestFiles(
         if (content) {
           texts.push(wrapFileContent(filename, content).trim());
         }
+        continue;
+      }
+
+      if (isVideoFile(mime, filename)) {
+        const allowNativeVideo = opencodeServerVersion === "v1";
+        if (
+          !(allowNativeVideo && supportsInput(capabilities, "video")) &&
+          !supportsInput(capabilities, "image")
+        ) {
+          videoUnsupported = true;
+          continue;
+        }
+        const downloaded = await downloadTelegramFile(api, file.fileId);
+        if (downloaded.buffer.length > GUEST_FILE_MAX_BYTES) {
+          logger.warn(
+            `[GuestFiles] Skipping oversized downloaded video: bytes=${downloaded.buffer.length}`,
+          );
+          continue;
+        }
+        const prepared = await prepareVideo(downloaded.buffer, {
+          filename,
+          mime,
+          capabilities,
+          allowNativeVideo,
+          ...(maxFramesPerVideo === undefined ? {} : { maxFrames: maxFramesPerVideo }),
+          attachmentOffset: fileParts.length,
+          framePrefix: `video-${fileIndex + 1}`,
+          ...(videoDeadline === undefined ? {} : { deadline: videoDeadline }),
+        });
+        if (prepared.text) texts.push(prepared.text);
+        fileParts.push(...prepared.fileParts);
         continue;
       }
 
@@ -128,22 +181,6 @@ export async function prepareGuestFiles(
           mime: mime.startsWith("image/") ? mime : "image/jpeg",
           filename,
           url: toDataUri(downloaded.buffer, mime.startsWith("image/") ? mime : "image/jpeg"),
-        });
-        continue;
-      }
-
-      if (mime.startsWith("video/")) {
-        if (!supportsInput(capabilities, "video")) {
-          logger.warn("[GuestFiles] Model doesn't support video input, skipping");
-          videoUnsupported = true;
-          continue;
-        }
-        const downloaded = await downloadTelegramFile(api, file.fileId);
-        fileParts.push({
-          type: "file",
-          mime,
-          filename,
-          url: toDataUri(downloaded.buffer, mime),
         });
         continue;
       }
@@ -171,6 +208,11 @@ export async function prepareGuestFiles(
 
       logger.warn(`[GuestFiles] Unsupported file type: mime=${mime}, filename=${filename}`);
     } catch (error) {
+      // Missing tools, size limits, or corrupt input are not model capability
+      // failures; only unsupported_model deserves the video-specific notice.
+      if (error instanceof VideoPreparationError && error.code === "unsupported_model") {
+        videoUnsupported = true;
+      }
       logger.warn("[GuestFiles] Failed to prepare attachment, skipping:", error);
     }
   }

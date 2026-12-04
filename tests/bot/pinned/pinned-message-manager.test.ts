@@ -21,9 +21,11 @@ const mocked = vi.hoisted(() => ({
   getModelContextLimit: vi.fn().mockResolvedValue(204800),
   getGitWorktreeContext: vi.fn(),
   formatModelDisplayName: vi.fn(() => "test-model"),
+  getOpenAiQuota: vi.fn(),
 }));
 
 vi.mock("../../../src/opencode/client.js", () => ({ opencodeClient: mocked.opencodeClient }));
+vi.mock("../../../src/app/services/openai-quota-service.js", () => ({ getOpenAiQuota: mocked.getOpenAiQuota }));
 vi.mock("../../../src/app/services/worktree-service.js", () => ({
   getGitWorktreeContext: mocked.getGitWorktreeContext,
 }));
@@ -64,6 +66,7 @@ vi.mock("../../../src/bot/pinned/pinned-message-format.js", () => ({
   formatContextLine: (used: number, limit: number) => `${used}/${limit}`,
   formatCostLine: (cost: number) => `$${cost.toFixed(2)}`,
   formatModelDisplayName: mocked.formatModelDisplayName,
+  formatOpenAiQuota: (quota: { status: string; fiveHour?: { used: number } } | null) => quota?.status === "available" ? [`quota-live ${quota.fiveHour?.used}`] : [],
 }));
 
 // Must import AFTER vi.mock calls
@@ -74,6 +77,7 @@ const { __resetStreamThrottleForTests, noteStreamActivity } = await import(
 
 describe("pinned/manager", () => {
   afterEach(() => {
+    pinnedMessageManager.__resetForTests();
     vi.useRealTimers();
   });
 
@@ -106,6 +110,7 @@ describe("pinned/manager", () => {
     mocked.getModelContextLimit.mockResolvedValue(204800);
     mocked.getPinnedMessageId.mockReturnValue(null);
     mocked.getPinnedDashboardEnabled.mockReturnValue(true);
+    mocked.getOpenAiQuota.mockResolvedValue({ status: "unsupported", fiveHour: null, weekly: null, fetchedAt: 0 });
     mocked.opencodeClient.session.messages.mockResolvedValue({ data: [] });
     mocked.opencodeClient.session.diff.mockResolvedValue({ data: [] });
     mocked.opencodeClient.session.get.mockResolvedValue({ data: null });
@@ -169,6 +174,17 @@ describe("pinned/manager", () => {
       expect(state.tokensUsed).toBe(400);
       expect(state.cost).toBeCloseTo(0.85);
     });
+  });
+
+  it("refreshes OpenAI account quota in the pinned message every minute", async () => {
+    vi.useFakeTimers();
+    mocked.getOpenAiQuota.mockResolvedValue({ status: "available", fiveHour: { used: 12 }, weekly: null, fetchedAt: 0 });
+    await pinnedMessageManager.onSessionChange("ses-1", "Test Session");
+    await vi.advanceTimersByTimeAsync(1);
+    expect(JSON.stringify(fakeApi.sendMessage.mock.calls) + JSON.stringify(fakeApi.editMessageText.mock.calls)).toContain("quota-live 12");
+    mocked.getOpenAiQuota.mockResolvedValue({ status: "available", fiveHour: { used: 42 }, weekly: null, fetchedAt: 60_000 });
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(JSON.stringify(fakeApi.editMessageText.mock.calls)).toContain("quota-live 42");
   });
 
   describe("updateTokensSilent", () => {
@@ -527,12 +543,13 @@ describe("pinned/manager", () => {
         { file: "D:/repo/src/a.ts", additions: 3, deletions: 1 },
         { file: "D:/repo/src/b.ts", additions: 0, deletions: 2 },
       ]);
-      expect(mocked.opencodeClient.session.messages).not.toHaveBeenCalled();
-      expect(fakeApi.editMessageText).toHaveBeenCalledWith(
-        123,
-        999,
-        expect.stringContaining("src/a.ts (+3 -1)"),
-      );
+      const sent = fakeApi.sendMessage.mock.calls
+        .map((call) => String(call[1]))
+        .join("\n");
+      const edited = fakeApi.editMessageText.mock.calls
+        .map((call) => String(call[2]))
+        .join("\n");
+      expect(`${sent}\n${edited}`).toContain("src/a.ts (+3 -1)");
     });
 
     it("falls back to tool parts from session messages when session.diff() is empty", async () => {

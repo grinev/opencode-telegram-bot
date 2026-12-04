@@ -1,5 +1,27 @@
 # OpenCode Telegram Bot
 
+### Interactive Linux installer
+
+From your checkout, run `bash install.sh`. The menu builds the bot, configures required and optional variables, optionally installs OpenCode and FFmpeg, and lets you start, stop, or inspect the bot. Run it as the OS user who owns the OpenCode service and provider accounts. Configuration is saved under `OPENCODE_TELEGRAM_HOME` (or `~/.config/opencode-telegram-bot` by default), with secrets hidden during entry and stored in a private `.env`.
+
+Run this bootstrap from an interactive Linux terminal. Review the script first; use `--install` instead of `--menu` to open the installation wizard directly.
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/Imluckyluke/opencode-telegram-bot/main/install.sh | bash -s -- --menu
+```
+
+Common options: `bash install.sh --install`, `bash install.sh --configure`, `bash install.sh --login` (provider picker), `bash install.sh --login openai`, and `bash install.sh --compat`. Use `--help` for the full list. Provider authentication runs OpenCode's official CLI; it supports the authentication methods exposed by the connected provider.
+
+[راهنمای فارسی نصب و تنظیم سرور تازه](docs/INSTALL-FA.md)
+
+For just the AI/server settings use `bash install.sh --ai-env`: OpenCode endpoint and authentication, main and guest models, GitHub token and Git identity, and Vercel token. A separately managed OpenCode server needs its own environment for credentials used by its tools; editing the bot's `.env` does not reconfigure that server.
+
+On older Telegram clients, turn off **Rich text** and **Live updates** in `/settings` or the installer's **Telegram compatibility** menu. Both menus change the same settings; turning off live updates does not turn off final replies or permission and question prompts.
+
+For Telegram 12.2.10, choose **Turn both off**, use `/legacy` as the bot owner, or run `bash install.sh --legacy` over SSH. The two settings can still be changed independently afterward.
+
+Use `/recent` for recent root sessions across projects, `/sessions <title or ID>` to filter sessions in the current project, and `/projects <name>` to filter projects. Completed Markdown replies can also include up to four native photos from project-relative image references such as `![Chart](./chart.png)`.
+
 [![npm version](https://img.shields.io/npm/v/@grinev/opencode-telegram-bot)](https://www.npmjs.com/package/@grinev/opencode-telegram-bot)
 [![CI](https://github.com/grinev/opencode-telegram-bot/actions/workflows/ci.yml/badge.svg)](https://github.com/grinev/opencode-telegram-bot/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
@@ -41,6 +63,7 @@ Languages: English (`en`), العربية (`ar`), Deutsch (`de`), Español (`es`
 - **Runtime settings** — use `/settings` to change runtime preferences; see [Runtime Settings](#runtime-settings)
 - **Voice prompts** — send voice/audio messages, transcribe them via a Whisper-compatible API, and optionally enable spoken replies in `/settings`
 - **File attachments** — send images, PDF documents, and text-based files to OpenCode, including multiple files in one Telegram album
+- **Video references** — send videos, animations, video notes, or video files (up to 20 MiB). On OpenCode V2, image-capable models receive timestamped sampled frames: V2 does not forward raw video even when a model advertises video input. Audio is not included in frame analysis. Albums share a bounded frame/time budget.
 - **Scheduled tasks** — schedule prompts to run later or on a recurring interval; see [Scheduled Tasks](#scheduled-tasks)
 - **Message queue** — enable in `/settings` to hold messages sent while the agent is busy, send them one by one afterwards, and manage them from the bottom keyboard
 - **Context control** — tap the bottom 📊 button to see context usage and the latest assistant message's tokens and cost; compact from the details with an inline confirmation
@@ -64,6 +87,7 @@ Planned features currently in development are listed in [Current Task List](PROD
 - **Node.js 22.14+** — [download](https://nodejs.org)
 - **OpenCode** — install from [opencode.ai](https://opencode.ai) or [GitHub](https://github.com/sst/opencode)
 - **Telegram Bot** — you'll create one during setup (takes 1 minute)
+- **FFmpeg + ffprobe** (optional, for video frame analysis) — install both on the bot host. Executables are discovered through `FFMPEG_PATH` / `FFPROBE_PATH`, then `~/.local/bin`, then `PATH`. They are required for video analysis on V2. The legacy native branch must be explicitly enabled by a compatible V1 caller. Sampling is bounded and is not continuous playback or audio transcription. See [V2 attachment support](https://opencode.ai/v2/docs/attachments/).
 
 ## Quick Start
 

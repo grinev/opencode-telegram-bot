@@ -1,5 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Context } from "grammy";
+import { mkdtemp, readFile, rm, stat } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { basename, dirname, join } from "node:path";
 
 const flushPendingPromptMock = vi.hoisted(() => vi.fn());
 
@@ -19,6 +22,7 @@ vi.mock("../../../src/app/services/document-extractor-service.js", () => ({
 }));
 import { t } from "../../../src/i18n/index.js";
 import { isDocExtractorConfigured } from "../../../src/app/services/document-extractor-service.js";
+import { MAX_FILE_SIZE_BYTES } from "../../../src/app/services/file-download-service.js";
 import { MAX_QUEUED_MEDIA_BYTES, promptQueue } from "../../../src/app/managers/prompt-queue-manager.js";
 import { foregroundSessionState } from "../../../src/app/managers/foreground-session-state-manager.js";
 import * as settingsStore from "../../../src/app/stores/settings-store.js";
@@ -99,7 +103,7 @@ describe("bot/handlers/document", () => {
   });
 
   it("rejects oversized queued image documents before downloading", async () => {
-    vi.spyOn(settingsStore, "getPromptQueueEnabled").mockReturnValue(true);
+    vi.spyOn(settingsStore, "getPromptQueueMode").mockReturnValue("queue");
     foregroundSessionState.markBusy("session-1", "/repo");
     const { ctx } = createDocumentContext({
       document: {
@@ -120,7 +124,7 @@ describe("bot/handlers/document", () => {
   });
 
   it("rejects oversized queued PDFs before downloading", async () => {
-    vi.spyOn(settingsStore, "getPromptQueueEnabled").mockReturnValue(true);
+    vi.spyOn(settingsStore, "getPromptQueueMode").mockReturnValue("queue");
     foregroundSessionState.markBusy("session-1", "/repo");
     const { ctx } = createDocumentContext({
       document: {
@@ -141,7 +145,7 @@ describe("bot/handlers/document", () => {
   });
 
   it("rejects queued documents with an unknown media size", async () => {
-    vi.spyOn(settingsStore, "getPromptQueueEnabled").mockReturnValue(true);
+    vi.spyOn(settingsStore, "getPromptQueueMode").mockReturnValue("queue");
     foregroundSessionState.markBusy("session-1", "/repo");
     const { ctx } = createDocumentContext({
       document: {
@@ -161,7 +165,7 @@ describe("bot/handlers/document", () => {
 
   describe("text files", () => {
     it("reserves raw source bytes when a text file is queued", async () => {
-      vi.spyOn(settingsStore, "getPromptQueueEnabled").mockReturnValue(true);
+      vi.spyOn(settingsStore, "getPromptQueueMode").mockReturnValue("queue");
       foregroundSessionState.markBusy("session-1", "/repo");
       const { ctx } = createDocumentContext();
       const { deps, downloadMock, processPromptMock } = createDocumentDeps();
@@ -631,14 +635,97 @@ describe("bot/handlers/document", () => {
     });
   });
 
+  describe("binary files", () => {
+    it.each([
+      ["archive.zip", "application/zip", ".zip"],
+      ["../project.DVP", "application/octet-stream", ".dvp"],
+      ["project.dpa", "text/plain", ".dpa"],
+      [undefined, "application/x-zip-compressed", ".zip"],
+    ])("stages %s unchanged and passes a local path instead of a file part", async (name, mime, ext) => {
+      const home = await mkdtemp(join(tmpdir(), "tg-binary-test-"));
+      vi.stubEnv("OPENCODE_TELEGRAM_HOME", home);
+      try {
+        const bytes = Buffer.from([0x50, 0x4b, 0x00, 0xff]);
+        const { ctx } = createDocumentContext({
+          document: {
+            file_id: "binary-file-id",
+            file_unique_id: "binary-unique-id",
+            ...(name === undefined ? {} : { file_name: name }),
+            mime_type: mime,
+            file_size: bytes.length,
+          },
+          caption: "Inspect this file",
+        });
+        const { deps, downloadMock, processPromptMock, getCapabilitiesMock } = createDocumentDeps();
+        downloadMock.mockResolvedValueOnce({ buffer: bytes, filePath: "telegram-file-path" });
+
+        await handleDocumentMessage(ctx, deps);
+
+        expect(getCapabilitiesMock).not.toHaveBeenCalled();
+        expect(processPromptMock).toHaveBeenCalledWith(ctx, expect.any(String), deps);
+        const prompt = String(processPromptMock.mock.calls[0]?.[1]);
+        expect(prompt).toContain("Inspect this file");
+        expect(prompt).toContain(JSON.stringify(name || `file${ext}`));
+        const reference = prompt.match(/^Local path: (.+)\.$/m)?.[1];
+        expect(reference).toBeDefined();
+        const filePath: string = JSON.parse(reference!);
+        expect(dirname(dirname(filePath))).toBe(join(home, "run", "incoming-uploads"));
+        expect(basename(filePath)).toBe(`file${ext}`);
+        expect(await readFile(filePath)).toEqual(bytes);
+        if (process.platform !== "win32") {
+          expect((await stat(filePath)).mode & 0o777).toBe(0o600);
+        }
+      } finally {
+        vi.unstubAllEnvs();
+        await rm(home, { recursive: true, force: true });
+      }
+    });
+
+    it("rejects over-limit ZIPs before requesting a Telegram download", async () => {
+      const { ctx, replyMock } = createDocumentContext({
+        document: {
+          file_id: "binary-file-id",
+          file_unique_id: "binary-unique-id",
+          file_name: "archive.zip",
+          file_size: MAX_FILE_SIZE_BYTES + 1,
+        },
+      });
+      const { deps, downloadMock, processPromptMock } = createDocumentDeps();
+
+      await handleDocumentMessage(ctx, deps);
+
+      expect(replyMock).toHaveBeenCalledWith(t("bot.file_too_large", { maxSizeMb: 20 }));
+      expect(downloadMock).not.toHaveBeenCalled();
+      expect(processPromptMock).not.toHaveBeenCalled();
+    });
+
+    it("does not forward a binary whose actual bytes exceed the limit", async () => {
+      const { ctx, replyMock } = createDocumentContext({
+        document: {
+          file_id: "binary-file-id",
+          file_unique_id: "binary-unique-id",
+          file_name: "archive.zip",
+          file_size: 1,
+        },
+      });
+      const { deps, downloadMock, processPromptMock } = createDocumentDeps();
+      downloadMock.mockResolvedValueOnce({ buffer: Buffer.alloc(MAX_FILE_SIZE_BYTES + 1) });
+
+      await handleDocumentMessage(ctx, deps);
+
+      expect(replyMock).toHaveBeenCalledWith(t("bot.file_download_error"));
+      expect(processPromptMock).not.toHaveBeenCalled();
+    });
+  });
+
   describe("unsupported file types", () => {
     it("shows error for unsupported MIME types", async () => {
       const { ctx, replyMock } = createDocumentContext({
         document: {
-          file_id: "zip-file-id",
-          file_unique_id: "zip-unique-id",
-          file_name: "archive.zip",
-          mime_type: "application/zip",
+          file_id: "rar-file-id",
+          file_unique_id: "rar-unique-id",
+          file_name: "archive.rar",
+          mime_type: "application/vnd.rar",
           file_size: 5000,
         },
       });

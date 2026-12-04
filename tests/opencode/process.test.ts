@@ -195,8 +195,8 @@ describe("opencode/process", () => {
     it("reuses the tracked child while it is still alive", () => {
       spawnMock.mockReturnValue(fakeChild(process.pid));
 
-      const first = startLocalOpencodeServer({ host: "localhost", port: 4096 });
-      const second = startLocalOpencodeServer({ host: "localhost", port: 4096 });
+      const first = startLocalOpencodeServer({ host: "localhost", port: 4096 }, "v1");
+      const second = startLocalOpencodeServer({ host: "localhost", port: 4096 }, "v1");
 
       expect(spawnMock).toHaveBeenCalledTimes(1);
       expect(second).toBe(first);
@@ -205,8 +205,8 @@ describe("opencode/process", () => {
     it("spawns again after the tracked child died", () => {
       spawnMock.mockReturnValueOnce(fakeChild(999999999)).mockReturnValue(fakeChild(process.pid));
 
-      startLocalOpencodeServer({ host: "localhost", port: 4096 });
-      const second = startLocalOpencodeServer({ host: "localhost", port: 4096 });
+      startLocalOpencodeServer({ host: "localhost", port: 4096 }, "v1");
+      const second = startLocalOpencodeServer({ host: "localhost", port: 4096 }, "v1");
 
       expect(spawnMock).toHaveBeenCalledTimes(2);
       expect(second).not.toBeUndefined();
@@ -216,10 +216,10 @@ describe("opencode/process", () => {
       const child = fakeChild(process.pid);
       spawnMock.mockReturnValue(child);
 
-      startLocalOpencodeServer({ host: "localhost", port: 4096 });
+      startLocalOpencodeServer({ host: "localhost", port: 4096 }, "v1");
       const exitCall = child.once.mock.calls.find(([event]) => event === "exit");
       (exitCall?.[1] as () => void)();
-      startLocalOpencodeServer({ host: "localhost", port: 4096 });
+      startLocalOpencodeServer({ host: "localhost", port: 4096 }, "v1");
 
       expect(spawnMock).toHaveBeenCalledTimes(2);
     });
@@ -227,8 +227,8 @@ describe("opencode/process", () => {
     it("tracks ports independently", () => {
       spawnMock.mockReturnValue(fakeChild(process.pid));
 
-      startLocalOpencodeServer({ host: "localhost", port: 4096 });
-      startLocalOpencodeServer({ host: "localhost", port: 4097 });
+      startLocalOpencodeServer({ host: "localhost", port: 4096 }, "v1");
+      startLocalOpencodeServer({ host: "localhost", port: 4097 }, "v1");
 
       expect(spawnMock).toHaveBeenCalledTimes(2);
     });

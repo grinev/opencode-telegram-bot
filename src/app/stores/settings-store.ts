@@ -231,7 +231,7 @@ export function setPinnedDashboardEnabled(enabled: boolean): void {
   void writeSettingsFile(currentSettings);
 }
 
-export type { ResponseStreamingMode };
+export type { PromptQueueMode, ResponseStreamingMode };
 
 export function getResponseStreamingMode(): ResponseStreamingMode {
   return currentSettings.responseStreamingMode === "draft" ? "draft" : "edit";

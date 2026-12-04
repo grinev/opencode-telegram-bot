@@ -10,6 +10,7 @@ import { chunkPlainText } from "../render/chunker.js";
 import { TELEGRAM_TEXT_MESSAGE_LIMIT } from "../render/limits.js";
 import { getTelegramRenderedPartSignature } from "../render/part-signature.js";
 import type { TelegramRenderedPart } from "../render/types.js";
+import { useRichText } from "../services/telegram-compatibility.js";
 
 type SendMessageApi = Pick<Api<RawApi>, "sendMessage" | "sendRichMessage">;
 type EditMessageApi = Pick<Api<RawApi>, "editMessageText">;
@@ -94,7 +95,7 @@ function stripRichFormattingOptions<T extends TelegramSendMessageOptions | undef
 }
 
 function isPlainPart(part: TelegramRenderedPart): boolean {
-  return part.source === "plain" || part.blocks.length === 0;
+  return !useRichText() || part.source === "plain" || part.blocks.length === 0;
 }
 
 function plainSignature(text: string, entities?: MessageEntity[]): string {

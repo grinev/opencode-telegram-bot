@@ -1,6 +1,18 @@
 import type { I18nDictionary } from "./en.js";
 
 export const fa: I18nDictionary = {
+  "settings.compat.rich": "ریچ‌تکست",
+  "settings.compat.live": "به‌روزرسانی زنده",
+  "settings.compat.legacy": "خاموش‌کردن هر دو · تلگرام 12.2.10",
+  "settings.compat.legacy_enabled": "حالت سازگاری فعال شد: ریچ‌تکست و به‌روزرسانی زنده خاموش‌اند. هرکدام را می‌توانی در /settings تغییر بدهی.",
+  "cmd.description.legacy": "خاموش‌کردن ریچ‌تکست و به‌روزرسانی زنده برای تلگرام قدیمی",
+  "settings.compat.note": "اگر از نسخهٔ قدیمی تلگرام استفاده می‌کنی، هم ریچ‌تکست و هم به‌روزرسانی زنده را خاموش کن.",
+  "progress.compact.count.commands": "فرمان‌ها: {count}",
+  "progress.compact.count.edits": "ویرایش‌ها: {count}",
+  "progress.compact.count.reads": "خواندن‌ها: {count}",
+  "progress.compact.count.tools": "ابزارها: {count}",
+  "progress.compact.count.changed_files": "فایل‌های تغییرکرده: {count}",
+  "cmd.description.recent": "سشن‌های اخیر همهٔ پروژه‌ها",
   "cmd.description.status": "وضعیت سرور، پروژه و گفتگوی جاری",
   "cmd.description.language": "تغییر زبان بات",
   "cmd.description.new": "شروع یک گفتگوی جدید",
@@ -112,6 +124,7 @@ export const fa: I18nDictionary = {
   "bot.session_reset_project_mismatch":
     "⚠️ نشست فعال با پروژه انتخاب‌شده مطابقت ندارد، پس بازنشانی شد. با /sessions یکی انتخاب کنید یا با /new نشست جدید بسازید.",
   "bot.prompt_send_error": "ارسال درخواست به OpenCode ناموفق بود.",
+  "bot.prompt_received": "👀 پیامت به ربات رسید.",
   "bot.session_error": "🔴 OpenCode خطا داد: {message}",
   "bot.assistant_reply_undelivered":
     "⚠️ آخرین پاسخ دستیار تحویل داده نشد. اگر هنوز لازمش دارید پیام را دوباره بفرستید.",
@@ -137,6 +150,15 @@ export const fa: I18nDictionary = {
   "bot.photo_no_caption":
     "💡 نکته: برای توضیح کاری که می‌خواهید با این عکس انجام شود، کپشن اضافه کنید.",
   "bot.file_downloading": "⏳ در حال دانلود فایل...",
+  "bot.video_processing": "⏳ در حال آماده‌سازی ویدیو برای تحلیل تصویری...",
+  "bot.video_model_unsupported":
+    "⚠️ مدل فعلی نه از ورودی ویدیویی پشتیبانی می‌کند و نه از ورودی تصویری. ویدیو ارسال نشد.",
+  "bot.video_processor_unavailable":
+    "⚠️ ابزارهای پردازش ویدیو در دسترس نیستند. لطفاً از مدیر بخواهید FFmpeg و ffprobe را نصب کند.",
+  "bot.video_processing_error":
+    "⚠️ خواندن این ویدیو ممکن نبود. لطفاً یک کلیپ کوتاه‌تر با فرمت MP4 بفرستید.",
+  "bot.video_too_large":
+    "⚠️ حجم ویدیو از سقف ۲۰ مگابایتی دانلود بیشتر است. لطفاً یک کلیپ کم‌حجم‌تر بفرستید.",
   "bot.files_downloading": "⏳ در حال دانلود فایل‌ها...",
   "bot.file_too_large": "⚠️ فایل خیلی بزرگ است (حداکثر {maxSizeMb}MB)",
   "bot.file_download_error": "🔴 دانلود فایل ناموفق بود",
@@ -487,6 +509,8 @@ export const fa: I18nDictionary = {
   "pinned.attach.status.busy": "فعال، مشغول",
   "pinned.line.context": "کانتکست: {used} / {limit} ({percent}٪)",
   "pinned.line.cost": "هزینه: {cost} خرج شد",
+  "pinned.openai_quota_unavailable": "سهمیهٔ پنج‌ساعته / هفتگی OpenAI: دریافت آمار ممکن نشد",
+  "pinned.openai_quota_window": "OpenAI {window}: مصرف {used}٪ · باقی‌مانده {remaining}٪ · بازنشانی {reset}",
   "subagent.header": "زیرایجنت {agent}: {description}",
   "subagent.starting": "شروع وظیفه: {task}",
   "subagent.starting_untitled": "شروع وظیفه...",

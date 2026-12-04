@@ -4,7 +4,7 @@ import { isForegroundBusy } from "../../app/services/run-control-service.js";
 import { syncSessionDirectoryCache } from "../../app/services/session-cache-service.js";
 import { t } from "../../i18n/index.js";
 import { logger } from "../../utils/logger.js";
-import { buildProjectsMenuView } from "../menus/project-selection-menu.js";
+import { buildProjectsMenuView, filterProjects } from "../menus/project-selection-menu.js";
 import { replyWithInlineMenu } from "../menus/inline-menu.js";
 import { replyBusyBlocked } from "../messages/busy-blocked-renderer.js";
 
@@ -16,7 +16,8 @@ export async function projectsCommand(ctx: CommandContext<Context>) {
     }
 
     await syncSessionDirectoryCache();
-    const projects = await getProjects();
+    const search = ctx.match?.trim() ?? "";
+    const projects = filterProjects(await getProjects(), search);
 
     if (projects.length === 0) {
       await ctx.reply(t("projects.empty"));
@@ -29,6 +30,7 @@ export async function projectsCommand(ctx: CommandContext<Context>) {
       menuKind: "project",
       text,
       keyboard,
+      metadata: { search },
     });
   } catch (error) {
     logger.error("[Bot] Error fetching projects:", error);

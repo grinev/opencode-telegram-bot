@@ -8,6 +8,7 @@ import type { I18nDictionary } from "./en.js";
  * Keep this dictionary complete to avoid falling back to another locale.
  */
 export const ko: I18nDictionary = {
+  "cmd.description.recent": "모든 프로젝트의 최근 세션 보기",
   "cmd.description.status": "서버 및 세션 상태",
   "cmd.description.language": "Change bot language",
   "cmd.description.new": "새 세션 만들기",
@@ -92,6 +93,7 @@ export const ko: I18nDictionary = {
   "bot.session_reset_project_mismatch":
     "⚠️ 활성 세션이 선택한 프로젝트와 일치하지 않아 초기화되었습니다. /sessions에서 세션을 선택하거나 /new로 새 세션을 만들어 주세요.",
   "bot.prompt_send_error": "OpenCode에 요청을 보내지 못했습니다.",
+  "bot.prompt_received": "👀 봇이 메시지를 받았습니다.",
   "bot.session_error": "🔴 OpenCode 오류가 발생했습니다: {message}",
   "bot.assistant_reply_undelivered":
     "⚠️ The last assistant reply could not be delivered. Send your message again if you still need it.",
@@ -116,6 +118,15 @@ export const ko: I18nDictionary = {
   "bot.photo_download_error": "🔴 사진 다운로드에 실패했습니다",
   "bot.photo_no_caption": "💡 팁: 이 사진으로 무엇을 할지 설명하는 캡션을 추가해 보세요.",
   "bot.file_downloading": "⏳ 파일을 다운로드하는 중...",
+  "bot.video_processing": "⏳ 시각적 분석을 위해 동영상을 준비하는 중...",
+  "bot.video_model_unsupported":
+    "⚠️ 현재 모델은 동영상 입력도 이미지 입력도 지원하지 않습니다. 동영상이 전송되지 않았습니다.",
+  "bot.video_processor_unavailable":
+    "⚠️ 동영상 처리 도구를 사용할 수 없습니다. 관리자에게 FFmpeg와 ffprobe 설치를 요청해 주세요.",
+  "bot.video_processing_error":
+    "⚠️ 이 동영상을 읽을 수 없습니다. 더 짧은 MP4 클립을 다시 보내 주세요.",
+  "bot.video_too_large":
+    "⚠️ 동영상이 다운로드 제한인 20 MB를 초과합니다. 용량이 더 작은 클립을 보내 주세요.",
   "bot.files_downloading": "⏳ 파일들을 다운로드하는 중...",
   "bot.file_too_large": "⚠️ 파일이 너무 큽니다 (최대 {maxSizeMb}MB)",
   "bot.file_download_error": "🔴 파일 다운로드에 실패했습니다",
@@ -519,6 +530,8 @@ export const ko: I18nDictionary = {
   "pinned.attach.status.busy": "활성, 작업 중",
   "pinned.line.context": "컨텍스트: {used} / {limit} ({percent}%)",
   "pinned.line.cost": "비용: {cost} 사용",
+  "pinned.openai_quota_unavailable": "OpenAI 5h / 7d: 사용량을 조회할 수 없음",
+  "pinned.openai_quota_window": "OpenAI {window}: {used}% 사용 · {remaining}% 남음 · 초기화 {reset}",
   "subagent.header": "서브에이전트 {agent}: {description}",
   "subagent.line.status": "상태: {status}",
   "subagent.line.task": "작업: {task}",

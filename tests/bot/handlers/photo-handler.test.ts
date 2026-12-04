@@ -66,7 +66,7 @@ describe("bot/handlers/photo-handler", () => {
   });
 
   it("queues a photo without downloading it while the agent is busy", async () => {
-    vi.spyOn(settingsStore, "getPromptQueueEnabled").mockReturnValue(true);
+    vi.spyOn(settingsStore, "getPromptQueueMode").mockReturnValue("queue");
     foregroundSessionState.markBusy("session-1", "/repo");
     const { ctx } = createPhotoContext("release screenshot");
     const { deps, processPromptMock } = createDeps();
@@ -160,7 +160,7 @@ describe("bot/handlers/photo-handler", () => {
   });
 
   it("queues caption text instead of the photo when busy and the model lacks image support", async () => {
-    vi.spyOn(settingsStore, "getPromptQueueEnabled").mockReturnValue(true);
+    vi.spyOn(settingsStore, "getPromptQueueMode").mockReturnValue("queue");
     foregroundSessionState.markBusy("session-1", "/repo");
     const { ctx } = createPhotoContext("release screenshot");
     const { deps, processPromptMock } = createDeps({

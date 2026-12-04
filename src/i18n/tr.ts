@@ -1,6 +1,7 @@
 import type { I18nDictionary } from "./en.js";
 
 export const tr: I18nDictionary = {
+  "cmd.description.recent": "Tüm projelerdeki son oturumlara göz at",
   "cmd.description.status": "Sunucu ve oturum durumu",
   "cmd.description.language": "Change bot language",
   "cmd.description.new": "Yeni oturum oluştur",
@@ -85,6 +86,7 @@ export const tr: I18nDictionary = {
   "bot.session_reset_project_mismatch":
     "⚠️ Etkin oturum seçili projeyle eşleşmediği için sıfırlandı. Birini seçmek için /sessions veya yeni oturum oluşturmak için /new kullanın.",
   "bot.prompt_send_error": "İstek OpenCode'a gönderilemedi.",
+  "bot.prompt_received": "👀 Mesaj bot tarafından alındı.",
   "bot.session_error": "🔴 OpenCode bir hata döndürdü: {message}",
   "bot.assistant_reply_undelivered":
     "⚠️ The last assistant reply could not be delivered. Send your message again if you still need it.",
@@ -110,6 +112,15 @@ export const tr: I18nDictionary = {
   "bot.photo_no_caption":
     "💡 İpucu: Bu fotoğrafla ne yapmak istediğinizi anlatan bir açıklama ekleyin.",
   "bot.file_downloading": "⏳ Dosya indiriliyor...",
+  "bot.video_processing": "⏳ Video görsel analiz için hazırlanıyor...",
+  "bot.video_model_unsupported":
+    "⚠️ Mevcut model ne video ne de görsel girişini destekliyor. Video gönderilmedi.",
+  "bot.video_processor_unavailable":
+    "⚠️ Video işleme araçları kullanılamıyor. Lütfen yöneticiden FFmpeg ve ffprobe yüklemesini isteyin.",
+  "bot.video_processing_error":
+    "⚠️ Bu video okunamadı. Lütfen daha kısa bir MP4 klibini yeniden gönderin.",
+  "bot.video_too_large":
+    "⚠️ Video, 20 MB indirme sınırını aşıyor. Lütfen daha küçük bir klip gönderin.",
   "bot.files_downloading": "⏳ Dosyalar indiriliyor...",
   "bot.file_too_large": "⚠️ Dosya çok büyük (en fazla {maxSizeMb}MB)",
   "bot.file_download_error": "🔴 Dosya indirilemedi",
@@ -507,6 +518,8 @@ export const tr: I18nDictionary = {
   "pinned.attach.status.busy": "etkin, meşgul",
   "pinned.line.context": "Bağlam: {used} / {limit} ({percent}%)",
   "pinned.line.cost": "Maliyet: {cost} harcandı",
+  "pinned.openai_quota_unavailable": "OpenAI 5h / 7d: kota bilgisi alınamıyor",
+  "pinned.openai_quota_window": "OpenAI {window}: %{used} kullanıldı · %{remaining} kaldı · sıfırlama {reset}",
   "subagent.header": "Alt ajan {agent}: {description}",
   "subagent.line.status": "Durum: {status}",
   "subagent.line.task": "Görev: {task}",

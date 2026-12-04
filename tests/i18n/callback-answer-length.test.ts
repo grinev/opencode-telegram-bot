@@ -90,7 +90,7 @@ describe("callback answer length", () => {
       }
 
       for (const [code, dictionary] of Object.entries(LOCALES)) {
-        const text = dictionary[key as I18nKey];
+        const text = dictionary[key as I18nKey] ?? en[key as I18nKey];
         if (text.length > CALLBACK_ANSWER_MAX_LENGTH) {
           violations.push(
             `${key} (${code}): ${text.length} chars > ${CALLBACK_ANSWER_MAX_LENGTH}`,

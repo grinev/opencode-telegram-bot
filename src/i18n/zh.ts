@@ -1,6 +1,7 @@
 import type { I18nDictionary } from "./en.js";
 
 export const zh: I18nDictionary = {
+  "cmd.description.recent": "浏览所有项目的近期会话",
   "cmd.description.status": "服务器和会话状态",
   "cmd.description.language": "Change bot language",
   "cmd.description.new": "创建新会话",
@@ -77,6 +78,7 @@ export const zh: I18nDictionary = {
   "bot.session_reset_project_mismatch":
     "⚠️ 活动会话与所选项目不匹配，因此已重置。使用 /sessions 选择一个会话，或 /new 创建新会话。",
   "bot.prompt_send_error": "向 OpenCode 发送请求失败。",
+  "bot.prompt_received": "👀 机器人已收到消息。",
   "bot.session_error": "🔴 OpenCode 返回错误：{message}",
   "bot.assistant_reply_undelivered":
     "⚠️ The last assistant reply could not be delivered. Send your message again if you still need it.",
@@ -98,6 +100,13 @@ export const zh: I18nDictionary = {
   "bot.photo_download_error": "🔴 下载照片失败",
   "bot.photo_no_caption": "💡 提示：添加说明文字以描述你希望对这张照片做什么。",
   "bot.file_downloading": "⏳ 正在下载文件...",
+  "bot.video_processing": "⏳ 正在准备视频以进行视觉分析...",
+  "bot.video_model_unsupported":
+    "⚠️ 当前模型既不支持视频输入，也不支持图像输入。视频未发送。",
+  "bot.video_processor_unavailable":
+    "⚠️ 视频处理工具不可用。请联系管理员安装 FFmpeg 和 ffprobe。",
+  "bot.video_processing_error": "⚠️ 无法读取此视频。请重新发送较短的 MP4 片段。",
+  "bot.video_too_large": "⚠️ 视频超过 20 MB 的下载限制。请发送体积更小的视频片段。",
   "bot.files_downloading": "⏳ 正在下载文件...",
   "bot.file_too_large": "⚠️ 文件过大（最大 {maxSizeMb}MB）",
   "bot.file_download_error": "🔴 下载文件失败",
@@ -472,6 +481,8 @@ export const zh: I18nDictionary = {
   "pinned.attach.status.busy": "active, busy",
   "pinned.line.context": "上下文: {used} / {limit} ({percent}%)",
   "pinned.line.cost": "费用: {cost}",
+  "pinned.openai_quota_unavailable": "OpenAI 5h / 7d：无法查询额度",
+  "pinned.openai_quota_window": "OpenAI {window}：已用 {used}% · 剩余 {remaining}% · 重置 {reset}",
   "subagent.header": "子代理 {agent}: {description}",
   "subagent.line.status": "状态: {status}",
   "subagent.line.task": "任务: {task}",

@@ -1,6 +1,7 @@
 import type { I18nDictionary } from "./en.js";
 
 export const pt: I18nDictionary = {
+  "cmd.description.recent": "Veja as sessões recentes de todos os projetos",
   "cmd.description.status": "Status do servidor e da sessão",
   "cmd.description.language": "Change bot language",
   "cmd.description.new": "Criar uma nova sessão",
@@ -88,6 +89,7 @@ export const pt: I18nDictionary = {
   "bot.session_reset_project_mismatch":
     "⚠️ A sessão ativa não corresponde ao projeto selecionado, então ela foi redefinida. Use /sessions para escolher uma ou /new para criar uma nova sessão.",
   "bot.prompt_send_error": "Não foi possível enviar a solicitação ao OpenCode.",
+  "bot.prompt_received": "👀 Mensagem recebida pelo bot.",
   "bot.session_error": "🔴 O OpenCode retornou um erro: {message}",
   "bot.assistant_reply_undelivered":
     "⚠️ The last assistant reply could not be delivered. Send your message again if you still need it.",
@@ -114,6 +116,15 @@ export const pt: I18nDictionary = {
   "bot.photo_no_caption":
     "💡 Dica: adicione uma legenda para descrever o que você quer fazer com esta foto.",
   "bot.file_downloading": "⏳ Baixando arquivo...",
+  "bot.video_processing": "⏳ Preparando o vídeo para análise visual...",
+  "bot.video_model_unsupported":
+    "⚠️ O modelo atual não aceita vídeos nem imagens como entrada. O vídeo não foi enviado.",
+  "bot.video_processor_unavailable":
+    "⚠️ As ferramentas de processamento de vídeo não estão disponíveis. Peça ao administrador para instalar o FFmpeg e o ffprobe.",
+  "bot.video_processing_error":
+    "⚠️ Não foi possível ler este vídeo. Reenvie um clipe MP4 mais curto.",
+  "bot.video_too_large":
+    "⚠️ O vídeo excede o limite de download de 20 MB. Envie um clipe menor.",
   "bot.files_downloading": "⏳ Baixando arquivos...",
   "bot.file_too_large": "⚠️ O arquivo é muito grande (máx {maxSizeMb}MB)",
   "bot.file_download_error": "🔴 Não foi possível baixar o arquivo",
@@ -524,6 +535,8 @@ export const pt: I18nDictionary = {
   "pinned.attach.status.busy": "ativo, ocupado",
   "pinned.line.context": "Contexto: {used} / {limit} ({percent}%)",
   "pinned.line.cost": "Custo: {cost} gasto",
+  "pinned.openai_quota_unavailable": "OpenAI 5h / 7d: cota indisponível",
+  "pinned.openai_quota_window": "OpenAI {window}: {used}% usado · {remaining}% restante · reinicia {reset}",
   "subagent.header": "Subagente {agent}: {description}",
   "subagent.line.status": "Status: {status}",
   "subagent.line.task": "Tarefa: {task}",

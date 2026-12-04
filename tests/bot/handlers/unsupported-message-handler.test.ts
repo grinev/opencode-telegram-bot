@@ -38,7 +38,7 @@ function createContext(field: string, value: unknown = {}): {
 }
 
 describe("bot/handlers/unsupported-message-handler", () => {
-  it.each(["video", "sticker", "animation", "video_note", "location", "contact", "poll"])(
+  it.each(["sticker", "location", "contact", "poll"])(
     "replies once and logs carried fields for %s",
     async (field) => {
       warnMock.mockClear();
@@ -61,15 +61,21 @@ describe("bot/handlers/unsupported-message-handler", () => {
 
   it("aggregates unsupported album items into one reply and warning", async () => {
     warnMock.mockClear();
-    const first = createContext("video");
-    const second = createContext("animation");
+    const first = createContext("sticker");
+    const second = createContext("location");
 
     await expect(handleUnsupportedMessages([first.ctx, second.ctx])).resolves.toBe(true);
 
     expect(first.reply).toHaveBeenCalledOnce();
     expect(second.reply).not.toHaveBeenCalled();
     expect(warnMock).toHaveBeenCalledOnce();
-    expect(warnMock).toHaveBeenCalledWith(expect.stringContaining("types=video,animation"));
+    expect(warnMock).toHaveBeenCalledWith(expect.stringContaining("types=sticker,location"));
+  });
+
+  it.each(["video", "animation", "video_note"])("does not reject supported %s media", async (field) => {
+    const { ctx, reply } = createContext(field);
+    await expect(handleUnsupportedMessage(ctx)).resolves.toBe(false);
+    expect(reply).not.toHaveBeenCalled();
   });
 
   it("keeps Telegram service messages silent", async () => {

@@ -1,6 +1,7 @@
 import type { Bot, Context, NextFunction } from "grammy";
 import { isAllowedUser } from "../../app/stores/settings-store.js";
 import { settingsCommand } from "../commands/settings-command.js";
+import { legacyCommand } from "../commands/legacy-command.js";
 import { opencodeStartCommand } from "../commands/opencode-start-command.js";
 import { opencodeStopCommand } from "../commands/opencode-stop-command.js";
 import { projectsCommand } from "../commands/projects-command.js";
@@ -8,6 +9,7 @@ import { worktreeCommand } from "../commands/worktree-command.js";
 import { openCommand } from "../commands/open-command.js";
 import { lsCommand } from "../commands/ls-command.js";
 import { sessionsCommand } from "../commands/sessions-command.js";
+import { recentCommand } from "../commands/recent-command.js";
 import { messagesCommand } from "../commands/messages-command.js";
 import { newCommand } from "../commands/new-command.js";
 import { abortCommand } from "../commands/abort-command.js";
@@ -142,6 +144,7 @@ export function registerCommandRouter(bot: Bot<Context>, deps: CommandRouterDeps
   bot.command("deletesessions", deleteSessionsCommand);
   bot.command("restart", restartCommand);
   bot.command("settings", settingsCommand);
+  bot.command("legacy", legacyCommand);
   bot.command("opencode_start", opencodeStartCommand);
   bot.command("opencode_stop", (ctx) =>
     opencodeStopCommand(ctx, { clearRuntimeState: deps.clearRuntimeState }),
@@ -154,6 +157,7 @@ export function registerCommandRouter(bot: Bot<Context>, deps: CommandRouterDeps
   bot.command("open", openCommand);
   bot.command("ls", lsCommand);
   bot.command("sessions", sessionsCommand);
+  bot.command("recent", recentCommand);
   bot.command("messages", messagesCommand);
   bot.command("new", (ctx) => newCommand(ctx, { bot, ensureEventSubscription: deps.ensureEventSubscription }));
   bot.command("abort", abortCommand);

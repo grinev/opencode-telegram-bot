@@ -143,7 +143,8 @@ describe("bot/commands/settings-command", () => {
     expect(replyMock).toHaveBeenCalledTimes(1);
     const call = defined(replyMock.mock.calls[0]);
     const [text, opts] = call;
-    expect(text).toBe(t("settings.menu.title"));
+    expect(text).toContain(t("settings.menu.title"));
+    expect(text).toContain(t("settings.compat.note"));
     expect(opts.reply_markup.inline_keyboard[0][0].text).toBe(
       `${t("settings.compact_output.label")}: ${t("settings.value.on")}`,
     );
@@ -168,7 +169,10 @@ describe("bot/commands/settings-command", () => {
     expect(opts.reply_markup.inline_keyboard[7][0].text).toBe(
       `${t("settings.bottom_keyboard.label")}: ${t("settings.value.on")}`,
     );
-    expect(opts.reply_markup.inline_keyboard[8][0].text).toBe(t("inline.button.close"));
+    expect(opts.reply_markup.inline_keyboard[8][0].callback_data).toBe("settings:rich_text");
+    expect(opts.reply_markup.inline_keyboard[9][0].callback_data).toBe("settings:live_updates");
+    expect(opts.reply_markup.inline_keyboard[10][0].callback_data).toBe("settings:legacy");
+    expect(opts.reply_markup.inline_keyboard[11][0].text).toBe(t("inline.button.close"));
   });
 
   it("shows thinking content setting when compact output is disabled", async () => {
@@ -304,7 +308,7 @@ describe("bot/callbacks/settings-callback-handler", () => {
     expect(ctx.answerCallbackQuery).toHaveBeenCalledWith({ text: t("settings.saved") });
     const call = defined(vi.mocked(ctx.editMessageText).mock.calls[0]);
     const [text, opts] = call;
-    expect(text).toBe(t("settings.menu.title"));
+    expect(text).toContain(t("settings.menu.title"));
     expect(defined(opts?.reply_markup?.inline_keyboard[0]?.[0]).text).toBe(
       `${t("settings.compact_output.label")}: ${t("settings.value.on")}`,
     );
@@ -341,7 +345,7 @@ describe("bot/callbacks/settings-callback-handler", () => {
     expect(ctx.answerCallbackQuery).toHaveBeenCalledWith({ text: t("settings.saved") });
     const call = defined(vi.mocked(ctx.editMessageText).mock.calls[0]);
     const [text, opts] = call;
-    expect(text).toBe(t("settings.menu.title"));
+    expect(text).toContain(t("settings.menu.title"));
     expect(defined(opts?.reply_markup?.inline_keyboard[1]?.[0]).text).toBe(
       `${t("settings.delete_progress_on_finish.label")}: ${t("settings.value.on")}`,
     );
@@ -361,7 +365,7 @@ describe("bot/callbacks/settings-callback-handler", () => {
     expect(ctx.answerCallbackQuery).toHaveBeenCalledWith({ text: t("settings.saved") });
     const call = defined(vi.mocked(ctx.editMessageText).mock.calls[0]);
     const [text, opts] = call;
-    expect(text).toBe(t("settings.menu.title"));
+    expect(text).toContain(t("settings.menu.title"));
     expect(defined(opts?.reply_markup?.inline_keyboard[1]?.[0]).text).toBe(
       `${t("settings.thinking_content.label")}: ${t("settings.value.off")}`,
     );
@@ -382,7 +386,7 @@ describe("bot/callbacks/settings-callback-handler", () => {
     expect(ctx.answerCallbackQuery).toHaveBeenCalledWith({ text: t("settings.saved") });
     const call = defined(vi.mocked(ctx.editMessageText).mock.calls[0]);
     const [text, opts] = call;
-    expect(text).toBe(t("settings.menu.title"));
+    expect(text).toContain(t("settings.menu.title"));
     expect(defined(opts?.reply_markup?.inline_keyboard[2]?.[0]).text).toBe(
       `${t("settings.diff_files.label")}: ${t("settings.value.off")}`,
     );
@@ -403,7 +407,7 @@ describe("bot/callbacks/settings-callback-handler", () => {
     expect(ctx.answerCallbackQuery).toHaveBeenCalledWith({ text: t("settings.saved") });
     const call = defined(vi.mocked(ctx.editMessageText).mock.calls[0]);
     const [text, opts] = call;
-    expect(text).toBe(t("settings.menu.title"));
+    expect(text).toContain(t("settings.menu.title"));
     expect(defined(opts?.reply_markup?.inline_keyboard[3]?.[0]).text).toBe(
       `${t("settings.response_streaming.label")}: ${t("settings.response_streaming.draft")}`,
     );
@@ -424,7 +428,7 @@ describe("bot/callbacks/settings-callback-handler", () => {
     expect(ctx.answerCallbackQuery).toHaveBeenCalledWith({ text: t("settings.saved") });
     const call = defined(vi.mocked(ctx.editMessageText).mock.calls[0]);
     const [text, opts] = call;
-    expect(text).toBe(t("settings.menu.title"));
+    expect(text).toContain(t("settings.menu.title"));
     expect(defined(opts?.reply_markup?.inline_keyboard[4]?.[0]).text).toBe(
       `${t("settings.assistant_footer.label")}: ${t("settings.value.off")}`,
     );
@@ -445,7 +449,7 @@ describe("bot/callbacks/settings-callback-handler", () => {
     expect(ctx.answerCallbackQuery).toHaveBeenCalledWith({ text: t("settings.saved") });
     const call = defined(vi.mocked(ctx.editMessageText).mock.calls[0]);
     const [text, opts] = call;
-    expect(text).toBe(t("settings.menu.title"));
+    expect(text).toContain(t("settings.menu.title"));
     expect(defined(opts?.reply_markup?.inline_keyboard[7]?.[0]).text).toBe(
       `${t("settings.prompt_queue.label")}: ${t("settings.value.on")}`,
     );
@@ -466,7 +470,7 @@ describe("bot/callbacks/settings-callback-handler", () => {
     expect(ctx.answerCallbackQuery).toHaveBeenCalledWith({ text: t("settings.saved") });
     const call = defined(vi.mocked(ctx.editMessageText).mock.calls[0]);
     const [text, opts] = call;
-    expect(text).toBe(t("settings.menu.title"));
+    expect(text).toContain(t("settings.menu.title"));
     expect(defined(opts?.reply_markup?.inline_keyboard[8]?.[0]).text).toBe(
       `${t("settings.bottom_keyboard.label")}: ${t("settings.value.on")}`,
     );
@@ -487,7 +491,7 @@ describe("bot/callbacks/settings-callback-handler", () => {
     expect(ctx.answerCallbackQuery).toHaveBeenCalledWith({ text: t("tts.all") });
     const call = defined(vi.mocked(ctx.editMessageText).mock.calls[0]);
     const [text, opts] = call;
-    expect(text).toBe(t("settings.menu.title"));
+    expect(text).toContain(t("settings.menu.title"));
     expect(defined(opts?.reply_markup?.inline_keyboard[6]?.[0]).text).toBe(
       `${t("settings.tts.label")}: ${t("status.tts.all")}`,
     );

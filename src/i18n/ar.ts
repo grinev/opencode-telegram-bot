@@ -8,6 +8,7 @@ import type { I18nDictionary } from "./en.js";
  * Keep this dictionary complete to avoid falling back to another locale.
  */
 export const ar: I18nDictionary = {
+  "cmd.description.recent": "تصفح الجلسات الأخيرة في جميع المشاريع",
   "cmd.description.status": "عرض حالة الخادم والجلسة",
   "cmd.description.language": "Change bot language",
   "cmd.description.new": "بدء جلسة جديدة",
@@ -98,6 +99,7 @@ export const ar: I18nDictionary = {
   "bot.session_reset_project_mismatch":
     "⚠️ الجلسة النشطة مرتبطة بمشروع مختلف، لذلك تمت إعادة ضبطها. استخدم /sessions لاختيار جلسة أو /new لبدء جلسة جديدة.",
   "bot.prompt_send_error": "تعذر إرسال الطلب إلى OpenCode.",
+  "bot.prompt_received": "👀 استلم البوت رسالتك.",
   "bot.session_error": "🔴 أعاد OpenCode الخطأ التالي: {message}",
   "bot.assistant_reply_undelivered":
     "⚠️ The last assistant reply could not be delivered. Send your message again if you still need it.",
@@ -120,6 +122,14 @@ export const ar: I18nDictionary = {
   "bot.photo_download_error": "🔴 تعذر تنزيل الصورة",
   "bot.photo_no_caption": "💡 نصيحة: أضف وصفًا للصورة حتى يفهم الوكيل المطلوب منها.",
   "bot.file_downloading": "⏳ جارٍ تنزيل الملف...",
+  "bot.video_processing": "⏳ جارٍ تجهيز الفيديو للتحليل البصري...",
+  "bot.video_model_unsupported":
+    "⚠️ النموذج الحالي لا يدعم إدخال الفيديو أو الصور. لم يتم إرسال الفيديو.",
+  "bot.video_processor_unavailable":
+    "⚠️ أدوات معالجة الفيديو غير متاحة. يُرجى أن تطلب من المسؤول تثبيت FFmpeg وffprobe.",
+  "bot.video_processing_error": "⚠️ تعذرت قراءة هذا الفيديو. يُرجى إعادة إرسال مقطع أقصر بصيغة MP4.",
+  "bot.video_too_large":
+    "⚠️ يتجاوز حجم الفيديو حد التنزيل البالغ 20 ميغابايت. يُرجى إرسال مقطع أصغر حجمًا.",
   "bot.files_downloading": "⏳ جارٍ تنزيل الملفات...",
   "bot.file_too_large": "⚠️ حجم الملف أكبر من الحد المسموح ({maxSizeMb}MB)",
   "bot.file_download_error": "🔴 تعذر تنزيل الملف",
@@ -505,6 +515,8 @@ export const ar: I18nDictionary = {
   "pinned.attach.status.busy": "نشط، مشغول",
   "pinned.line.context": "السياق: {used} / {limit} ({percent}%)",
   "pinned.line.cost": "التكلفة: تم إنفاق {cost}",
+  "pinned.openai_quota_unavailable": "OpenAI ‏5h / 7d: بيانات الحصة غير متاحة",
+  "pinned.openai_quota_window": "OpenAI {window}: استُخدم {used}% · متبقٍ {remaining}% · إعادة الضبط {reset}",
   "subagent.header": "وكيل فرعي {agent}: {description}",
   "subagent.line.status": "الحالة: {status}",
   "subagent.line.task": "المهمة: {task}",

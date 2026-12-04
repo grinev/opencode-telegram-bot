@@ -8,7 +8,8 @@ import { t } from "../../i18n/index.js";
 import { logger } from "../../utils/logger.js";
 import { alert, failure } from "./feedback.js";
 import { appendInlineMenuCancelButton, ensureActiveInlineMenu } from "../menus/inline-menu.js";
-import { buildProjectsMenuView, parseProjectPageCallback } from "../menus/project-selection-menu.js";
+import { buildProjectsMenuView, filterProjects, parseProjectPageCallback } from "../menus/project-selection-menu.js";
+import { interactionManager } from "../../app/managers/interaction-manager.js";
 import { replyBusyBlocked } from "../messages/busy-blocked-renderer.js";
 import { createProjectSwitchPresentation } from "../services/project-switch-presentation.js";
 
@@ -44,7 +45,8 @@ export async function handleProjectSelect(
     }
 
     try {
-      const projects = await getProjects();
+      const search = interactionManager.getSnapshot()?.metadata.search;
+      const projects = filterProjects(await getProjects(), typeof search === "string" ? search : "");
       if (projects.length === 0) {
         await alert(ctx, "projects.empty");
         return true;

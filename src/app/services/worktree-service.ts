@@ -148,7 +148,7 @@ export async function resolveGitDir(worktree: string): Promise<string | null> {
   }
 }
 
-export async function getGitWorktreeContext(worktree: string): Promise<GitWorktreeContext | null> {
+async function resolveGitWorktreePaths(worktree: string) {
   const activeWorktreePath = path.resolve(worktree);
   const gitDir = await resolveGitDir(activeWorktreePath);
   if (!gitDir) {
@@ -156,6 +156,29 @@ export async function getGitWorktreeContext(worktree: string): Promise<GitWorktr
   }
 
   const mainProjectPath = deriveMainProjectPath(activeWorktreePath, gitDir);
+  return { gitDir, activeWorktreePath, mainProjectPath };
+}
+
+export async function getGitWorktreeDisplayContext(
+  worktree: string,
+): Promise<Omit<GitWorktreeContext, "worktrees"> | null> {
+  const paths = await resolveGitWorktreePaths(worktree);
+  if (!paths) return null;
+
+  const { gitDir, activeWorktreePath, mainProjectPath } = paths;
+  return {
+    activeWorktreePath,
+    mainProjectPath,
+    branch: await readHeadBranch(gitDir),
+    isLinkedWorktree: normalizePathKey(activeWorktreePath) !== normalizePathKey(mainProjectPath),
+  };
+}
+
+export async function getGitWorktreeContext(worktree: string): Promise<GitWorktreeContext | null> {
+  const paths = await resolveGitWorktreePaths(worktree);
+  if (!paths) return null;
+
+  const { gitDir, activeWorktreePath, mainProjectPath } = paths;
   const activeWorktreeKey = normalizePathKey(activeWorktreePath);
   const mainProjectKey = normalizePathKey(mainProjectPath);
 

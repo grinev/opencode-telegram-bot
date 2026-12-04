@@ -8,14 +8,14 @@ import { defined } from "../../helpers/defined.js";
 
 const mocked = vi.hoisted(() => ({
   getTtsModeMock: vi.fn(),
-  getPromptQueueEnabledMock: vi.fn(),
+  getPromptQueueModeMock: vi.fn(),
   getShowBottomKeyboardMock: vi.fn(() => false),
   flushPendingPromptMock: vi.fn(),
 }));
 
 vi.mock("../../../src/app/stores/settings-store.js", () => ({
   getTtsMode: mocked.getTtsModeMock,
-  getPromptQueueEnabled: mocked.getPromptQueueEnabledMock,
+  getPromptQueueMode: mocked.getPromptQueueModeMock,
   getShowBottomKeyboard: mocked.getShowBottomKeyboardMock,
 }));
 
@@ -144,7 +144,7 @@ describe("bot/handlers/voice-handler", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mocked.getTtsModeMock.mockReturnValue("off");
-    mocked.getPromptQueueEnabledMock.mockReturnValue(false);
+    mocked.getPromptQueueModeMock.mockReturnValue("off");
     mocked.getShowBottomKeyboardMock.mockReturnValue(false);
     vi.doUnmock("node:https");
     vi.stubEnv("TELEGRAM_BOT_TOKEN", "test-telegram-token");
@@ -177,7 +177,7 @@ describe("bot/handlers/voice-handler", () => {
   });
 
   it("transcribes and queues a voice message while the agent is busy", async () => {
-    mocked.getPromptQueueEnabledMock.mockReturnValue(true);
+    mocked.getPromptQueueModeMock.mockReturnValue("queue");
     const { handleVoiceMessage } = await loadVoiceModule();
     const { foregroundSessionState } = await import(
       "../../../src/app/managers/foreground-session-state-manager.js"
@@ -204,7 +204,7 @@ describe("bot/handlers/voice-handler", () => {
   });
 
   it("refuses voice without a reliable size before downloading while busy", async () => {
-    mocked.getPromptQueueEnabledMock.mockReturnValue(true);
+    mocked.getPromptQueueModeMock.mockReturnValue("queue");
     const { handleVoiceMessage } = await loadVoiceModule();
     const { foregroundSessionState } = await import(
       "../../../src/app/managers/foreground-session-state-manager.js"

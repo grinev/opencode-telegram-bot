@@ -1,6 +1,7 @@
 import type { I18nDictionary } from "./en.js";
 
 export const fr: I18nDictionary = {
+  "cmd.description.recent": "Voir les sessions récentes de tous les projets",
   "cmd.description.status": "Statut du serveur et de la session",
   "cmd.description.language": "Change bot language",
   "cmd.description.new": "Créer une nouvelle session",
@@ -88,6 +89,7 @@ export const fr: I18nDictionary = {
   "bot.session_reset_project_mismatch":
     "⚠️ La session active ne correspond pas au projet sélectionné, elle a donc été réinitialisée. Utilisez /sessions pour en choisir une ou /new pour créer une nouvelle session.",
   "bot.prompt_send_error": "Impossible d'envoyer la requête à OpenCode.",
+  "bot.prompt_received": "👀 Message reçu par le bot.",
   "bot.session_error": "🔴 OpenCode a renvoyé une erreur : {message}",
   "bot.assistant_reply_undelivered":
     "⚠️ The last assistant reply could not be delivered. Send your message again if you still need it.",
@@ -115,6 +117,15 @@ export const fr: I18nDictionary = {
   "bot.photo_no_caption":
     "💡 Conseil : ajoutez une légende pour décrire ce que vous voulez faire avec cette photo.",
   "bot.file_downloading": "⏳ Téléchargement du fichier...",
+  "bot.video_processing": "⏳ Préparation de la vidéo pour l'analyse visuelle...",
+  "bot.video_model_unsupported":
+    "⚠️ Le modèle actuel ne prend en charge ni les vidéos ni les images en entrée. La vidéo n'a pas été envoyée.",
+  "bot.video_processor_unavailable":
+    "⚠️ Les outils de traitement vidéo sont indisponibles. Demandez à l'administrateur d'installer FFmpeg et ffprobe.",
+  "bot.video_processing_error":
+    "⚠️ Impossible de lire cette vidéo. Veuillez renvoyer un clip MP4 plus court.",
+  "bot.video_too_large":
+    "⚠️ La vidéo dépasse la limite de téléchargement de 20 Mo. Envoyez un clip moins volumineux.",
   "bot.files_downloading": "⏳ Téléchargement des fichiers...",
   "bot.file_too_large": "⚠️ Le fichier est trop volumineux (max {maxSizeMb}MB)",
   "bot.file_download_error": "🔴 Impossible de télécharger le fichier",
@@ -528,6 +539,8 @@ export const fr: I18nDictionary = {
   "pinned.attach.status.busy": "actif, busy",
   "pinned.line.context": "Contexte : {used} / {limit} ({percent}%)",
   "pinned.line.cost": "Coût : {cost} dépensé",
+  "pinned.openai_quota_unavailable": "OpenAI 5h / 7d : quota indisponible",
+  "pinned.openai_quota_window": "OpenAI {window} : {used}% utilisé · {remaining}% restant · réinitialisation {reset}",
   "subagent.header": "Sous-agent {agent} : {description}",
   "subagent.line.status": "Statut : {status}",
   "subagent.line.task": "Tache : {task}",

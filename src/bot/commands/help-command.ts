@@ -12,7 +12,7 @@ interface HelpGroup {
 const HELP_GROUPS: HelpGroup[] = [
   {
     titleKey: "help.group.sessions",
-    commands: ["new", "sessions", "messages", "projects", "worktree", "open", "rename", "detach", "abort"],
+    commands: ["new", "sessions", "recent", "messages", "projects", "worktree", "open", "rename", "detach", "abort"],
   },
   {
     titleKey: "help.group.models",
@@ -24,7 +24,7 @@ const HELP_GROUPS: HelpGroup[] = [
   },
   {
     titleKey: "help.group.system",
-    commands: ["status", "settings", "language", "allow", "testmodels", "disable", "enable", "deletesessions", "restart", "ls", "opencode_start", "opencode_stop", "help"],
+    commands: ["status", "settings", "legacy", "language", "allow", "testmodels", "disable", "enable", "deletesessions", "restart", "ls", "opencode_start", "opencode_stop", "help"],
   },
 ];
 
