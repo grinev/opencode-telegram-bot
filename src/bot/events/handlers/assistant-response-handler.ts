@@ -418,6 +418,37 @@ export function registerAssistantResponseHandlers(deps: AssistantResponseDeps): 
     deps.assistantRunState.sealRun(sessionId);
   });
 
+  summaryAggregator.setOnReplyCompleted((sessionId, messageId, text, { completedAt, failed }) => {
+    if (
+      failed ||
+      completedAt === undefined ||
+      !policy.isForegroundSession(sessionId) ||
+      runtime.getAssistantStreamMode(sessionId, messageId) !== "edit"
+    ) {
+      return;
+    }
+
+    if (
+      config.bot.messageFormatMode === "markdown" &&
+      (hasMarkdownImages(text) || collectAssistantFileLinks(text).length > 0)
+    ) {
+      return;
+    }
+
+    const payload = prepareAssistantStreamingPayload(text);
+    if (!payload) return;
+    // Capture the stream before a selection change clears it. The finalization queue is
+    // also what a background notice waits on before deciding whether the reply was shown.
+    const delivered = runtime.assistantEditStreamer.wasPayloadDelivered(
+      sessionId,
+      messageId,
+      payload,
+    );
+    void runtime.enqueueCompletionTask(sessionId, async () => {
+      if (await delivered) markSessionReplyRead(sessionId, completedAt);
+    });
+  });
+
   summaryAggregator.setOnComplete((sessionId, messageId, messageText, completionInfo) => {
     runtime.trackMinimalReply(sessionId, messageId);
     const assistantResponseMode = runtime.getAssistantStreamMode(sessionId, messageId);

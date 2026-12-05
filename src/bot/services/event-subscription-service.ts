@@ -16,6 +16,7 @@ import type { AppContainer } from "../../app/bootstrap/app-container.js";
 import {
   stopEventListening,
   subscribeToEvents,
+  type EventCallback,
   type ReconnectInfo,
 } from "../../opencode/events.js";
 import { closeQuestionNotAnswered } from "../menus/question-menu.js";
@@ -39,7 +40,7 @@ import { safeBackgroundTask } from "../../utils/safe-background-task.js";
 import { updateOpenCodeConnectionNotice } from "./opencode-connection-notice.js";
 
 export interface BotEventSubscriptionService {
-  ensureEventSubscription(directory: string): Promise<void>;
+  ensureEventSubscription(directory?: string): Promise<void>;
   setTelegramContext(bot: Bot<Context> | null, chatId: number | null): void;
   clearRuntimeState(reason: string): void;
   stopBackgroundOperations(reason: string, sessionId?: string): void;
@@ -105,7 +106,7 @@ class EventSubscriptionService implements BotEventSubscriptionService {
     isForegroundSession: (sessionId) => getCurrentSession()?.id === sessionId,
   };
   private readonly runtime: SessionRuntimeState;
-  private subscriptionDirectory?: string;
+  private routeEvent: EventCallback;
 
   constructor(private readonly deps: EventSubscriptionServiceDeps) {
     this.runtime = new SessionRuntimeState({
@@ -123,6 +124,16 @@ class EventSubscriptionService implements BotEventSubscriptionService {
     if (deps.manualCompaction) {
       registerManualCompactionPresentation(deps.manualCompaction, deps.interactionManager, this.policy, this.runtime.delivery);
     }
+    this.routeEvent = this.createRouter();
+    const deliverNotice = createBackgroundNoticeDelivery(this.policy, this.runtime.delivery);
+    deps.backgroundSessionTracker.setOnNotification(async (notification, isCurrent) => {
+      if (notification.wasForeground) {
+        // An in-flight send can still land after a switch. Its read mark decides whether
+        // there is anything left to announce.
+        await this.runtime.getCompletionTask(notification.sessionId)?.catch(() => {});
+      }
+      await deliverNotice(notification, isCurrent);
+    });
     setPromptResponseModeClearerForReconciliation(clearPromptResponseMode);
   }
 
@@ -133,6 +144,7 @@ class EventSubscriptionService implements BotEventSubscriptionService {
 
   clearRuntimeState = (reason: string): void => {
     this.deps.backgroundSessionTracker.clear();
+    this.routeEvent = this.createRouter();
     this.runtime.reset(reason);
     this.deps.assistantRunState.clearAll(reason);
   };
@@ -170,23 +182,10 @@ class EventSubscriptionService implements BotEventSubscriptionService {
     this.setTelegramContext(null, null);
   }
 
-  ensureEventSubscription = async (directory: string): Promise<void> => {
-    if (!directory) {
-      logger.error("No directory found for event subscription");
-      return;
-    }
-
+  ensureEventSubscription = async (directory?: string): Promise<void> => {
     const { deps, runtime, policy } = this;
-    if (this.subscriptionDirectory && this.subscriptionDirectory !== directory) {
-      deps.manualCompaction?.reconcile(false, false);
-    }
-    this.subscriptionDirectory = directory;
 
     deps.summaryAggregator.setTypingIndicatorEnabled(true);
-    deps.backgroundSessionTracker.setDirectory(directory);
-    deps.backgroundSessionTracker.setOnNotification(
-      createBackgroundNoticeDelivery(policy, runtime.delivery),
-    );
 
     if (!config.bot.trackBackgroundSessions) {
       deps.backgroundSessionTracker.clear();
@@ -207,21 +206,25 @@ class EventSubscriptionService implements BotEventSubscriptionService {
     });
     registerGoalHandlers(handlerDeps);
 
-    logger.info(`[Bot] Subscribing to OpenCode events for project: ${directory}`);
     subscribeToEvents(
       directory,
-      createEventRouter({
-        directory,
-        deps: { ...deps, captureMinimalProgressEnd: this.captureMinimalProgressEnd },
-        isForegroundSession: policy.isForegroundSession,
-        onLiveToolActivity: (sessionId, callId) => runtime.noteMinimalWork(sessionId, { callId }),
-        onSelectedTitleChanged: (previous, title) => this.publishTitle(previous, title),
-      }),
+      (envelope) => this.routeEvent(envelope),
       (info) => this.restoreAfterReconnect(info),
     ).catch((err) => {
       logger.error("Failed to subscribe to events:", err);
     });
   };
+
+  private createRouter(): EventCallback {
+    const route = createEventRouter({
+      deps: { ...this.deps, captureMinimalProgressEnd: this.captureMinimalProgressEnd },
+      isForegroundSession: this.policy.isForegroundSession,
+      isCurrent: () => this.routeEvent === route,
+      onLiveToolActivity: (sessionId, callId) => this.runtime.noteMinimalWork(sessionId, { callId }),
+      onSelectedTitleChanged: (previous, title) => this.publishTitle(previous, title),
+    });
+    return route;
+  }
 
   /**
    * Ends the followed session's run in the chat the way `/abort` does, for a V2 server that
@@ -305,6 +308,8 @@ class EventSubscriptionService implements BotEventSubscriptionService {
 
   private restoreAfterReconnect({ serverRestarted }: ReconnectInfo): void {
     if (serverRestarted === true) {
+      this.deps.backgroundSessionTracker.clear();
+      this.routeEvent = this.createRouter();
       this.deps.manualCompaction?.serverInterrupted();
       // The restarted server lost the run and resumes it as a new turn: the old one ends
       // here before any event of the new connection is handled.

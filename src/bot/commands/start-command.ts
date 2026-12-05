@@ -9,9 +9,13 @@ import { clearProject } from "../../app/stores/settings-store.js";
 import { abortCurrentOperation, type AbortCommandDeps } from "./abort-command.js";
 import { t } from "../../i18n/index.js";
 import { detachAttachedSession } from "../../app/services/attach-service.js";
+import { config } from "../../config.js";
 
 export type StartCommandDeps = AbortCommandDeps &
-  Pick<AppContainer, "keyboardManager" | "sessionMetricsManager" | "resetAggregator" | "goalManager">;
+  Pick<
+    AppContainer,
+    "ensureEventSubscription" | "keyboardManager" | "sessionMetricsManager" | "resetAggregator" | "goalManager"
+  >;
 
 export async function startCommand(ctx: Context, deps: StartCommandDeps): Promise<void> {
   if (ctx.chat) {
@@ -26,6 +30,7 @@ export async function startCommand(ctx: Context, deps: StartCommandDeps): Promis
   clearSession();
   clearProject();
   deps.keyboardManager.clearContext();
+  if (config.bot.trackBackgroundSessions) await deps.ensureEventSubscription();
 
   if (deps.sessionMetricsManager.getContextLimit() === 0) {
     await deps.sessionMetricsManager.refreshContextLimit();

@@ -143,7 +143,7 @@ describe("bot/events/background-notice-delivery", () => {
   });
 
   it.each(["project switch", "attachment", "opt-out"] as const)(
-    "drops an in-flight spontaneous notice after %s",
+    "rechecks an in-flight spontaneous notice after %s",
     async (change) => {
       const directoryHint = "/alpha/other";
       const isForeground = vi.fn().mockReturnValue(false);
@@ -162,17 +162,19 @@ describe("bot/events/background-notice-delivery", () => {
       finishLookup({ data: { id: "session-1", directory: directoryHint } });
       await sending;
 
-      expect(sendText).not.toHaveBeenCalled();
+      expect(sendText).toHaveBeenCalledTimes(change === "project switch" ? 1 : 0);
     },
   );
 
-  it("does not look up a spontaneous notice from a previous project", async () => {
+  it("looks up a spontaneous notice in its source, even when a different project is selected", async () => {
     mocked.getCurrentProject.mockReturnValue({ worktree: "/different" });
 
     await deliver()({ ...notice("question_asked"), directoryHint: "/alpha/other" });
 
-    expect(mocked.getSession).not.toHaveBeenCalled();
-    expect(sendText).not.toHaveBeenCalled();
+    expect(mocked.getSession).toHaveBeenCalledExactlyOnceWith({
+      sessionID: "session-1", directory: "/alpha/other",
+    });
+    expect(sendText).toHaveBeenCalledOnce();
   });
 
   it("names a detached compaction and offers its session without an ordinary reply notice", async () => {
@@ -196,7 +198,7 @@ describe("bot/events/background-notice-delivery", () => {
     );
   });
 
-  it("suppresses compaction notices outside the selected project or after reattachment", async () => {
+  it("sends compaction across projects but suppresses the notice on reattachment or opt-out", async () => {
     mocked.getCurrentProject.mockReturnValue({ worktree: "/different" });
     await deliver()(notice("context_compacted"));
     mocked.getCurrentProject.mockReturnValue({ worktree: "/alpha/other" });
@@ -204,6 +206,21 @@ describe("bot/events/background-notice-delivery", () => {
     await deliver(isForeground)(notice("context_compacted"));
     mocked.getShowBackgroundSessionNotifications.mockReturnValue(false);
     await deliver()(notice("context_compacted"));
+    expect(sendText).toHaveBeenCalledOnce();
+  });
+
+  it("hands a compaction result to the selected flow when its source opens during preparation", async () => {
+    const isForeground = vi.fn().mockReturnValue(false);
+    const onSelected = vi.fn();
+    let finishLabel!: (value: string[]) => void;
+    mocked.loadRecentSessionDirectories.mockReturnValue(new Promise((resolve) => (finishLabel = resolve)));
+    const sending = deliver(isForeground)(notice("context_compacted"), () => true, onSelected);
+
+    isForeground.mockReturnValue(true);
+    finishLabel(["/alpha/other"]);
+    await sending;
+
+    expect(onSelected).toHaveBeenCalledOnce();
     expect(sendText).not.toHaveBeenCalled();
   });
 
@@ -300,7 +317,7 @@ describe("bot/events/background-notice-delivery", () => {
     expect(sendText).not.toHaveBeenCalled();
   });
 
-  it("uses the confirmed worktree rather than the captured hint for compaction scope", async () => {
+  it("labels a compaction with its confirmed worktree rather than the captured hint", async () => {
     config.bot.excludedProjectPaths = ["/excluded"];
     mocked.getCurrentProject.mockReturnValue({ worktree: "/alpha/other" });
     mocked.getSession.mockResolvedValue({
@@ -315,8 +332,9 @@ describe("bot/events/background-notice-delivery", () => {
     });
     await send({ ...notification, directoryHint: "/alpha/other" });
 
-    expect(sendText).toHaveBeenCalledOnce();
+    expect(sendText).toHaveBeenCalledTimes(2);
     expect(sentText()).toBe(t("context.background_success", { project: "other", session: "Other" }));
+    expect(sentText(1)).toBe(t("context.background_success", { project: "different", session: "Other" }));
   });
 
   it("drops every kind when the setting is off and does not edit a previous message", async () => {
@@ -324,7 +342,7 @@ describe("bot/events/background-notice-delivery", () => {
     await send(notice("assistant_response"));
     mocked.getShowBackgroundSessionNotifications.mockReturnValue(false);
 
-    for (const kind of kinds) {
+    for (const kind of [...kinds, "context_compacted"] as const) {
       await send(notice(kind));
     }
 

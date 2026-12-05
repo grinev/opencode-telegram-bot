@@ -60,7 +60,7 @@ export interface AppContainer {
   readonly summaryAggregator: SummaryAggregator;
   readonly taskCreationManager: TaskCreationManager;
 
-  ensureEventSubscription(directory: string): Promise<void>;
+  ensureEventSubscription(directory?: string): Promise<void>;
   setTelegramContext(bot: Bot<Context> | null, chatId: number | null): void;
   /** Replaces any running heartbeat. */
   startHeartbeat(): void;

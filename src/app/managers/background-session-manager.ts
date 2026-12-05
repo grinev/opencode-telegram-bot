@@ -2,6 +2,7 @@ import type { Event, Message, Session } from "@opencode-ai/sdk/v2";
 import { isScheduledTaskSessionIgnored } from "../services/scheduled-task-session-ignore-service.js";
 import { getCurrentSession } from "../stores/settings-store.js";
 import { logger } from "../../utils/logger.js";
+import { getOpencodeServerTargetRevision } from "../../opencode/server-target.js";
 
 export type BackgroundSessionNotificationKind =
   "assistant_response" | "question_asked" | "permission_asked" | "context_compacted";
@@ -15,109 +16,64 @@ export interface BackgroundSessionNotification {
   directoryHint?: string | undefined;
   requestId?: string | undefined;
   messageId?: string | undefined;
+  completedAt?: number;
+  wasForeground?: boolean;
 }
 
-type NotificationCallback = (notification: BackgroundSessionNotification) => void | Promise<void>;
+type NotificationCallback = (
+  notification: BackgroundSessionNotification,
+  isCurrent: () => boolean,
+) => void | Promise<void>;
 
 interface PendingAssistantResponse {
   messageId: string;
+  directoryHint: string | undefined;
+  completedAt: number;
+  wasForeground: boolean;
 }
 
-/** Everything a project switch wipes, taken so a failed open can put it back. */
-export interface BackgroundSessionTrackerSnapshot {
-  directory: string | null;
-  sessionTitles: ReadonlyMap<string, string>;
-  sessionDirectories: ReadonlyMap<string, string>;
-  childSessionIds: ReadonlySet<string>;
-  completedAssistantMessageIds: ReadonlySet<string>;
-  pendingAssistantResponsesBySessionId: ReadonlyMap<string, PendingAssistantResponse>;
-  questionRequestIds: ReadonlySet<string>;
-  permissionRequestIds: ReadonlySet<string>;
-}
+const SEEN_NOTICE_TTL_MS = 24 * 60 * 60 * 1000;
+const MAX_SEEN_NOTICE_IDS = 10_000;
 
 class BackgroundSessionTracker {
-  private directory: string | null = null;
+  private generation = 0;
   private onNotification: NotificationCallback | null = null;
-  private sessionTitles = new Map<string, string>();
-  private sessionDirectories = new Map<string, string>();
-  private childSessionIds = new Set<string>();
-  private completedAssistantMessageIds = new Set<string>();
-  private pendingAssistantResponsesBySessionId = new Map<string, PendingAssistantResponse>();
-  private questionRequestIds = new Set<string>();
-  private permissionRequestIds = new Set<string>();
-
-  setDirectory(directory: string): void {
-    if (this.directory === directory) {
-      return;
-    }
-
-    this.clear();
-    this.directory = directory;
-  }
-
-  snapshot(): BackgroundSessionTrackerSnapshot {
-    return {
-      directory: this.directory,
-      sessionTitles: new Map(this.sessionTitles),
-      sessionDirectories: new Map(this.sessionDirectories),
-      childSessionIds: new Set(this.childSessionIds),
-      completedAssistantMessageIds: new Set(this.completedAssistantMessageIds),
-      pendingAssistantResponsesBySessionId: new Map(this.pendingAssistantResponsesBySessionId),
-      questionRequestIds: new Set(this.questionRequestIds),
-      permissionRequestIds: new Set(this.permissionRequestIds),
-    };
-  }
-
-  /** Puts back a snapshot taken in the current directory; one from another project is dropped. */
-  restore(state: BackgroundSessionTrackerSnapshot): void {
-    if (state.directory !== this.directory) {
-      logger.warn(
-        `[BackgroundSessionTracker] Skipped a snapshot taken for ${state.directory ?? "no directory"} while tracking ${this.directory ?? "none"}`,
-      );
-      return;
-    }
-
-    this.sessionTitles = new Map(state.sessionTitles);
-    this.sessionDirectories = new Map(state.sessionDirectories);
-    this.childSessionIds = new Set(state.childSessionIds);
-    this.completedAssistantMessageIds = new Set(state.completedAssistantMessageIds);
-    this.pendingAssistantResponsesBySessionId = new Map(state.pendingAssistantResponsesBySessionId);
-    this.questionRequestIds = new Set(state.questionRequestIds);
-    this.permissionRequestIds = new Set(state.permissionRequestIds);
-  }
+  private readonly sessionTitles = new Map<string, string>();
+  private readonly sessionDirectories = new Map<string, string>();
+  private readonly childSessionIds = new Set<string>();
+  private readonly pendingAssistantResponsesBySessionId = new Map<string, PendingAssistantResponse>();
+  private readonly seenNoticeIds = new Map<string, number>();
 
   setOnNotification(callback: NotificationCallback): void {
     this.onNotification = callback;
   }
 
   clear(): void {
-    this.directory = null;
+    this.generation++;
     this.sessionTitles.clear();
     this.sessionDirectories.clear();
     this.childSessionIds.clear();
-    this.completedAssistantMessageIds.clear();
     this.pendingAssistantResponsesBySessionId.clear();
-    this.questionRequestIds.clear();
-    this.permissionRequestIds.clear();
+    this.seenNoticeIds.clear();
   }
 
-  processEvent(event: Event, currentSessionId: string | null): void {
+  processEvent(event: Event, currentSessionId: string | null, directoryHint?: string): void {
     switch (event.type) {
       case "session.created":
       case "session.updated":
         this.handleSessionInfo(event.properties);
         break;
       case "message.updated":
-        this.handleMessageUpdated(event.properties, currentSessionId);
+        this.handleMessageUpdated(event.properties, currentSessionId, directoryHint);
         break;
       case "session.idle":
-        this.handleSessionIdle(event.properties, currentSessionId);
+        this.handleSessionIdle(event.properties, currentSessionId, directoryHint);
         break;
       case "question.asked":
-        this.handleRequestEvent("question_asked", event.properties, currentSessionId);
+        this.handleRequestEvent("question_asked", event.properties, currentSessionId, directoryHint);
         break;
       case "permission.asked":
-        this.handleRequestEvent("permission_asked", event.properties, currentSessionId);
+        this.handleRequestEvent("permission_asked", event.properties, currentSessionId, directoryHint);
         break;
       default:
         break;
@@ -148,6 +104,7 @@ class BackgroundSessionTracker {
   private handleMessageUpdated(
     properties: { info: Message },
     currentSessionId: string | null,
+    directoryHint: string | undefined,
   ): void {
     const info = properties.info;
     const sessionId = info?.sessionID;
@@ -156,33 +113,42 @@ class BackgroundSessionTracker {
       return;
     }
 
-    if (this.shouldIgnoreSession(sessionId, currentSessionId)) {
+    if (this.shouldIgnoreSession(sessionId)) {
       return;
     }
 
-    if (this.completedAssistantMessageIds.has(messageId)) {
+    // A reply waiting for idle can outlive the deduplication window.
+    const pending = this.pendingAssistantResponsesBySessionId.get(sessionId);
+    if (
+      pending?.messageId === messageId ||
+      (pending && info.time.completed < pending.completedAt) ||
+      this.wasRecentlySeen("assistant_response", messageId)
+    ) {
       return;
     }
 
-    this.completedAssistantMessageIds.add(messageId);
-    this.pendingAssistantResponsesBySessionId.set(sessionId, { messageId });
+    this.pendingAssistantResponsesBySessionId.set(sessionId, {
+      messageId,
+      directoryHint,
+      completedAt: info.time.completed,
+      wasForeground: sessionId === currentSessionId,
+    });
   }
 
   private handleSessionIdle(
     properties: { sessionID: string },
     currentSessionId: string | null,
+    directoryHint: string | undefined,
   ): void {
     const sessionId = properties.sessionID;
-    if (!sessionId || this.shouldIgnoreSession(sessionId, currentSessionId)) {
-      return;
-    }
-
     const pendingResponse = this.pendingAssistantResponsesBySessionId.get(sessionId);
     if (!pendingResponse) {
       return;
     }
 
     this.pendingAssistantResponsesBySessionId.delete(sessionId);
+    if (sessionId === currentSessionId || this.shouldIgnoreSession(sessionId)) return;
+
     logger.info(
       `[BackgroundSessionTracker] Assistant replied in a background session: session=${sessionId}, followed=${getCurrentSession()?.id ?? "none"}`,
     );
@@ -191,8 +157,10 @@ class BackgroundSessionTracker {
       sessionId,
       sessionTitle: this.sessionTitles.get(sessionId),
       sessionDirectory: this.sessionDirectories.get(sessionId),
-      directoryHint: this.directory ?? undefined,
+      directoryHint: directoryHint ?? pendingResponse.directoryHint,
       messageId: pendingResponse.messageId,
+      completedAt: pendingResponse.completedAt,
+      wasForeground: pendingResponse.wasForeground,
     });
   }
 
@@ -200,36 +168,52 @@ class BackgroundSessionTracker {
     kind: Extract<BackgroundSessionNotificationKind, "question_asked" | "permission_asked">,
     properties: { id: string; sessionID: string },
     currentSessionId: string | null,
+    directoryHint: string | undefined,
   ): void {
     const { id, sessionID: sessionId } = properties;
     if (!id || !sessionId) {
       return;
     }
 
-    if (this.shouldIgnoreSession(sessionId, currentSessionId)) {
+    if (sessionId === currentSessionId || this.shouldIgnoreSession(sessionId)) {
       return;
     }
 
-    const deliveredRequestIds =
-      kind === "question_asked" ? this.questionRequestIds : this.permissionRequestIds;
-    if (deliveredRequestIds.has(id)) {
+    if (this.wasRecentlySeen(kind, id)) {
       return;
     }
 
-    deliveredRequestIds.add(id);
     this.emitNotification({
       kind,
       sessionId,
       sessionTitle: this.sessionTitles.get(sessionId),
       sessionDirectory: this.sessionDirectories.get(sessionId),
-      directoryHint: this.directory ?? undefined,
+      directoryHint,
       requestId: id,
     });
   }
 
-  private shouldIgnoreSession(sessionId: string, currentSessionId: string | null): boolean {
+  private wasRecentlySeen(kind: BackgroundSessionNotificationKind, id: string): boolean {
+    const now = performance.now();
+    const cutoff = now - SEEN_NOTICE_TTL_MS;
+    for (const [key, seenAt] of this.seenNoticeIds) {
+      if (seenAt > cutoff) break;
+      this.seenNoticeIds.delete(key);
+    }
+
+    const key = `${kind}:${id}`;
+    if (this.seenNoticeIds.has(key)) return true;
+
+    this.seenNoticeIds.set(key, now);
+    if (this.seenNoticeIds.size > MAX_SEEN_NOTICE_IDS) {
+      const oldest = this.seenNoticeIds.keys().next().value;
+      if (oldest !== undefined) this.seenNoticeIds.delete(oldest);
+    }
+    return false;
+  }
+
+  private shouldIgnoreSession(sessionId: string): boolean {
     return (
-      sessionId === currentSessionId ||
       this.childSessionIds.has(sessionId) ||
       isScheduledTaskSessionIgnored(sessionId)
     );
@@ -241,8 +225,13 @@ class BackgroundSessionTracker {
     }
 
     const callback = this.onNotification;
+    const generation = this.generation;
+    const revision = getOpencodeServerTargetRevision();
+    const isCurrent = () =>
+      generation === this.generation && revision === getOpencodeServerTargetRevision();
     setImmediate(() => {
-      Promise.resolve(callback(notification)).catch((error) => {
+      if (!isCurrent()) return;
+      Promise.resolve(callback(notification, isCurrent)).catch((error) => {
         logger.error("[BackgroundSessionTracker] Failed to deliver notification:", error);
       });
     });

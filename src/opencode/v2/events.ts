@@ -15,6 +15,7 @@ import {
 export interface V1GlobalEvent {
   directory?: string;
   payload: Event;
+  backgroundOnly?: true;
 }
 
 function manualCompactionSignal(
@@ -156,6 +157,7 @@ export function createV2EventTranslator(options: V2EventTranslatorOptions = {}) 
   const assistantInfo = (
     messageID: string,
     extra: {
+      sessionID?: string;
       completed?: number;
       tokens?: {
         input: number;
@@ -169,7 +171,7 @@ export function createV2EventTranslator(options: V2EventTranslatorOptions = {}) 
     } = {},
   ): Event => {
     const state = messages.get(messageID);
-    const sessionID = state?.sessionID ?? "";
+    const sessionID = state?.sessionID ?? extra.sessionID ?? "";
     const directory = sessions.get(sessionID)?.directory ?? "";
     return {
       id: `${messageID}:updated`,
@@ -537,6 +539,7 @@ export function createV2EventTranslator(options: V2EventTranslatorOptions = {}) 
             created,
           ),
           assistantInfo(data.assistantMessageID, {
+            sessionID: data.sessionID,
             completed: created,
             tokens: data.tokens,
             cost: data.cost,
@@ -830,14 +833,20 @@ export function createV2EventTranslator(options: V2EventTranslatorOptions = {}) 
   return (event: OpenCodeEvent, restarted?: boolean): V1GlobalEvent[] => {
     const location = "location" in event ? event.location?.directory : undefined;
     const data = "data" in event ? (event.data as { sessionID?: unknown }) : undefined;
-    const sessionID = typeof data?.sessionID === "string" ? data.sessionID : undefined;
+    const sessionID =
+      event.type === "form.created"
+        ? event.data.form.sessionID
+        : typeof data?.sessionID === "string" ? data.sessionID : undefined;
     if (sessionID) {
       rememberDirectory(sessionID, location);
     }
     const directory = location ?? (sessionID ? sessions.get(sessionID)?.directory : undefined);
+    const lateCompletion =
+      event.type === "session.step.ended" && !messages.has(event.data.assistantMessageID);
     return translatePayload(event, restarted).map((payload) => ({
       ...(directory ? { directory } : {}),
       payload,
+      ...(lateCompletion && payload.type === "message.updated" ? { backgroundOnly: true } : {}),
     }));
   };
 }

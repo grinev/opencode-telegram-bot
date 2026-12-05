@@ -1,14 +1,11 @@
-import {
-  getCurrentProject,
-  getShowBackgroundSessionNotifications,
-} from "../../app/stores/settings-store.js";
+import { getShowBackgroundSessionNotifications } from "../../app/stores/settings-store.js";
 import { config } from "../../config.js";
 import { opencodeClient } from "../../opencode/client.js";
 import { formatSessionTitle } from "../../app/formatters/session-title-formatter.js";
 import { createProjectPathExclusionMatcher } from "../../app/services/project-path-exclusions.js";
 import { fetchSessionTitle } from "../../app/services/session-service.js";
+import { wasSessionReplyShown } from "../../app/services/session-reply-read-service.js";
 import { loadRecentSessionDirectories } from "../../app/services/recent-sessions-service.js";
-import { normalizePathKey } from "../../app/services/worktree-service.js";
 import { t } from "../../i18n/index.js";
 import { logger } from "../../utils/logger.js";
 import type { BackgroundSessionNotification } from "../../app/managers/background-session-manager.js";
@@ -91,22 +88,27 @@ async function formatBackgroundSessionNotification(
 export function createBackgroundNoticeDelivery(
   policy: SessionTargetPolicy,
   delivery: TelegramEventDelivery,
-): (notification: BackgroundSessionNotification) => Promise<void> {
-  return async (notification) => {
+): (
+  notification: BackgroundSessionNotification,
+  isCurrent?: () => boolean,
+  onSelected?: () => void,
+) => Promise<void> {
+  return async (notification, isCurrent = () => true, onSelected) => {
     const compaction = notification.kind === "context_compacted";
-    const canNotify = () =>
-      getShowBackgroundSessionNotifications() &&
-      !policy.isForegroundSession(notification.sessionId);
-    const inScope = (directory: string | undefined) => {
-      // Spontaneous notices come from a worktree subscription. Its scope is
-      // independent of the session's own directory used for exclusions.
-      const scope = compaction ? directory : notification.directoryHint;
-      if (!compaction && !scope) return true;
-      const project = getCurrentProject()?.worktree;
-      return Boolean(project && scope && normalizePathKey(project) === normalizePathKey(scope));
+    const canNotify = () => {
+      if (!isCurrent()) return false;
+      if (policy.isForegroundSession(notification.sessionId)) {
+        onSelected?.();
+        return false;
+      }
+      return (
+        getShowBackgroundSessionNotifications() &&
+        (notification.completedAt === undefined ||
+          !wasSessionReplyShown(notification.sessionId, notification.completedAt))
+      );
     };
 
-    if (!canNotify() || (!compaction && !inScope(undefined))) return;
+    if (!canNotify()) return;
     const destination = policy.getDestination(notification.sessionId);
     if (!destination) return;
 
@@ -117,6 +119,7 @@ export function createBackgroundNoticeDelivery(
     let confirmedTitle: string | undefined;
     if (!compaction || (isExcluded && !directory?.trim())) {
       const session = await resolveNoticeSession(notification);
+      if (!canNotify()) return;
       // Absence of a parent is evidence only on a full session record, not in SSE metadata.
       if (!compaction && (!session || session.parentID)) return;
       if (session?.directory?.trim()) directory = session.directory;
@@ -124,10 +127,8 @@ export function createBackgroundNoticeDelivery(
     }
     if (isExcluded && (!directory?.trim() || isExcluded(directory))) return;
     if (compaction && !isExcluded && !directory?.trim()) directory = notification.directoryHint;
-    if (!inScope(directory)) return;
-
     const text = await formatBackgroundSessionNotification(notification, directory, confirmedTitle);
-    if (!text || !canNotify() || !inScope(directory)) return;
+    if (!canNotify() || !text) return;
     await delivery.sendText(destination, text, {
       reply_markup: buildBackgroundSessionOpenKeyboard(notification.sessionId, notification.kind),
     });

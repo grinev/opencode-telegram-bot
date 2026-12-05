@@ -53,6 +53,47 @@ describe("summary/aggregator", () => {
     expect(onCleared).toHaveBeenCalledTimes(1);
   });
 
+  it("logs detailed question and session events only for the followed tree", () => {
+    const info = vi.spyOn(logger, "info").mockImplementation(() => {});
+    const debug = vi.spyOn(logger, "debug").mockImplementation(() => {});
+    const warn = vi.spyOn(logger, "warn").mockImplementation(() => {});
+    summaryAggregator.setSession("followed");
+    const child = { id: "child", parentID: "followed", title: "Tracked task" };
+    const unrelated = { id: "unrelated", title: "Unrelated task" };
+    const followedQuestion = {
+      sessionID: "child",
+      id: "q-child",
+      questions: [{ question: "Tracked question" }],
+    };
+    const unrelatedQuestion = {
+      sessionID: "unrelated",
+      id: "q-other",
+      questions: [{ question: "Unrelated question" }],
+    };
+
+    for (const session of [child, unrelated]) {
+      summaryAggregator.processEvent({
+        type: "session.created",
+        properties: { info: session },
+      } as Event);
+    }
+    for (const question of [followedQuestion, unrelatedQuestion]) {
+      summaryAggregator.processEvent({ type: "question.asked", properties: question } as Event);
+    }
+    summaryAggregator.processEvent({
+      type: "session.error",
+      properties: { sessionID: "unrelated", error: "Unrelated diagnostics" },
+    } as unknown as Event);
+
+    expect(
+      debug.mock.calls.filter(([text]) => text === "[Aggregator] Session event: session.created"),
+    ).toEqual([["[Aggregator] Session event: session.created", { info: child }]]);
+    expect(
+      info.mock.calls.filter(([text]) => text === "[Aggregator] Question event: question.asked"),
+    ).toEqual([["[Aggregator] Question event: question.asked", followedQuestion]]);
+    expect(warn).not.toHaveBeenCalled();
+  });
+
   it("includes sessionId in tool callback payload", () => {
     const onTool = vi.fn();
     summaryAggregator.setOnTool(onTool);

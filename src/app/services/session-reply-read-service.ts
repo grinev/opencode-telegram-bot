@@ -104,6 +104,12 @@ export function markSessionReplyRead(sessionId: string, shownAt: number): void {
   void setSessionReplyReadState(state);
 }
 
+/** Unlike the unread baseline, a recorded read position is proof of delivery to chat. */
+export function wasSessionReplyShown(sessionId: string, completedAt: number): boolean {
+  const readAt = getSessionReplyReadState()?.sessions[sessionId]?.readAt;
+  return readAt !== undefined && readAt >= completedAt;
+}
+
 /**
  * Which of the listed sessions carry a reply the chat has not shown, checked against OpenCode so
  * replies that arrived while the bot was offline count too. The current session is left out: its

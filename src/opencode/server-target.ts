@@ -10,6 +10,8 @@ export interface OpencodeServerTarget {
 
 // The server the bot talks to when it is not the configured one; lives until the bot restarts.
 let switchedServer: OpencodeServerTarget | null = null;
+let targetRevision = 0;
+const targetChangeListeners = new Set<() => void>();
 
 export function getConfiguredOpencodeServer(): OpencodeServerTarget {
   return {
@@ -28,6 +30,15 @@ export function isOnConfiguredOpencodeServer(): boolean {
   return switchedServer === null;
 }
 
+export function getOpencodeServerTargetRevision(): number {
+  return targetRevision;
+}
+
+export function onOpencodeServerTargetChange(listener: () => void): () => void {
+  targetChangeListeners.add(listener);
+  return () => targetChangeListeners.delete(listener);
+}
+
 /** A server address for the log, without any credentials written into it. */
 export function describeOpencodeServerUrl(serverUrl: string): string {
   try {
@@ -40,16 +51,24 @@ export function describeOpencodeServerUrl(serverUrl: string): string {
 
 /** Points every later OpenCode request at the given server, or at the configured one for null. */
 export function switchOpencodeServer(server: OpencodeServerTarget | null): void {
-  const previousUrl = getActiveOpencodeServer().url;
+  const previous = getActiveOpencodeServer();
   switchedServer = server && server.url !== config.opencode.apiUrl ? server : null;
-  const nextUrl = getActiveOpencodeServer().url;
-  if (nextUrl !== previousUrl) {
+  const next = getActiveOpencodeServer();
+  if (
+    next.url !== previous.url ||
+    next.username !== previous.username ||
+    next.password !== previous.password
+  ) {
+    targetRevision++;
     logger.info(
-      `[OpenCode] Switched the OpenCode server from ${describeOpencodeServerUrl(previousUrl)} to ${describeOpencodeServerUrl(nextUrl)}`,
+      `[OpenCode] Switched the OpenCode server from ${describeOpencodeServerUrl(previous.url)} to ${describeOpencodeServerUrl(next.url)}`,
     );
+    for (const listener of [...targetChangeListeners]) listener();
   }
 }
 
 export function __resetOpencodeServerTargetForTests(): void {
   switchedServer = null;
+  targetRevision++;
+  targetChangeListeners.clear();
 }

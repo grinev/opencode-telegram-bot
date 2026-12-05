@@ -65,12 +65,14 @@ describe("BackgroundSessionTracker", () => {
 
     await flushNotifications();
 
-    expect(onNotification).toHaveBeenCalledWith({
+    expect(onNotification.mock.calls[0]?.[0]).toEqual({
       kind: "assistant_response",
       sessionId: "session-2",
       sessionTitle: "Background Task",
       sessionDirectory: undefined,
       messageId: "message-1",
+      completedAt: 123,
+      wasForeground: false,
     });
   });
 
@@ -78,7 +80,6 @@ describe("BackgroundSessionTracker", () => {
     const tracker = new BackgroundSessionTracker();
     const onNotification = vi.fn();
     tracker.setOnNotification(onNotification);
-    tracker.setDirectory("D:/repo-a");
 
     tracker.processEvent(
       event({
@@ -101,6 +102,7 @@ describe("BackgroundSessionTracker", () => {
     tracker.processEvent(
       event({ type: "session.idle", properties: { sessionID: "session-2" } }),
       "session-1",
+      "D:/repo-a",
     );
 
     await flushNotifications();
@@ -110,14 +112,14 @@ describe("BackgroundSessionTracker", () => {
         sessionDirectory: "D:/worktrees/feature-x",
         directoryHint: "D:/repo-a",
       }),
+      expect.any(Function),
     );
   });
 
-  it("carries the tracked project only as a hint when a session event carries no directory", async () => {
+  it("keeps the completion's source hint when idle has no location", async () => {
     const tracker = new BackgroundSessionTracker();
     const onNotification = vi.fn();
     tracker.setOnNotification(onNotification);
-    tracker.setDirectory("D:/repo-a");
 
     tracker.processEvent(
       event({
@@ -127,6 +129,7 @@ describe("BackgroundSessionTracker", () => {
         },
       }),
       "session-1",
+      "D:/repo-a",
     );
     tracker.processEvent(
       event({ type: "session.idle", properties: { sessionID: "session-2" } }),
@@ -137,6 +140,7 @@ describe("BackgroundSessionTracker", () => {
 
     expect(onNotification).toHaveBeenCalledWith(
       expect.objectContaining({ sessionDirectory: undefined, directoryHint: "D:/repo-a" }),
+      expect.any(Function),
     );
   });
 
@@ -215,6 +219,7 @@ describe("BackgroundSessionTracker", () => {
     expect(onNotification).toHaveBeenCalledTimes(1);
     expect(onNotification).toHaveBeenCalledWith(
       expect.objectContaining({ messageId: "message-2" }),
+      expect.any(Function),
     );
   });
 
@@ -222,7 +227,6 @@ describe("BackgroundSessionTracker", () => {
     const tracker = new BackgroundSessionTracker();
     const onNotification = vi.fn();
     tracker.setOnNotification(onNotification);
-    tracker.setDirectory("D:/repo-a");
 
     tracker.processEvent(
       event({
@@ -230,6 +234,7 @@ describe("BackgroundSessionTracker", () => {
         properties: { id: "question-1", sessionID: "session-2", questions: [] },
       }),
       "session-1",
+      "D:/repo-a",
     );
     tracker.processEvent(
       event({
@@ -237,11 +242,12 @@ describe("BackgroundSessionTracker", () => {
         properties: { id: "permission-1", sessionID: "session-2", permission: "bash" },
       }),
       "session-1",
+      "D:/repo-b",
     );
 
     await flushNotifications();
 
-    expect(onNotification).toHaveBeenCalledWith({
+    expect(onNotification.mock.calls[0]?.[0]).toEqual({
       kind: "question_asked",
       sessionId: "session-2",
       sessionTitle: undefined,
@@ -249,12 +255,12 @@ describe("BackgroundSessionTracker", () => {
       directoryHint: "D:/repo-a",
       requestId: "question-1",
     });
-    expect(onNotification).toHaveBeenCalledWith({
+    expect(onNotification.mock.calls[1]?.[0]).toEqual({
       kind: "permission_asked",
       sessionId: "session-2",
       sessionTitle: undefined,
       sessionDirectory: undefined,
-      directoryHint: "D:/repo-a",
+      directoryHint: "D:/repo-b",
       requestId: "permission-1",
     });
   });
@@ -265,11 +271,11 @@ describe("BackgroundSessionTracker", () => {
     tracker.setOnNotification(onNotification);
     const questionEvent = event({
       type: "question.asked",
-      properties: { id: "question-1", sessionID: "session-2", questions: [] },
+      properties: { id: "request-1", sessionID: "session-2", questions: [] },
     });
     const permissionEvent = event({
       type: "permission.asked",
-      properties: { id: "permission-1", sessionID: "session-2", permission: "bash" },
+      properties: { id: "request-1", sessionID: "session-2", permission: "bash" },
     });
 
     tracker.processEvent(questionEvent, "session-1");
@@ -277,6 +283,78 @@ describe("BackgroundSessionTracker", () => {
     tracker.processEvent(permissionEvent, "session-1");
     tracker.processEvent(permissionEvent, "session-1");
 
+    await flushNotifications();
+
+    expect(onNotification).toHaveBeenCalledTimes(2);
+  });
+
+  it("expires seen request IDs without replacing a followed reply still waiting for idle", async () => {
+    const time = vi.spyOn(performance, "now").mockReturnValue(0);
+    const tracker = new BackgroundSessionTracker();
+    const onNotification = vi.fn();
+    tracker.setOnNotification(onNotification);
+    const question = event({
+      type: "question.asked",
+      properties: { id: "question-1", sessionID: "session-2", questions: [] },
+    });
+    const beforeExpiry = 24 * 60 * 60 * 1000 - 1;
+    const completion = (id: string, completed: number) => event({
+      type: "message.updated",
+      properties: { info: { id, sessionID: "session-3", role: "assistant", time: { completed } } },
+    });
+    tracker.processEvent(question, null);
+    tracker.processEvent(completion("message-1", 1), "session-3");
+    tracker.processEvent(completion("message-2", 2), "session-3");
+
+    time.mockReturnValue(beforeExpiry);
+    tracker.processEvent(question, null);
+    time.mockReturnValue(beforeExpiry + 1);
+    tracker.processEvent(question, null);
+    tracker.processEvent(completion("message-2", 2), null);
+    tracker.processEvent(completion("message-1", 1), null);
+    tracker.processEvent(event({ type: "session.idle", properties: { sessionID: "session-3" } }), null);
+    await flushNotifications();
+
+    expect(onNotification.mock.calls.map(([notice]) => notice.kind)).toEqual([
+      "question_asked",
+      "question_asked",
+      "assistant_response",
+    ]);
+    expect(onNotification).toHaveBeenLastCalledWith(
+      expect.objectContaining({ messageId: "message-2", wasForeground: true }),
+      expect.any(Function),
+    );
+  });
+
+  it("evicts the oldest seen ID when the deduplication limit is exceeded", async () => {
+    const tracker = new BackgroundSessionTracker();
+    const onNotification = vi.fn();
+    tracker.setOnNotification(onNotification);
+    const question = event({
+      type: "question.asked",
+      properties: { id: "oldest-request", sessionID: "session-2", questions: [] },
+    });
+    tracker.processEvent(question, null);
+
+    for (let index = 0; index < 10_000; index++) {
+      tracker.processEvent(
+        event({
+          type: "message.updated",
+          properties: {
+            info: {
+              id: `message-${index}`,
+              sessionID: "session-3",
+              role: "assistant",
+              time: { completed: 1 },
+            },
+          },
+        }),
+        null,
+      );
+    }
+
+    tracker.processEvent(question, null);
+    tracker.processEvent(question, null);
     await flushNotifications();
 
     expect(onNotification).toHaveBeenCalledTimes(2);
@@ -374,13 +452,16 @@ describe("BackgroundSessionTracker", () => {
       }),
       "session-1",
     );
+    for (const type of ["question.asked", "permission.asked"]) {
+      tracker.processEvent(event({ type, properties: { id: type, sessionID: "scheduled-session" } }), null);
+    }
 
     await flushNotifications();
 
     expect(onNotification).not.toHaveBeenCalled();
   });
 
-  it("clears dedupe state when the directory changes", async () => {
+  it("keeps the same pending reply and deduplication across selection changes", async () => {
     const tracker = new BackgroundSessionTracker();
     const onNotification = vi.fn();
     tracker.setOnNotification(onNotification);
@@ -396,131 +477,26 @@ describe("BackgroundSessionTracker", () => {
       },
     });
 
-    tracker.setDirectory("D:/repo-a");
-    tracker.processEvent(completedEvent, "session-1");
-    tracker.processEvent(
-      event({
-        type: "session.idle",
-        properties: { sessionID: "session-2" },
-      }),
-      "session-1",
-    );
-    tracker.setDirectory("D:/repo-b");
-    tracker.processEvent(completedEvent, "session-1");
-    tracker.processEvent(
-      event({
-        type: "session.idle",
-        properties: { sessionID: "session-2" },
-      }),
-      "session-1",
-    );
+    const idle = event({ type: "session.idle", properties: { sessionID: "session-2" } });
+    tracker.processEvent(completedEvent, "session-2", "D:/repo-a");
+    tracker.processEvent(idle, "session-3");
+    tracker.processEvent(completedEvent, null, "D:/repo-a");
+    tracker.processEvent(idle, null);
 
     await flushNotifications();
 
-    expect(onNotification).toHaveBeenCalledTimes(2);
-  });
-
-  it("puts back the pending notices a project switch wiped", async () => {
-    const tracker = new BackgroundSessionTracker();
-    const onNotification = vi.fn();
-    tracker.setOnNotification(onNotification);
-    tracker.setDirectory("D:/repo-a");
-    tracker.processEvent(
-      event({
-        type: "message.updated",
-        properties: {
-          info: {
-            id: "message-1",
-            sessionID: "session-2",
-            role: "assistant",
-            time: { completed: 123 },
-          },
-        },
-      }),
-      "session-1",
-    );
-    const snapshot = tracker.snapshot();
-
-    tracker.setDirectory("D:/repo-b");
-    tracker.setDirectory("D:/repo-a");
-    tracker.processEvent(
-      event({
-        type: "session.idle",
-        properties: { sessionID: "session-2" },
-      }),
-      "session-1",
-    );
-    await flushNotifications();
-    expect(onNotification).not.toHaveBeenCalled();
-
-    tracker.restore(snapshot);
-    tracker.processEvent(
-      event({
-        type: "session.idle",
-        properties: { sessionID: "session-2" },
-      }),
-      "session-1",
-    );
-    await flushNotifications();
-
-    expect(onNotification).toHaveBeenCalledWith({
-      kind: "assistant_response",
-      sessionId: "session-2",
-      sessionTitle: undefined,
-      sessionDirectory: undefined,
-      directoryHint: "D:/repo-a",
-      messageId: "message-1",
-    });
-  });
-
-  it("restores the remembered session directories with a snapshot", async () => {
-    const tracker = new BackgroundSessionTracker();
-    const onNotification = vi.fn();
-    tracker.setOnNotification(onNotification);
-    tracker.setDirectory("D:/repo-a");
-    tracker.processEvent(
-      event({
-        type: "session.updated",
-        properties: {
-          info: { id: "session-2", title: "Background Task", directory: "D:/worktrees/feature-x" },
-        },
-      }),
-      "session-1",
-    );
-    tracker.processEvent(
-      event({
-        type: "message.updated",
-        properties: {
-          info: { id: "message-1", sessionID: "session-2", role: "assistant", time: { completed: 1 } },
-        },
-      }),
-      "session-1",
-    );
-    const snapshot = tracker.snapshot();
-
-    tracker.setDirectory("D:/repo-b");
-    tracker.setDirectory("D:/repo-a");
-    tracker.restore(snapshot);
-    tracker.processEvent(
-      event({ type: "session.idle", properties: { sessionID: "session-2" } }),
-      "session-1",
-    );
-
-    await flushNotifications();
-
-    expect(onNotification).toHaveBeenCalledWith(
+    expect(onNotification).toHaveBeenCalledExactlyOnceWith(
       expect.objectContaining({
-        sessionDirectory: "D:/worktrees/feature-x",
-        sessionTitle: "Background Task",
+        sessionId: "session-2", directoryHint: "D:/repo-a", completedAt: 123, wasForeground: true,
       }),
+      expect.any(Function),
     );
   });
 
-  it("drops a snapshot taken in another directory", async () => {
+  it("consumes a pending reply when its source becomes followed before idle", async () => {
     const tracker = new BackgroundSessionTracker();
     const onNotification = vi.fn();
     tracker.setOnNotification(onNotification);
-    tracker.setDirectory("D:/repo-a");
     tracker.processEvent(
       event({
         type: "message.updated",
@@ -535,17 +511,27 @@ describe("BackgroundSessionTracker", () => {
       }),
       "session-1",
     );
-    const snapshot = tracker.snapshot();
+    const idle = event({ type: "session.idle", properties: { sessionID: "session-2" } });
+    tracker.processEvent(idle, "session-2");
+    tracker.processEvent(idle, null);
 
-    tracker.setDirectory("D:/repo-b");
-    tracker.restore(snapshot);
+    await flushNotifications();
+
+    expect(onNotification).not.toHaveBeenCalled();
+  });
+
+  it("drops queued notices from before a real tracker reset", async () => {
+    const tracker = new BackgroundSessionTracker();
+    const onNotification = vi.fn();
+    tracker.setOnNotification(onNotification);
     tracker.processEvent(
       event({
-        type: "session.idle",
-        properties: { sessionID: "session-2" },
+        type: "question.asked",
+        properties: { id: "question-1", sessionID: "session-2", questions: [] },
       }),
       "session-1",
     );
+    tracker.clear();
 
     await flushNotifications();
 

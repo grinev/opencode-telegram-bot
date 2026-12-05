@@ -9,6 +9,7 @@ const { globalEventMock, subscribeMock } = vi.hoisted(() => {
 });
 
 vi.mock("../../src/opencode/client.js", () => ({
+  opencodeServerVersion: "v1",
   opencodeClient: {
     global: {
       event: globalEventMock,
@@ -25,7 +26,12 @@ import {
   subscribeToEvents,
 } from "../../src/opencode/events.js";
 import { logger } from "../../src/utils/logger.js";
+import {
+  __resetOpencodeServerTargetForTests,
+  switchOpencodeServer,
+} from "../../src/opencode/server-target.js";
 import { defined } from "../helpers/defined.js";
+import { deferred } from "../helpers/deferred.js";
 
 function createStream<T>(events: T[]): AsyncGenerator<T, void, unknown> {
   return (async function* () {
@@ -89,6 +95,7 @@ describe("opencode/events", () => {
 
   afterEach(() => {
     stopEventListening();
+    __resetOpencodeServerTargetForTests();
     __setSseIdleTimeoutForTests(30_000);
     vi.useRealTimers();
   });
@@ -169,30 +176,35 @@ describe("opencode/events", () => {
     expect(subscribeMock).not.toHaveBeenCalled();
   });
 
-  it("ignores global events from other directories", async () => {
+  it("receives global events from other directories and keeps one subscription across selection", async () => {
     const event = { type: "session.idle", properties: { sessionID: "s1" } } as Event;
-    globalEventMock.mockImplementation(async (options: { signal: AbortSignal }) => {
-      return {
-        stream: createOpenStream([{ directory: "D:/other", payload: event }], options.signal),
-      };
-    });
+    const later = deferred<{ directory: string; payload: Event }>();
+    const stream = (async function* () {
+      yield { directory: "D:/other", payload: event };
+      yield await later.promise;
+    })();
+    globalEventMock.mockResolvedValue({ stream });
 
     const callback = vi.fn();
-    const subscription = subscribeToEvents("D:/repo", callback);
+    const subscription = subscribeToEvents(undefined, callback);
 
     await vi.waitFor(() => {
-      expect(globalEventMock).toHaveBeenCalledTimes(1);
+      expect(callback).toHaveBeenCalledWith({ directory: "D:/other", event });
     });
-    await flushImmediate();
+    await subscribeToEvents("D:/repo", callback);
+    later.resolve({ directory: "D:/worktrees/linked", payload: event });
+    await vi.waitFor(() => {
+      expect(callback).toHaveBeenCalledWith({ directory: "D:/worktrees/linked", event });
+    });
 
     stopEventListening();
     await subscription;
 
-    expect(callback).not.toHaveBeenCalled();
+    expect(globalEventMock).toHaveBeenCalledOnce();
     expect(subscribeMock).not.toHaveBeenCalled();
   });
 
-  it("matches global event directories across Windows slash and drive casing differences and keeps the frame spelling", async () => {
+  it("keeps the path spelling from the global frame", async () => {
     const event = { type: "session.idle", properties: { sessionID: "s1" } } as Event;
     globalEventMock.mockResolvedValueOnce({
       stream: createStream([{ directory: "d:/repo/", payload: event }]),
@@ -212,7 +224,7 @@ describe("opencode/events", () => {
     expect(subscribeMock).not.toHaveBeenCalled();
   });
 
-  it("hands on a global frame without a directory with the subscribed directory", async () => {
+  it("forwards unlocated global events without substituting the selected directory", async () => {
     const event = { type: "session.idle", properties: { sessionID: "s1" } } as Event;
     globalEventMock.mockResolvedValueOnce({
       stream: createStream([{ payload: event }]),
@@ -222,7 +234,7 @@ describe("opencode/events", () => {
     const subscription = subscribeToEvents("D:/repo", callback);
 
     await vi.waitFor(() => {
-      expect(callback).toHaveBeenCalledWith({ directory: "D:/repo", event });
+      expect(callback).toHaveBeenCalledWith({ event });
     });
     await flushImmediate();
 
@@ -319,7 +331,7 @@ describe("opencode/events", () => {
     await firstSubscription;
   });
 
-  it("aborts previous stream when directory changes", async () => {
+  it("aborts a legacy fallback stream when directory changes", async () => {
     let firstSignal: { aborted: boolean } | null = null;
 
     subscribeMock
@@ -348,6 +360,30 @@ describe("opencode/events", () => {
 
     stopEventListening();
     await Promise.all([firstSubscription, secondSubscription]);
+  });
+
+  it("switches servers even when the old global stream still has a pending read", async () => {
+    const previous = { type: "session.idle", properties: { sessionID: "old" } } as Event;
+    const connected = { type: "server.connected", properties: {} } as Event;
+    const oldEvent = deferred<{ directory: string; payload: Event }>();
+    globalEventMock
+      .mockResolvedValueOnce({ stream: createDeferredStream(oldEvent.promise) })
+      .mockImplementationOnce(async ({ signal }: { signal: AbortSignal }) => ({
+        stream: createOpenStream([{ payload: connected }], signal),
+      }));
+    const callback = vi.fn();
+    const onReconnect = vi.fn();
+    const first = subscribeToEvents(undefined, callback, onReconnect);
+
+    await vi.waitFor(() => expect(globalEventMock).toHaveBeenCalledOnce());
+    switchOpencodeServer({ url: "http://127.0.0.1:65432", password: "test" });
+    oldEvent.resolve({ directory: "/old", payload: previous });
+
+    await vi.waitFor(() => expect(callback).toHaveBeenCalledExactlyOnceWith({ event: connected }));
+    expect(onReconnect).toHaveBeenCalledExactlyOnceWith({ serverRestarted: true });
+    expect(globalEventMock).toHaveBeenCalledTimes(2);
+    stopEventListening();
+    await first;
   });
 
   it("throws when subscribe result has no stream", async () => {

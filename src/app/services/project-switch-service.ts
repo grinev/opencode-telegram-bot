@@ -7,7 +7,7 @@ import type {
 } from "grammy/types";
 import type { ProjectInfo } from "../types/project.js";
 import type { ModelInfo } from "../types/model.js";
-import { setCurrentProject } from "../stores/settings-store.js";
+import { clearProject, setCurrentProject } from "../stores/settings-store.js";
 import { clearSession } from "./session-service.js";
 import { detachAttachedSession, type DetachSessionDeps } from "./attach-service.js";
 import { stopEventListening } from "../../opencode/events.js";
@@ -42,28 +42,31 @@ export interface ProjectSwitchPresentation {
 }
 
 export type ProjectSwitchDeps = DetachSessionDeps &
-  Pick<AppContainer, "backgroundSessionTracker" | "resetInteractions">;
+  Pick<AppContainer, "resetInteractions">;
 
 interface SwitchToProjectOptions extends ProjectSwitchDeps {
-  ensureEventSubscription?: ((directory: string) => Promise<void>) | undefined;
+  ensureEventSubscription?: AppContainer["ensureEventSubscription"] | undefined;
   presentation: ProjectSwitchPresentation;
 }
 
 export async function switchToProject(
   ctx: Context,
-  project: ProjectInfo,
+  project: ProjectInfo | undefined,
   reason: string,
   options: SwitchToProjectOptions,
 ) {
   detachAttachedSession(reason, options);
-  stopEventListening();
-  options.backgroundSessionTracker.clear();
-  setCurrentProject(project);
+  if (!config.bot.trackBackgroundSessions) stopEventListening();
+  if (project) setCurrentProject(project);
+  else clearProject();
   clearSession();
   options.resetAggregator();
   options.resetInteractions(reason);
 
   options.presentation.initializeKeyboard(ctx);
+  if (config.bot.trackBackgroundSessions) {
+    await options.ensureEventSubscription?.(project?.worktree);
+  }
 
   const contextLimit = await options.presentation.refreshContextLimit();
   options.presentation.updateKeyboardContext({ tokensUsed: 0, tokensLimit: contextLimit });
@@ -73,10 +76,6 @@ export async function switchToProject(
   const contextInfo = { tokensUsed: 0, tokensLimit: contextLimit };
   const variantName = formatVariantForButton(currentModel.variant || "default");
   options.presentation.updateKeyboardAgent(currentAgent);
-
-  if (config.bot.trackBackgroundSessions && options.ensureEventSubscription) {
-    await options.ensureEventSubscription(project.worktree);
-  }
 
   return options.presentation.createMainKeyboard(currentAgent, currentModel, contextInfo, variantName);
 }

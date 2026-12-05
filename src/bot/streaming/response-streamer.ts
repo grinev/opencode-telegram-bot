@@ -345,6 +345,28 @@ export class ResponseStreamer {
     });
   }
 
+  /** Check Telegram-accepted parts without flushing new content; keep the state through a switch. */
+  async wasPayloadDelivered(
+    sessionId: string,
+    messageId: string,
+    payload: StreamingMessagePayload,
+  ): Promise<boolean> {
+    const state = this.states.get(buildStateKey(sessionId, messageId));
+    const normalized = normalizePayload(payload);
+    if (!state || !normalized) return false;
+
+    await state.task.catch(() => false);
+    if (state.isBroken) return false;
+    const { parts } = state.plainOnly ? toPlainPayload(normalized) : normalized;
+    return (
+      parts.length > 0 &&
+      parts.length === state.lastSentSignatures.length &&
+      parts.every(
+        (part, index) => getTelegramRenderedPartSignature(part) === state.lastSentSignatures[index],
+      )
+    );
+  }
+
   clearMessage(sessionId: string, messageId: string, reason: string): void {
     const key = buildStateKey(sessionId, messageId);
     const state = this.states.get(key);
