@@ -6,6 +6,7 @@ const mocked = vi.hoisted(() => ({
   reconcileBusyState: vi.fn(),
   markAttachedSessionBusy: vi.fn(),
   ingestSessionInfoForCache: vi.fn(),
+  getCurrentProject: vi.fn(),
   getCurrentSession: vi.fn(),
   updateSelectedSessionTitle: vi.fn(),
 }));
@@ -35,6 +36,11 @@ vi.mock("../../../src/app/services/session-cache-service.js", async (importOrigi
   ingestSessionInfoForCache: mocked.ingestSessionInfoForCache,
 }));
 
+vi.mock("../../../src/app/stores/settings-store.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../../src/app/stores/settings-store.js")>()),
+  getCurrentProject: mocked.getCurrentProject,
+}));
+
 vi.mock("../../../src/app/services/session-service.js", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../../src/app/services/session-service.js")>()),
   getCurrentSession: mocked.getCurrentSession,
@@ -47,6 +53,7 @@ function createDeps() {
   const deps = {
     attachManager: { getSnapshot: vi.fn().mockReturnValue(null) },
     backgroundSessionTracker: { processEvent: vi.fn() },
+    foregroundSessionState: { getBusySessions: vi.fn().mockReturnValue([]) },
     summaryAggregator: { processEvent: vi.fn() },
   };
 
@@ -62,10 +69,14 @@ describe("app/services/event-router", () => {
     vi.clearAllMocks();
   });
 
-  it("reconciles busy state for the subscribed directory on a heartbeat", () => {
-    const { routerDeps } = createDeps();
+  it("reconciles actual attached and busy directories on a global heartbeat", () => {
+    const { deps, routerDeps } = createDeps();
+    deps.attachManager.getSnapshot.mockReturnValue({ directory: "D:/repo" });
+    deps.foregroundSessionState.getBusySessions.mockReturnValue([
+      { directory: "D:/repo" },
+      { directory: "D:/other" },
+    ]);
     const route = createEventRouter({
-      directory: "D:/repo",
       deps: routerDeps,
       isForegroundSession: () => false,
     });
@@ -73,13 +84,14 @@ describe("app/services/event-router", () => {
     route(envelope({ type: "server.heartbeat", properties: {} }));
 
     expect(mocked.reconcileBusyState).toHaveBeenCalledWith("D:/repo", routerDeps);
+    expect(mocked.reconcileBusyState).toHaveBeenCalledWith("D:/other", routerDeps);
+    expect(mocked.reconcileBusyState).toHaveBeenCalledTimes(2);
   });
 
   it("hands the session read from the event to the background tracker only when it is foreground", () => {
     const { deps, routerDeps } = createDeps();
     const isForegroundSession = vi.fn((sessionId: string) => sessionId === "session-1");
     const route = createEventRouter({
-      directory: "D:/repo",
       deps: routerDeps,
       isForegroundSession,
     });
@@ -90,7 +102,7 @@ describe("app/services/event-router", () => {
     };
 
     route(envelope(foregroundEvent));
-    route(envelope(backgroundEvent));
+    route(envelope(backgroundEvent, "D:/other"));
 
     expect(isForegroundSession).toHaveBeenCalledWith("session-1");
     expect(isForegroundSession).toHaveBeenCalledWith("session-2");
@@ -98,11 +110,13 @@ describe("app/services/event-router", () => {
       1,
       foregroundEvent,
       "session-1",
+      "d:/repo/",
     );
     expect(deps.backgroundSessionTracker.processEvent).toHaveBeenNthCalledWith(
       2,
       backgroundEvent,
       null,
+      "D:/other",
     );
     expect(deps.summaryAggregator.processEvent).toHaveBeenCalledTimes(2);
     expect(mocked.getCurrentSession).not.toHaveBeenCalled();
@@ -113,7 +127,6 @@ describe("app/services/event-router", () => {
     deps.attachManager.getSnapshot.mockReturnValue({ sessionId: "session-1" });
     const isForegroundSession = vi.fn().mockReturnValue(true);
     const route = createEventRouter({
-      directory: "D:/repo",
       deps: routerDeps,
       isForegroundSession,
     });
@@ -123,7 +136,7 @@ describe("app/services/event-router", () => {
 
     expect(isForegroundSession).not.toHaveBeenCalled();
     expect(mocked.markAttachedSessionBusy).not.toHaveBeenCalled();
-    expect(deps.backgroundSessionTracker.processEvent).toHaveBeenCalledWith(event, null);
+    expect(deps.backgroundSessionTracker.processEvent).toHaveBeenCalledWith(event, null, "d:/repo/");
     expect(deps.summaryAggregator.processEvent).toHaveBeenCalledWith(event);
   });
 
@@ -133,7 +146,7 @@ describe("app/services/event-router", () => {
     mocked.updateSelectedSessionTitle.mockReturnValueOnce(previous);
     const onSelectedTitleChanged = vi.fn();
     const route = createEventRouter({
-      directory: "/repo", deps: routerDeps, isForegroundSession: () => true, onSelectedTitleChanged,
+      deps: routerDeps, isForegroundSession: () => true, onSelectedTitleChanged,
     });
     route(envelope({
       type: "session.updated", properties: { info: { id: "session-1", title: "Generated title" } },
@@ -147,7 +160,6 @@ describe("app/services/event-router", () => {
     const { deps, routerDeps } = createDeps();
     deps.attachManager.getSnapshot.mockReturnValue({ sessionId: "session-1" });
     const route = createEventRouter({
-      directory: "D:/repo",
       deps: routerDeps,
       isForegroundSession: () => false,
     });
@@ -157,5 +169,35 @@ describe("app/services/event-router", () => {
 
     expect(mocked.markAttachedSessionBusy).toHaveBeenCalledTimes(1);
     expect(mocked.markAttachedSessionBusy).toHaveBeenCalledWith("session-1", routerDeps);
+  });
+
+  it("caches only the selected directory while routing session metadata from every worktree", () => {
+    const { deps, routerDeps } = createDeps();
+    mocked.getCurrentProject.mockReturnValue({ worktree: "D:\\Repo\\" });
+    const route = createEventRouter({ deps: routerDeps, isForegroundSession: () => false });
+    const selected = { id: "selected", directory: "d:/repo" };
+    const other = { id: "other", directory: "d:/repo-worktree" };
+
+    route(envelope({ type: "session.created", properties: { info: selected } }));
+    route(envelope({ type: "session.updated", properties: { info: other } }, other.directory));
+    mocked.getCurrentProject.mockReturnValue(undefined);
+    route(envelope({ type: "session.created", properties: { info: other } }, other.directory));
+
+    expect(mocked.ingestSessionInfoForCache).toHaveBeenCalledExactlyOnceWith(selected);
+    expect(deps.backgroundSessionTracker.processEvent).toHaveBeenCalledTimes(3);
+  });
+
+  it("uses a V2 completion whose start was missed only for background tracking", () => {
+    const { deps, routerDeps } = createDeps();
+    const route = createEventRouter({ deps: routerDeps, isForegroundSession: () => false });
+    const completion = envelope({
+      type: "message.updated",
+      properties: { info: { id: "m-2", sessionID: "session-2", role: "assistant" } },
+    });
+    route({ ...completion, backgroundOnly: true });
+    expect(deps.backgroundSessionTracker.processEvent).toHaveBeenCalledWith(
+      completion.event, null, completion.directory,
+    );
+    expect(deps.summaryAggregator.processEvent).not.toHaveBeenCalled();
   });
 });

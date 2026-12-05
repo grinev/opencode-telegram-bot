@@ -1,4 +1,5 @@
 import type { Bot, Context } from "grammy";
+import type { Session } from "@opencode-ai/sdk/v2";
 import type { AppContainer } from "../../app/bootstrap/app-container.js";
 import { opencodeClient } from "../../opencode/client.js";
 import {
@@ -8,7 +9,6 @@ import {
 } from "../../app/services/agent-selection-service.js";
 import { getStoredModel, selectModel } from "../../app/services/model-selection-service.js";
 import type { ModelInfo } from "../../app/types/model.js";
-import type { BackgroundSessionTrackerSnapshot } from "../../app/managers/background-session-manager.js";
 import { setCurrentSession } from "../../app/services/session-service.js";
 import { markSessionReplyRead } from "../../app/services/session-reply-read-service.js";
 import { applySessionSettings } from "../../app/services/session-settings-service.js";
@@ -77,7 +77,7 @@ export type SessionSelectDeps = Pick<
 
 /** The managers a project switch needs on top of the ones a session selection needs. */
 export type BackgroundSessionOpenDeps = SessionSelectDeps &
-  Pick<AppContainer, "backgroundSessionTracker" | "goalManager" | "resetAggregator">;
+  Pick<AppContainer, "goalManager" | "resetAggregator">;
 
 type SessionSearchDeps = Pick<AppContainer, "interactionManager">;
 
@@ -253,6 +253,7 @@ interface SelectSessionByIdOptions {
   removeCallbackReplyMarkup: boolean;
   postSelectAction: "preview" | "latest_assistant_response" | "none";
   searchState?: Record<string, unknown>;
+  resolvedSession?: Session;
 }
 
 const LATEST_ASSISTANT_RESPONSE_MESSAGES_LIMIT = 20;
@@ -294,10 +295,9 @@ export async function selectSessionById(
     return;
   }
 
-  const { data: session, error } = await opencodeClient.session.get({
-    sessionID: sessionId,
-    directory: currentProject.worktree,
-  });
+  const { data: session, error } = options.resolvedSession
+    ? { data: options.resolvedSession, error: undefined }
+    : await opencodeClient.session.get({ sessionID: sessionId, directory: currentProject.worktree });
 
   if (options.searchState && !sameSessionSearch(deps, options.searchState)) {
     await ctx.answerCallbackQuery().catch(() => {});
@@ -306,6 +306,14 @@ export async function selectSessionById(
 
   if (error || !session) {
     throw error || new Error("Failed to get session details");
+  }
+  if (
+    options.source === "background_notification" &&
+    (session.id !== sessionId ||
+      !session.directory?.trim() ||
+      normalizePathKey(session.directory) !== normalizePathKey(currentProject.worktree))
+  ) {
+    throw new Error(`Session ${sessionId} no longer belongs to ${currentProject.worktree}`);
   }
 
   logger.info(
@@ -438,9 +446,13 @@ export async function selectSessionById(
   }
 }
 
-function shouldBlockBackgroundSessionOpen(deps: SessionSelectDeps): boolean {
+function rejectBlockedBackgroundOpen(ctx: Context, deps: SessionSelectDeps): Promise<unknown> | undefined {
+  if (isForegroundBusy(deps)) return replyBusyBlocked(ctx);
   const activeInteraction = deps.interactionManager.getSnapshot();
-  return activeInteraction !== null && activeInteraction.kind !== "inline";
+  if (activeInteraction && activeInteraction.kind !== "inline") {
+    return ctx.answerCallbackQuery({ text: t("interaction.blocked.finish_current") }).catch(() => {});
+  }
+  return undefined;
 }
 
 const BACKGROUND_PROJECT_SWITCH_REASON = "background_session_project_switched";
@@ -448,22 +460,16 @@ const BACKGROUND_OPEN_ROLLBACK_REASON = "background_session_open_rollback";
 
 /** What the selection looked like before a notification moved it to another project. */
 interface BackgroundOpenRollback {
-  project: ProjectInfo;
+  project: ProjectInfo | undefined;
   session: SessionInfo | undefined;
   agent: string;
   model: ModelInfo;
-  tracker: BackgroundSessionTrackerSnapshot;
 }
 
-/**
- * The session a notification points at, read the way the selection reads it — in the selected
- * project's directory — so the answer carries the session's real directory and project. A session
- * the server does not return is an error rather than a reason to open it in the selected project.
- */
-async function readNotifiedSession(sessionId: string, directory: string) {
-  const { data, error } = await opencodeClient.session.get({ sessionID: sessionId, directory });
-  if (error || !data) {
-    throw error || new Error(`Session ${sessionId} was not returned for ${directory}`);
+async function readNotifiedSession(sessionId: string) {
+  const { data, error } = await opencodeClient.session.get({ sessionID: sessionId });
+  if (error || data?.id !== sessionId || !data.directory?.trim()) {
+    throw error || new Error(`No location returned for session ${sessionId}`);
   }
   return data;
 }
@@ -474,9 +480,7 @@ function projectOfSession(session: { projectID: string; directory: string }): Pr
 }
 
 /**
- * Puts back what a failed open changed: the project, the agent and model the open pulled from its
- * session, the background tracking state the switch wiped and the session itself. A rollback that
- * fails leaves its trace in the log only — the user still gets the selection error.
+ * Restore persisted selection before fallible keyboard and attachment refreshes.
  */
 async function restoreSelectionAfterFailedOpen(
   ctx: Context,
@@ -486,21 +490,26 @@ async function restoreSelectionAfterFailedOpen(
   try {
     selectAgent(previous.agent);
     selectModel(previous.model);
-    await switchToProject(ctx, previous.project, BACKGROUND_OPEN_ROLLBACK_REASON, {
+    const restoreProject = switchToProject(ctx, previous.project, BACKGROUND_OPEN_ROLLBACK_REASON, {
       ...deps,
       presentation: createProjectSwitchPresentation(deps),
     });
-    deps.backgroundSessionTracker.restore(previous.tracker);
-    if (!previous.session || !ctx.chat) {
-      return;
+    if (previous.session) setCurrentSession(previous.session);
+    await restoreProject.catch((error) => {
+      logger.warn("[Sessions] Failed to refresh the restored project:", error);
+    });
+    if (previous.session && ctx.chat) {
+      await attachToSession({ ...deps, chatId: ctx.chat.id, session: previous.session });
     }
-    setCurrentSession(previous.session);
-    await attachToSession({ ...deps, chatId: ctx.chat.id, session: previous.session });
   } catch (error) {
     logger.error(
       "[Sessions] Failed to restore the selection after a failed background open:",
       error,
     );
+  } finally {
+    deps.keyboardManager.updateAgent(previous.agent);
+    deps.keyboardManager.updateModel(previous.model);
+    if (ctx.chat) await deps.keyboardManager.sendKeyboardUpdate(ctx.chat.id).catch(() => {});
   }
 }
 
@@ -518,48 +527,49 @@ export async function handleBackgroundSessionOpen(
     return false;
   }
 
-  if (isForegroundBusy(deps)) {
-    await replyBusyBlocked(ctx);
+  const initialBlock = rejectBlockedBackgroundOpen(ctx, deps);
+  if (initialBlock) {
+    await initialBlock;
     return true;
   }
 
-  if (shouldBlockBackgroundSessionOpen(deps)) {
-    await ctx
-      .answerCallbackQuery({ text: t("interaction.blocked.finish_current") })
-      .catch(() => {});
-    return true;
-  }
-
-  const previousProject = getCurrentProject();
-  const previousSession = getCurrentSession();
   // An old notification outlives the project it was sent from: its session, not the selected
   // project, decides where the prompt runs, so the selection is moved to that project first.
   let rollback: BackgroundOpenRollback | null = null;
 
   try {
-    if (previousProject) {
-      const notified = await readNotifiedSession(payload.sessionId, previousProject.worktree);
-      if (normalizePathKey(notified.directory) !== normalizePathKey(previousProject.worktree)) {
-        logger.info(
-          `[Sessions] Background session ${payload.sessionId} belongs to ${notified.directory}; switching from ${previousProject.worktree}`,
-        );
-        // The switch can fail halfway, after the project is written, so the rollback is armed first.
-        rollback = {
-          project: previousProject,
-          session: previousSession,
-          agent: getStoredAgent(),
-          model: { ...getStoredModel() },
-          tracker: deps.backgroundSessionTracker.snapshot(),
-        };
-        await switchToProject(ctx, projectOfSession(notified), BACKGROUND_PROJECT_SWITCH_REASON, {
-          ...deps,
-          presentation: createProjectSwitchPresentation(deps),
-        });
+    const notified = await readNotifiedSession(payload.sessionId);
+    const lookupBlock = rejectBlockedBackgroundOpen(ctx, deps);
+    if (lookupBlock) {
+      await lookupBlock;
+      return true;
+    }
+    const previousProject = getCurrentProject();
+    rollback = {
+      project: previousProject,
+      session: getCurrentSession(),
+      agent: getStoredAgent(),
+      model: { ...getStoredModel() },
+    };
+    if (
+      !previousProject ||
+      normalizePathKey(notified.directory) !== normalizePathKey(previousProject.worktree)
+    ) {
+      await switchToProject(ctx, projectOfSession(notified), BACKGROUND_PROJECT_SWITCH_REASON, {
+        ...deps,
+        presentation: createProjectSwitchPresentation(deps),
+      });
+      const switchBlock = rejectBlockedBackgroundOpen(ctx, deps);
+      if (switchBlock) {
+        await switchBlock;
+        await restoreSelectionAfterFailedOpen(ctx, deps, rollback);
+        return true;
       }
     }
 
     await selectSessionById(ctx, deps, payload.sessionId, {
       source: "background_notification",
+      resolvedSession: notified,
       deleteCallbackMessage: false,
       removeCallbackReplyMarkup: true,
       postSelectAction:
@@ -569,12 +579,6 @@ export async function handleBackgroundSessionOpen(
     logger.error("[Sessions] Error selecting background session:", error);
     if (rollback) {
       await restoreSelectionAfterFailedOpen(ctx, deps, rollback);
-    }
-    if (ctx.chat && (
-      getCurrentProject()?.worktree !== previousProject?.worktree ||
-      getCurrentSession()?.id !== previousSession?.id
-    )) {
-      await deps.keyboardManager.sendKeyboardUpdate(ctx.chat.id);
     }
     await ctx
       .answerCallbackQuery({ text: t("sessions.select_error"), show_alert: true })

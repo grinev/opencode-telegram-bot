@@ -425,6 +425,7 @@ export class SummaryAggregator {
   private messageCount = 0;
   private onCompleteCallback: MessageCompleteCallback | null = null;
   private onAssistantReplyStateCallback: AssistantReplyStateCallback | null = null;
+  private onReplyCompletedCallback: MessageCompleteCallback | null = null;
   private onFollowedRunTerminatedCallback: ((sessionId: string) => void) | null = null;
   private onAssistantStepCallback: AssistantStepCallback | null = null;
   private onSessionBoundaryCallback: SessionBoundaryCallback | null = null;
@@ -515,6 +516,11 @@ export class SummaryAggregator {
 
   setOnAssistantReplyState(callback: AssistantReplyStateCallback): void {
     this.onAssistantReplyStateCallback = callback;
+  }
+
+  /** Observes the completion before outbound presentation can be deferred or cleared. */
+  setOnReplyCompleted(callback: MessageCompleteCallback): void {
+    this.onReplyCompletedCallback = callback;
   }
 
   setOnFollowedRunTerminated(callback: (sessionId: string) => void): void {
@@ -867,20 +873,11 @@ export class SummaryAggregator {
       return;
     }
 
-    // Log all question-related events for debugging
-    if (event.type.startsWith("question.")) {
-      logger.info(
-        `[Aggregator] Question event: ${event.type}`,
-        JSON.stringify(event.properties, null, 2),
-      );
+    if (eventType.startsWith("question.") && this.isFollowedEvent(event)) {
+      logger.info(`[Aggregator] Question event: ${event.type}`, event.properties);
     }
-
-    // Log all session-related events for debugging
-    if (event.type.startsWith("session.")) {
-      logger.debug(
-        `[Aggregator] Session event: ${event.type}`,
-        JSON.stringify(event.properties, null, 2),
-      );
+    if (eventType.startsWith("session.") && this.isFollowedEvent(event)) {
+      logger.debug(`[Aggregator] Session event: ${event.type}`, event.properties);
     }
 
     switch (event.type) {
@@ -993,6 +990,19 @@ export class SummaryAggregator {
 
   private isTrackedChildSession(sessionId: string): boolean {
     return this.trackedSessionParents.has(sessionId) && sessionId !== this.currentSessionId;
+  }
+
+  private isFollowedEvent(event: Event): boolean {
+    const { sessionID, info } = event.properties as {
+      sessionID?: string;
+      info?: { id?: string; parentID?: string };
+    };
+    const sessionId = sessionID ?? info?.id;
+    const parentId = info?.parentID;
+    return (
+      Boolean(sessionId && this.trackedSessionParents.has(sessionId)) ||
+      Boolean(parentId && this.trackedSessionParents.has(parentId))
+    );
   }
 
   /** A subagent launched by another subagent: followed for its prompts, never given a card. */
@@ -2096,22 +2106,23 @@ export class SummaryAggregator {
 
         if (finalText.length === 0) {
           this.onAssistantReplyStateCallback?.(info.sessionID, messageID, "no_reply");
-        } else if (this.onCompleteCallback) {
-          const sessionId = this.currentSessionId;
-          const failed = Boolean(info.error);
-          this.scheduleOutbound(() => {
-            if (!sessionId) {
-              return;
-            }
-            this.onCompleteCallback?.(sessionId, messageID, finalText, {
-              agent: info.agent,
-              providerID: info.providerID,
-              modelID: info.modelID,
-              createdAt: time?.created,
-              completedAt: time?.completed,
-              ...(failed ? { failed: true } : {}),
-            });
-          }, false);
+        } else {
+          const sessionId = info.sessionID;
+          const completion: MessageCompletionInfo = {
+            agent: info.agent,
+            providerID: info.providerID,
+            modelID: info.modelID,
+            createdAt: time?.created,
+            completedAt: time?.completed,
+            ...(info.error ? { failed: true } : {}),
+          };
+          this.onReplyCompletedCallback?.(sessionId, messageID, finalText, completion);
+          if (this.onCompleteCallback) {
+            this.scheduleOutbound(
+              () => this.onCompleteCallback?.(sessionId, messageID, finalText, completion),
+              false,
+            );
+          }
         }
 
           this.cleanupCompletedMessage(messageID);
@@ -3087,6 +3098,9 @@ export class SummaryAggregator {
     },
   ): void {
     const { sessionID, error } = event.properties;
+    if (!sessionID) return;
+    const isTrackedChild = this.isTrackedChildSession(sessionID);
+    if (sessionID !== this.currentSessionId && !isTrackedChild) return;
 
     const message = extractErrorMessage(error) ?? "Unknown session error";
     if (error !== undefined && !isRecord(error)) {
@@ -3095,7 +3109,7 @@ export class SummaryAggregator {
 
     const interrupted = isAbortError(error);
 
-    if (sessionID && this.isTrackedChildSession(sessionID)) {
+    if (isTrackedChild) {
       logger.warn(`[Aggregator] Subagent session error: ${sessionID}: ${message}`);
       if (this.isNestedSubagentSession(sessionID)) {
         this.endNestedSubagentSession(sessionID);
@@ -3105,10 +3119,6 @@ export class SummaryAggregator {
         this.setSubagentTerminalStatus(sessionID, "error", message);
       }
       this.emitSessionRunEnded(sessionID);
-      return;
-    }
-
-    if (!sessionID || sessionID !== this.currentSessionId) {
       return;
     }
 

@@ -153,12 +153,8 @@ export function createBot(
       return;
     }
 
-    const currentProject = getCurrentProject();
-    if (config.bot.trackBackgroundSessions && currentProject?.worktree) {
-      await container.ensureEventSubscription(currentProject.worktree);
-      logger.info(
-        `[Bot] Started background session tracking after OpenCode ready: reason=${reason}, directory=${currentProject.worktree}`,
-      );
+    if (config.bot.trackBackgroundSessions) {
+      await container.ensureEventSubscription(getCurrentProject()?.worktree);
     }
   });
 
@@ -299,6 +295,9 @@ export function restoreFollowedSessionOnPollingStart(
   safeBackgroundTask({
     taskName: "bot.restoreAfterPollingStart",
     task: async () => {
+      if (config.bot.trackBackgroundSessions) {
+        await container.ensureEventSubscription(getCurrentProject()?.worktree);
+      }
       let status = await readOpenCodeConnection(container);
       if (status.connection && getDashboardSelection().session) {
         await restoreAttachedCurrentSession({ ...container, bot, chatId, forceFullRestore: true });

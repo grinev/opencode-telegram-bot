@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { Event } from "@opencode-ai/sdk/v2";
 import { opencodeClient, opencodeServerVersion, opencodeV2Client } from "../../opencode/client.js";
+import { getOpencodeServerTargetRevision } from "../../opencode/server-target.js";
 import {
   captureLegacyCompactionBaseline,
   readLegacyCompaction,
@@ -23,7 +24,11 @@ type ProgressSender = () => Promise<CompactionProgress | undefined>;
 interface Presentation {
   isSelected(sessionId: string): boolean;
   openProgress(session: CompactionSession): ReturnType<ProgressSender>;
-  notifySuccess(session: CompactionSession): Promise<void>;
+  notifySuccess(
+    session: CompactionSession,
+    isCurrent: () => boolean,
+    onSelected: () => void,
+  ): Promise<void>;
   releaseInteractions(): void;
 }
 
@@ -53,6 +58,8 @@ export class ManualCompactionService {
   private readonly probes = new Map<ManualCompactionAttempt, Promise<void>>();
   private readonly cancellations = new WeakMap<ManualCompactionAttempt, Promise<boolean>>();
   private readonly recentLegacySummaries = new Set<string>();
+  private readonly targetRevisions = new WeakMap<ManualCompactionAttempt, number>();
+  private presentationGeneration = 0;
   private presentation?: Presentation;
 
   configurePresentation(presentation: Presentation): void {
@@ -68,7 +75,7 @@ export class ManualCompactionService {
   }
 
   reserve(session: CompactionSession): ManualCompactionAttempt | undefined {
-    return this.attempts.reserve(
+    const attempt = this.attempts.reserve(
       session,
       opencodeServerVersion === "v2"
         ? {
@@ -89,6 +96,8 @@ export class ManualCompactionService {
             manualMarkers: new Set(),
           },
     );
+    if (attempt) this.targetRevisions.set(attempt, getOpencodeServerTargetRevision());
+    return attempt;
   }
 
   showProgress(attempt: ManualCompactionAttempt, send?: ProgressSender): Promise<unknown> {
@@ -306,9 +315,9 @@ export class ManualCompactionService {
     }
   }
 
-  reconcile(retryOnly = false, notify = true): void {
+  reconcile(retryOnly = false): void {
     for (const attempt of this.attempts.all()) {
-      if (!retryOnly || attempt.retry) void this.observe(attempt, notify);
+      if (!retryOnly || attempt.retry) void this.observe(attempt);
     }
   }
 
@@ -523,36 +532,48 @@ export class ManualCompactionService {
   }
 
   serverInterrupted(): void {
+    this.presentationGeneration++;
     for (const attempt of this.attempts.all()) this.finish(attempt, "interrupted", false, false);
   }
 
   private finish(
     attempt: ManualCompactionAttempt,
-    outcome: CompactionOutcome,
+    observedOutcome: CompactionOutcome,
     notify = true,
     releaseInteractions = true,
   ): void {
+    const revision = this.targetRevisions.get(attempt);
+    const outcome = revision === getOpencodeServerTargetRevision() ? observedOutcome : "interrupted";
     if (!this.attempts.settle(attempt, outcome)) return;
     const { session } = attempt;
     if (releaseInteractions && this.presentation?.isSelected(session.id)) {
       this.presentation.releaseInteractions();
     }
     if (!attempt.detached || this.presentation?.isSelected(session.id)) {
-      if (attempt.detached) attempt.detached = false;
-      void this.showProgress(attempt)
-        .then(async () => {
-          const progress = attempt.progress;
-          const message = await progress?.sent;
-          if (!progress?.live || this.presentation?.isSelected(session.id) === false) return;
-          await message?.finish(outcome);
-        })
-        .catch((error: unknown) => {
-          logger.debug(`[Compaction] Could not finish progress for ${session.id}`, error);
-        });
+      this.finishProgress(attempt, outcome);
     } else if (outcome === "success" && notify) {
-      void this.presentation?.notifySuccess(session).catch((error: unknown) => {
-        logger.warn(`[Compaction] Could not notify completion for ${session.id}`, error);
-      });
+      const generation = this.presentationGeneration;
+      const isCurrent = () =>
+        generation === this.presentationGeneration && revision === getOpencodeServerTargetRevision();
+      void this.presentation
+        ?.notifySuccess(session, isCurrent, () => this.finishProgress(attempt, outcome))
+        .catch((error: unknown) => {
+          logger.warn(`[Compaction] Could not notify completion for ${session.id}`, error);
+        });
     }
+  }
+
+  private finishProgress(attempt: ManualCompactionAttempt, outcome: CompactionOutcome): void {
+    attempt.detached = false;
+    void this.showProgress(attempt)
+      .then(async () => {
+        const progress = attempt.progress;
+        const message = await progress?.sent;
+        if (!progress?.live || this.presentation?.isSelected(attempt.session.id) === false) return;
+        await message?.finish(outcome);
+      })
+      .catch((error: unknown) => {
+        logger.debug(`[Compaction] Could not finish progress for ${attempt.session.id}`, error);
+      });
   }
 }

@@ -13,6 +13,7 @@ import {
 } from "@opencode/client";
 import { Service } from "@opencode/client/service";
 import type { V2CompactionState } from "../manual-compaction.js";
+import { getOpencodeServerTargetRevision } from "../server-target.js";
 import { createV2EventTranslator, type V1GlobalEvent } from "./events.js";
 import {
   toFormAnswer,
@@ -220,23 +221,26 @@ export function createV2OpencodeClient(options: V2ClientOptions): OpencodeClient
   // connect, so an options object with getters follows a server switch.
   const client: OpenCodeClient = OpenCode.make(options);
 
-  // Replies to V2 forms and permissions need the session and, for forms, the fields;
-  // both are learned from the lists and the event stream.
-  const forms = new Map<string, FormInfo>();
-  const permissionSessions = new Map<string, string>();
-  // A message queued before the event stream reconnected is delivered on the new stream.
-  const inboxItems = new Map<string, SessionInboxItem>();
-
-  const rememberForm = (form: FormInfo) => {
-    forms.set(form.id, form);
+  const createEventState = (revision: number) => ({
+    revision,
+    forms: new Map<string, FormInfo>(),
+    permissionSessions: new Map<string, string>(),
+    // Inbox pickups can arrive after a same-server reconnect.
+    inboxItems: new Map<string, SessionInboxItem>(),
+    lastServerPid: null as number | null,
+  });
+  let eventState = createEventState(getOpencodeServerTargetRevision());
+  const getEventState = () => {
+    const revision = getOpencodeServerTargetRevision();
+    if (eventState.revision !== revision) eventState = createEventState(revision);
+    return eventState;
   };
 
-  // The process behind the last stream connection: a different one on the next connection
-  // means the server restarted in between.
-  let lastServerPid: number | null = null;
-
   /** Whether the server restarted since the previous connection; undefined when unknown. */
-  async function readServerRestart(): Promise<boolean | undefined> {
+  async function readServerRestart(
+    state: ReturnType<typeof createEventState>,
+    signal?: AbortSignal,
+  ): Promise<boolean | undefined> {
     let timer: ReturnType<typeof setTimeout> | undefined;
     try {
       const info = await Promise.race([
@@ -245,16 +249,22 @@ export function createV2OpencodeClient(options: V2ClientOptions): OpencodeClient
           timer = setTimeout(() => resolve(null), SERVER_IDENTITY_TIMEOUT_MS);
         }),
       ]);
+      if (signal?.aborted) return undefined;
       if (!info) {
         // The server behind this connection is unknown: the next answer cannot be compared.
-        lastServerPid = null;
+        state.lastServerPid = null;
         return undefined;
       }
-      const previousPid = lastServerPid;
-      lastServerPid = info.pid;
-      return previousPid === null ? undefined : previousPid !== info.pid;
+      const previousPid = state.lastServerPid;
+      state.lastServerPid = info.pid;
+      if (previousPid === null) return undefined;
+      if (previousPid === info.pid) return false;
+      state.forms.clear();
+      state.permissionSessions.clear();
+      state.inboxItems.clear();
+      return true;
     } catch {
-      lastServerPid = null;
+      if (!signal?.aborted) state.lastServerPid = null;
       return undefined;
     } finally {
       clearTimeout(timer);
@@ -410,7 +420,11 @@ export function createV2OpencodeClient(options: V2ClientOptions): OpencodeClient
     });
   }
 
-  async function findForm(requestID: string, sessionID?: string): Promise<FormInfo> {
+  async function findForm(
+    forms: Map<string, FormInfo>,
+    requestID: string,
+    sessionID?: string,
+  ): Promise<FormInfo> {
     const cached = forms.get(requestID);
     if (cached) {
       return cached;
@@ -419,14 +433,15 @@ export function createV2OpencodeClient(options: V2ClientOptions): OpencodeClient
       throw new Error(`Unknown question request: ${requestID}`);
     }
     const form = await client.session.form.get({ sessionID, formID: requestID });
-    rememberForm(form);
+    forms.set(form.id, form);
     return form;
   }
 
   function translatedStream(signal?: AbortSignal): AsyncGenerator<V1GlobalEvent> {
+    const state = getEventState();
     const translate = createV2EventTranslator({
-      onForm: rememberForm,
-      inbox: inboxItems,
+      onForm: (form) => state.forms.set(form.id, form),
+      inbox: state.inboxItems,
     });
     const queue: V1GlobalEvent[] = [];
     let wake: (() => void) | null = null;
@@ -461,12 +476,14 @@ export function createV2OpencodeClient(options: V2ClientOptions): OpencodeClient
           ...(signal ? { signal } : {}),
           onActivity,
         })) {
+          if (signal?.aborted || state !== getEventState()) break;
           // Read before the connect is handed on, so it is known ahead of the events after it.
           const restarted =
-            event.type === "server.connected" ? await readServerRestart() : undefined;
+            event.type === "server.connected" ? await readServerRestart(state, signal) : undefined;
+          if (signal?.aborted || state !== getEventState()) break;
           for (const translated of translate(event, restarted)) {
             if (translated.payload.type === "permission.asked") {
-              permissionSessions.set(
+              state.permissionSessions.set(
                 translated.payload.properties.id,
                 translated.payload.properties.sessionID,
               );
@@ -823,28 +840,33 @@ export function createV2OpencodeClient(options: V2ClientOptions): OpencodeClient
     question: {
       list: (params?: { directory?: string }) =>
         run(async () => {
+          const { forms } = getEventState();
           const result = await client.form.list(location(params?.directory));
           return result.data.map((form) => {
-            rememberForm(form);
+            forms.set(form.id, form);
             return toV1Question(form);
           });
         }),
       reply: (params: { requestID: string; answers?: string[][]; sessionID?: string }) =>
         run(async () => {
-          const form = await findForm(params.requestID, params.sessionID);
+          const state = getEventState();
+          const form = await findForm(state.forms, params.requestID, params.sessionID);
+          if (state !== getEventState()) throw new Error("OpenCode server changed");
           await client.session.form.reply({
             sessionID: form.sessionID,
             formID: form.id,
             answer: toFormAnswer(form, params.answers ?? []),
           });
-          forms.delete(form.id);
+          state.forms.delete(form.id);
           return true;
         }),
       reject: (params: { requestID: string; sessionID?: string }) =>
         run(async () => {
-          const form = await findForm(params.requestID, params.sessionID);
+          const state = getEventState();
+          const form = await findForm(state.forms, params.requestID, params.sessionID);
+          if (state !== getEventState()) throw new Error("OpenCode server changed");
           await client.session.form.cancel({ sessionID: form.sessionID, formID: form.id });
-          forms.delete(form.id);
+          state.forms.delete(form.id);
           return true;
         }),
     },
@@ -897,6 +919,7 @@ export function createV2OpencodeClient(options: V2ClientOptions): OpencodeClient
     permission: {
       list: (params?: { directory?: string }) =>
         run(async () => {
+          const { permissionSessions } = getEventState();
           const result = await client.permission.request.list(location(params?.directory));
           return result.data.map((request) => {
             permissionSessions.set(request.id, request.sessionID);
@@ -910,6 +933,7 @@ export function createV2OpencodeClient(options: V2ClientOptions): OpencodeClient
         sessionID?: string;
       }) =>
         run(async () => {
+          const { permissionSessions } = getEventState();
           const sessionID = params.sessionID ?? permissionSessions.get(params.requestID);
           if (!sessionID) {
             throw new Error(`Unknown permission request: ${params.requestID}`);

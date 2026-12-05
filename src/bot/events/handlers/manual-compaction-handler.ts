@@ -38,14 +38,18 @@ export function registerManualCompactionPresentation(
           delivery.editText(destination, messageId, compactionResultText(outcome)),
       };
     },
-    notifySuccess: async (session) => {
+    notifySuccess: async (session, isCurrent, onSelected) => {
       if (!config.bot.trackBackgroundSessions) return;
-      await notify({
-        kind: "context_compacted",
-        sessionId: session.id,
-        directoryHint: session.directory,
-        sessionTitle: session.title,
-      });
+      await notify(
+        {
+          kind: "context_compacted",
+          sessionId: session.id,
+          directoryHint: session.directory,
+          sessionTitle: session.title,
+        },
+        isCurrent,
+        onSelected,
+      );
     },
   });
 }

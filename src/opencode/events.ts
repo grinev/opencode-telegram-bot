@@ -1,13 +1,15 @@
-import { opencodeClient } from "./client.js";
+import { opencodeClient, opencodeServerVersion } from "./client.js";
 import { Event } from "@opencode-ai/sdk/v2";
 import { logger } from "../utils/logger.js";
 import { isRecord } from "../utils/type-guards.js";
 import { isExpectedOpencodeUnavailableError } from "../utils/opencode-error.js";
+import { onOpencodeServerTargetChange } from "./server-target.js";
 
 /** A normalized event together with the directory it came from. */
 export interface EventEnvelope {
-  directory: string;
+  directory?: string;
   event: Event;
+  backgroundOnly?: true;
 }
 
 export type EventCallback = (envelope: EventEnvelope) => void;
@@ -42,14 +44,11 @@ let sseIdleTimeoutMs = 30_000;
 const FATAL_NO_STREAM_ERROR = "No stream returned from event subscription";
 const SSE_IDLE_TIMEOUT_ERROR = "SSE stream idle timeout";
 
-let eventStream: AsyncGenerator<unknown, unknown, unknown> | null = null;
 let eventCallback: EventCallback | null = null;
 let reconnectCallback: ReconnectCallback | null = null;
-let isListening = false;
-let activeDirectory: string | null = null;
+let activeDirectory: string | undefined;
+let activeSource: EventStreamSource | undefined;
 let streamAbortController: AbortController | null = null;
-let listenerGeneration = 0;
-let consecutiveTimeouts = 0;
 
 type StreamReadResult =
   | { type: "next"; result: IteratorResult<unknown, unknown> }
@@ -146,27 +145,13 @@ function isEventLike(value: unknown): value is Event {
   return isRecord(value) && typeof value.type === "string" && isRecord(value.properties);
 }
 
-function normalizeDirectoryForComparison(directory: string): string {
-  const normalized = directory.replace(/\\/g, "/").replace(/\/+$/, "");
-  return /^[a-z]:/i.test(normalized) ? normalized.toLowerCase() : normalized;
-}
-
-function isSameDirectory(left: string, right: string): boolean {
-  return normalizeDirectoryForComparison(left) === normalizeDirectoryForComparison(right);
-}
-
-function normalizeGlobalEvent(rawEvent: unknown, directory: string): EventEnvelope | null {
+function normalizeGlobalEvent(rawEvent: unknown): EventEnvelope | null {
   if (isEventLike(rawEvent)) {
-    return { directory, event: rawEvent };
+    return { event: rawEvent };
   }
 
   if (!isRecord(rawEvent) || !("payload" in rawEvent)) {
     logger.debug("[Events] Ignoring global event with unknown shape");
-    return null;
-  }
-
-  const eventDirectory = typeof rawEvent.directory === "string" ? rawEvent.directory : null;
-  if (eventDirectory && !isSameDirectory(eventDirectory, directory)) {
     return null;
   }
 
@@ -175,16 +160,21 @@ function normalizeGlobalEvent(rawEvent: unknown, directory: string): EventEnvelo
     return null;
   }
 
-  return { directory: eventDirectory || directory, event: rawEvent.payload };
+  const directory = rawEvent.directory;
+  return {
+    ...(typeof directory === "string" && directory && directory !== "global" ? { directory } : {}),
+    event: rawEvent.payload,
+    ...(rawEvent.backgroundOnly === true ? { backgroundOnly: true } : {}),
+  };
 }
 
 function normalizeEvent(
   rawEvent: unknown,
   source: EventStreamSource,
-  directory: string,
+  directory: string | undefined,
 ): EventEnvelope | null {
   if (source === "global") {
-    return normalizeGlobalEvent(rawEvent, directory);
+    return normalizeGlobalEvent(rawEvent);
   }
 
   if (!isEventLike(rawEvent)) {
@@ -192,7 +182,7 @@ function normalizeEvent(
     return null;
   }
 
-  return { directory, event: rawEvent };
+  return { ...(directory ? { directory } : {}), event: rawEvent };
 }
 
 /** The V2 adapter marks the connect event with whether the server restarted. */
@@ -212,7 +202,7 @@ async function subscribeToGlobalEventStream(signal: AbortSignal): Promise<EventS
 
   const result = await globalEvents.event({ signal });
   if (!result.stream) {
-    throw new Error(FATAL_NO_STREAM_ERROR);
+    throw new Error("No stream returned from global event subscription");
   }
 
   return { source: "global", stream: result.stream };
@@ -232,78 +222,93 @@ async function subscribeToLegacyEventStream(
 }
 
 export async function subscribeToEvents(
-  directory: string,
+  directory: string | undefined,
   callback: EventCallback,
   onReconnect?: ReconnectCallback,
 ): Promise<void> {
-  if (isListening && activeDirectory === directory) {
+  if (streamAbortController && (activeSource !== "legacy" || activeDirectory === directory)) {
+    activeDirectory = directory;
     eventCallback = callback;
     reconnectCallback = onReconnect ?? null;
-    logger.debug(`Event listener already running for ${directory}`);
     return;
   }
 
-  if (isListening && activeDirectory !== directory) {
-    logger.info(`Stopping event listener for ${activeDirectory}, starting for ${directory}`);
-    streamAbortController?.abort();
-    streamAbortController = null;
-    isListening = false;
-    activeDirectory = null;
-  }
+  if (streamAbortController) stopEventListening();
+  return listen(directory, callback, onReconnect);
+}
 
+async function listen(
+  directory: string | undefined,
+  callback: EventCallback,
+  onReconnect?: ReconnectCallback,
+  targetChanged = false,
+): Promise<void> {
   const controller = new AbortController();
-  const generation = ++listenerGeneration;
-
   activeDirectory = directory;
   eventCallback = callback;
   reconnectCallback = onReconnect ?? null;
-  isListening = true;
   streamAbortController = controller;
+  const unsubscribeTarget = onOpencodeServerTargetChange(() => {
+    if (controller.signal.aborted || !eventCallback) return;
+    const nextCallback = eventCallback;
+    const nextReconnect = reconnectCallback ?? undefined;
+    const nextDirectory = activeDirectory;
+    stopEventListening();
+    void listen(nextDirectory, nextCallback, nextReconnect, true).catch((error) => {
+      logger.error("[Events] Could not subscribe to the replacement server:", error);
+    });
+  });
+  controller.signal.addEventListener("abort", unsubscribeTarget, { once: true });
 
   try {
     let reconnectAttempt = 0;
     let useLegacyEventsOnce = false;
-    let streamDropped = false;
+    let streamDropped = targetChanged;
+    let consecutiveTimeouts = 0;
 
-    while (isListening && activeDirectory === directory && !controller.signal.aborted) {
+    while (!controller.signal.aborted) {
       let attemptAbort: ReturnType<typeof createAttemptAbortController> | null = null;
       try {
         let subscription: EventStreamSubscription;
         attemptAbort = createAttemptAbortController(controller.signal);
-        if (useLegacyEventsOnce) {
+        if (useLegacyEventsOnce && activeDirectory) {
           useLegacyEventsOnce = false;
-          subscription = await subscribeToLegacyEventStream(directory, attemptAbort.controller.signal);
+          activeSource = "legacy";
+          subscription = await subscribeToLegacyEventStream(activeDirectory, attemptAbort.controller.signal);
         } else {
+          activeSource = "global";
           try {
             subscription = await subscribeToGlobalEventStream(attemptAbort.controller.signal);
-            logger.debug(`Using global OpenCode event stream for ${directory}`);
+            logger.debug("Using global OpenCode event stream");
           } catch (error) {
-            if (controller.signal.aborted || !isListening || activeDirectory !== directory) {
-              throw error;
-            }
-
-            if (isExpectedOpencodeUnavailableError(error)) {
+            if (
+              controller.signal.aborted ||
+              opencodeServerVersion === "v2" ||
+              !activeDirectory ||
+              isExpectedOpencodeUnavailableError(error)
+            ) {
               throw error;
             }
 
             logger.warn(
-              `Global event stream unavailable for ${directory}, falling back to project event stream`,
+              `Global event stream unavailable, falling back to project event stream for ${activeDirectory}`,
               error,
             );
-            subscription = await subscribeToLegacyEventStream(directory, attemptAbort.controller.signal);
+            activeSource = "legacy";
+            subscription = await subscribeToLegacyEventStream(activeDirectory, attemptAbort.controller.signal);
           }
         }
 
         reconnectAttempt = 0;
         consecutiveTimeouts = 0;
-        eventStream = subscription.stream;
+        const { stream } = subscription;
         let usefulEventCount = 0;
         let connectedSeen = false;
 
         try {
-          while (isListening && activeDirectory === directory && !controller.signal.aborted) {
+          while (!controller.signal.aborted) {
             const readResult = await readStreamWithIdleTimeout(
-              eventStream,
+              stream,
               attemptAbort.controller.signal,
             );
 
@@ -314,7 +319,7 @@ export async function subscribeToEvents(
 
             if (readResult.type === "timeout") {
               attemptAbort.controller.abort();
-              const closeStream = eventStream.return?.(undefined);
+              const closeStream = stream.return?.(undefined);
               void closeStream?.catch(() => undefined);
               throw new Error(SSE_IDLE_TIMEOUT_ERROR);
             }
@@ -333,28 +338,34 @@ export async function subscribeToEvents(
             // This allows grammY to handle getUpdates between SSE events
             await new Promise<void>((resolve) => setImmediate(resolve));
 
-            const normalizedEvent = normalizeEvent(event, subscription.source, directory);
+            if (controller.signal.aborted) break;
+
+            const normalizedEvent = normalizeEvent(event, subscription.source, activeDirectory);
             if (!normalizedEvent) {
               continue;
             }
 
-            if (normalizedEvent.event.type !== "server.connected") {
-              usefulEventCount++;
-            } else if (connectedSeen) {
+            const eventType: string = normalizedEvent.event.type;
+            if (eventType === "server.connected" && connectedSeen) {
               // The SDK's SSE client reconnected on its own: the loop never saw the drop.
-              logger.info(`Event stream reconnected by the client for ${directory}`);
+              logger.info(`OpenCode ${subscription.source} event stream reconnected by the client`);
               streamDropped = true;
-            } else {
+            } else if (eventType === "server.connected") {
               connectedSeen = true;
+            } else if (eventType !== "server.heartbeat") {
+              usefulEventCount++;
             }
 
             if (streamDropped) {
               streamDropped = false;
               const reconnectSnapshot = reconnectCallback;
-              const reconnectInfo = getReconnectInfo(normalizedEvent.event);
+              const reconnectInfo = targetChanged
+                ? { serverRestarted: true }
+                : getReconnectInfo(normalizedEvent.event);
+              targetChanged = false;
               if (reconnectSnapshot) {
                 setImmediate(() => {
-                  if (streamAbortController !== controller || listenerGeneration !== generation) {
+                  if (controller.signal.aborted) {
                     return;
                   }
 
@@ -372,13 +383,7 @@ export async function subscribeToEvents(
               // and let grammY process incoming Telegram updates
               const callbackSnapshot = eventCallback;
               setImmediate(() => {
-                if (
-                  streamAbortController !== controller ||
-                  controller.signal.aborted ||
-                  !isListening ||
-                  activeDirectory !== directory ||
-                  listenerGeneration !== generation
-                ) {
+                if (controller.signal.aborted) {
                   return;
                 }
 
@@ -394,16 +399,17 @@ export async function subscribeToEvents(
           attemptAbort.cleanup();
         }
 
-        eventStream = null;
+        if (controller.signal.aborted) break;
 
-        if (!isListening || activeDirectory !== directory || controller.signal.aborted) {
-          break;
-        }
-
-        if (subscription.source === "global" && usefulEventCount === 0) {
+        if (
+          subscription.source === "global" &&
+          usefulEventCount === 0 &&
+          activeDirectory &&
+          opencodeServerVersion !== "v2"
+        ) {
           useLegacyEventsOnce = true;
           logger.warn(
-            `Global event stream ended without project events for ${directory}, falling back to project event stream`,
+            `Global event stream ended without events, falling back to project event stream for ${activeDirectory}`,
           );
           continue;
         }
@@ -422,9 +428,7 @@ export async function subscribeToEvents(
         }
       } catch (error) {
         attemptAbort?.cleanup();
-        eventStream = null;
-
-        if (controller.signal.aborted || !isListening || activeDirectory !== directory) {
+        if (controller.signal.aborted) {
           logger.info("Event listener aborted");
           return;
         }
@@ -474,35 +478,26 @@ export async function subscribeToEvents(
     } else {
       logger.error("Event stream error:", error);
     }
-    isListening = false;
-    activeDirectory = null;
-    streamAbortController = null;
     throw error;
   } finally {
+    unsubscribeTarget();
     if (streamAbortController === controller) {
-      if (isListening && activeDirectory === directory && !controller.signal.aborted) {
-        logger.warn(`Event stream ended for ${directory}, listener marked as disconnected`);
-      }
-
       streamAbortController = null;
-      eventStream = null;
       eventCallback = null;
       reconnectCallback = null;
-      isListening = false;
-      activeDirectory = null;
+      activeDirectory = undefined;
+      activeSource = undefined;
     }
   }
 }
 
 export function stopEventListening(): void {
-  listenerGeneration++;
   streamAbortController?.abort();
   streamAbortController = null;
-  isListening = false;
   eventCallback = null;
   reconnectCallback = null;
-  eventStream = null;
-  activeDirectory = null;
+  activeDirectory = undefined;
+  activeSource = undefined;
   logger.info("Event listener stopped");
 }
 

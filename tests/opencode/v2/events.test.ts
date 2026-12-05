@@ -87,6 +87,25 @@ describe("opencode/v2/events", () => {
     });
   });
 
+  it("identifies a live completion for background tracking even when the step start was missed", () => {
+    const translate = createV2EventTranslator();
+    const result = translate(event("session.step.ended", {
+      sessionID: SESSION,
+      assistantMessageID: MESSAGE,
+      finish: "stop",
+      cost: 0,
+      tokens: { input: 1, output: 4, reasoning: 0, cache: { read: 0, write: 0 } },
+    }));
+
+    expect(result.find((item) => item.payload.type === "message.updated")).toMatchObject({
+      directory: DIRECTORY,
+      backgroundOnly: true,
+      payload: {
+        properties: { info: { id: MESSAGE, sessionID: SESSION, time: { completed: 1000 } } },
+      },
+    });
+  });
+
   it("turns a streamed V2 reply into the V1 message and part events", () => {
     const translate = createV2EventTranslator();
 

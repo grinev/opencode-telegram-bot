@@ -2,11 +2,14 @@ import type { Event } from "@opencode-ai/sdk/v2";
 import { config } from "../../config.js";
 import type { AppContainer } from "../bootstrap/app-container.js";
 import type { EventEnvelope } from "../../opencode/events.js";
+import { getOpencodeServerTargetRevision } from "../../opencode/server-target.js";
 import { safeBackgroundTask } from "../../utils/safe-background-task.js";
 import { logger } from "../../utils/logger.js";
 import { markAttachedSessionBusy } from "./attach-service.js";
 import { reconcileBusyState } from "./busy-reconciliation-service.js";
 import { ingestSessionInfoForCache } from "./session-cache-service.js";
+import { getCurrentProject } from "../stores/settings-store.js";
+import { projectPathKey } from "./project-path-exclusions.js";
 import { updateSelectedSessionTitle } from "./session-service.js";
 import type { SessionInfo } from "../types/session.js";
 
@@ -22,10 +25,9 @@ export type EventRouterDeps = Pick<
 > & Partial<Pick<AppContainer, "manualCompaction" | "captureMinimalProgressEnd">>;
 
 export interface EventRouterOptions {
-  /** The directory the subscription was opened for. */
-  directory: string;
   deps: EventRouterDeps;
   isForegroundSession: (sessionId: string) => boolean;
+  isCurrent?: () => boolean;
   onLiveToolActivity?: (sessionId: string, callId: string) => void;
   onSelectedTitleChanged?: (previous: SessionInfo, title: string) => void;
 }
@@ -61,24 +63,26 @@ function shouldMarkAttachedBusyFromEvent(event: Event): boolean {
 }
 
 /**
- * Routes events of one subscription. Session identity always comes from the
- * event; events without one only do subscription-wide work.
+ * Routes the global stream. Session identity comes from the event, not the selected worktree.
  */
 export function createEventRouter({
-  directory,
   deps,
   isForegroundSession,
+  isCurrent = () => true,
   onLiveToolActivity,
   onSelectedTitleChanged,
 }: EventRouterOptions): (envelope: EventEnvelope) => void {
   const backgroundTails = new Map<string, Promise<void>>();
 
-  return ({ event }) => {
+  return ({ event, directory, backgroundOnly }) => {
     // The SDK event union does not list the heartbeat the server sends.
     if ((event as { type: string }).type === "server.heartbeat") {
-      // A heartbeat is a liveness signal of the subscription, so the check runs
-      // for the directory the subscription was opened with.
-      void reconcileBusyState(directory, deps);
+      const directories = new Set(
+        deps.foregroundSessionState.getBusySessions().map((session) => session.directory),
+      );
+      const attached = deps.attachManager.getSnapshot();
+      if (attached) directories.add(attached.directory);
+      for (const target of directories) void reconcileBusyState(target, deps);
       deps.manualCompaction?.reconcile(true);
     }
 
@@ -105,7 +109,12 @@ export function createEventRouter({
         if (previous) onSelectedTitleChanged?.(previous, info.title);
       }
 
-      if (info?.directory) {
+      const selectedDirectory = getCurrentProject()?.worktree;
+      if (
+        selectedDirectory &&
+        info?.directory &&
+        projectPathKey(info.directory) === projectPathKey(selectedDirectory)
+      ) {
         safeBackgroundTask({
           taskName: `session.cache.${event.type}`,
           task: () => ingestSessionInfoForCache(info),
@@ -122,10 +131,13 @@ export function createEventRouter({
     }
 
     if (config.bot.trackBackgroundSessions) {
+      const revision = getOpencodeServerTargetRevision();
       const foregroundSessionId = sessionId && isForegroundSession(sessionId) ? sessionId : null;
       const ignored = deps.manualCompaction?.isLegacyCompactionSummary(event) ?? false;
       const forward = (skip: boolean) => {
-        if (!skip) deps.backgroundSessionTracker.processEvent(event, foregroundSessionId);
+        if (!skip && isCurrent() && revision === getOpencodeServerTargetRevision()) {
+          deps.backgroundSessionTracker.processEvent(event, foregroundSessionId, directory);
+        }
       };
       const previous = sessionId ? backgroundTails.get(sessionId) : undefined;
       if (sessionId && (previous || typeof ignored !== "boolean")) {
@@ -144,6 +156,6 @@ export function createEventRouter({
       }
     }
 
-    deps.summaryAggregator.processEvent(event);
+    if (!backgroundOnly) deps.summaryAggregator.processEvent(event);
   };
 }

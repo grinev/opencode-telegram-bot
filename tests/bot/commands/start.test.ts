@@ -24,6 +24,7 @@ const mocked = vi.hoisted(() => ({
   keyboardUpdateModelMock: vi.fn(),
   keyboardUpdateContextMock: vi.fn(),
   keyboardClearContextMock: vi.fn(),
+  ensureEventSubscriptionMock: vi.fn(),
 }));
 
 vi.mock("../../../src/bot/commands/abort-command.js", () => ({
@@ -56,6 +57,7 @@ vi.mock("../../../src/app/services/variant-selection-service.js", () => ({
 
 function createDeps() {
   return createTestAppContainer({
+    ensureEventSubscription: mocked.ensureEventSubscriptionMock,
     sessionMetricsManager: {
       getContextLimit: mocked.pinnedGetContextLimitMock,
       refreshContextLimit: mocked.pinnedRefreshContextLimitMock,
@@ -126,6 +128,7 @@ describe("bot/commands/start-command", () => {
     expect(mocked.abortCurrentOperationMock).toHaveBeenCalledWith(ctx, deps, { notifyUser: false });
     expect(mocked.clearSessionMock).toHaveBeenCalledTimes(1);
     expect(mocked.clearProjectMock).toHaveBeenCalledTimes(1);
+    expect(mocked.ensureEventSubscriptionMock).toHaveBeenCalledExactlyOnceWith();
     expect(mocked.keyboardClearContextMock).toHaveBeenCalledTimes(1);
 
     expect(mocked.keyboardInitializeMock).toHaveBeenCalledWith(ctx.api, 100);

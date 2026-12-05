@@ -226,7 +226,9 @@ describe("manual compaction service", () => {
     selected.id = "different";
     mocked.inspect.mockResolvedValue({ data: "success" });
     service.onEvent(COMPACTED, SESSION.id);
-    await vi.waitFor(() => expect(notifySuccess).toHaveBeenCalledWith(SESSION));
+    await vi.waitFor(() => expect(notifySuccess).toHaveBeenCalledWith(
+      SESSION, expect.any(Function), expect.any(Function),
+    ));
     expect(outcome).not.toHaveBeenCalled();
   });
 
@@ -246,6 +248,27 @@ describe("manual compaction service", () => {
     expect(fallback).toHaveBeenCalledOnce();
     expect(outcome).not.toHaveBeenCalled();
     expect(notifySuccess).not.toHaveBeenCalled();
+  });
+
+  it("can show a settled detached success as a selected result before its notice sends", async () => {
+    const { service, attempt, selected, fallback, outcome, newOutcome, notifySuccess } =
+      newAttempt();
+    await service.start(attempt, MODEL);
+    service.detach(SESSION.id);
+    selected.id = "different";
+    mocked.inspect.mockResolvedValue({ data: "success" });
+    service.onEvent(COMPACTED, SESSION.id);
+    await vi.waitFor(() => expect(notifySuccess).toHaveBeenCalledOnce());
+    expect(service.isActive(SESSION.id)).toBe(false);
+
+    selected.id = SESSION.id;
+    service.select(SESSION.id);
+    const showSelectedResult = notifySuccess.mock.calls[0]?.[2] as () => void;
+    showSelectedResult();
+
+    await vi.waitFor(() => expect(newOutcome).toHaveBeenCalledExactlyOnceWith("success"));
+    expect(fallback).toHaveBeenCalledOnce();
+    expect(outcome).not.toHaveBeenCalled();
   });
 
   it("keeps pending compaction across reconnect, then shows unknown when its result is unverifiable", async () => {
