@@ -18,7 +18,7 @@ function miniMaxModelID(model: FavoriteModel): string | null {
 function miniMaxChoiceRank(model: FavoriteModel): number {
   const id = miniMaxModelID(model);
   if (id === null) {
-    return 2;
+    return 3;
   }
   const flashID =
     model.providerID === "opencode"
@@ -30,12 +30,19 @@ function miniMaxChoiceRank(model: FavoriteModel): number {
     model.providerID === "opencode" || model.providerID === "openrouter"
       ? "minimax-m3"
       : "MiniMax-M3";
-  return id === flashID ? 0 : id === m3ID ? 1 : 2;
+  if (id === flashID) return 0;
+  if (
+    (model.providerID === "minimax" || model.providerID === "minimax-cn") &&
+    id === "MiniMax-M4"
+  ) {
+    return 1;
+  }
+  return id === m3ID ? 2 : 3;
 }
 
 export function isOrdinaryMiniMaxChoice(model: FavoriteModel): boolean {
   const id = miniMaxModelID(model);
-  if (id === null || miniMaxChoiceRank(model) < 2) {
+  if (id === null || miniMaxChoiceRank(model) < 3) {
     return true;
   }
   // Match standard text families, not arbitrary custom names or media model IDs.

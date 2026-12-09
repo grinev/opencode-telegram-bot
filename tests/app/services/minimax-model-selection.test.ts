@@ -47,10 +47,16 @@ import { prepareHandedOverPrompt } from "../../../src/bot/handlers/prompt.js";
 import type { Context } from "grammy";
 
 const routes = [
-  ["minimax", "MiniMax-M3.1-Flash", "MiniMax-M3", "MiniMax-M2.7"],
-  ["minimax-cn", "MiniMax-M3.1-Flash", "MiniMax-M3", "MiniMax-M2.5"],
-  ["opencode", "minimax-m3.1-flash-free", "minimax-m3", "minimax-m2.5"],
-  ["openrouter", "minimax/minimax-m3.1-flash:free", "minimax/minimax-m3", "minimax/minimax-m2.7"],
+  ["minimax", "MiniMax-M3.1-Flash", "MiniMax-M3", "MiniMax-M2.7", "MiniMax-M4"],
+  ["minimax-cn", "MiniMax-M3.1-Flash", "MiniMax-M3", "MiniMax-M2.5", "MiniMax-M4"],
+  ["opencode", "minimax-m3.1-flash-free", "minimax-m3", "minimax-m2.5", undefined],
+  [
+    "openrouter",
+    "minimax/minimax-m3.1-flash:free",
+    "minimax/minimax-m3",
+    "minimax/minimax-m2.7",
+    undefined,
+  ],
 ] as const;
 
 const catalog: {
@@ -61,10 +67,12 @@ const catalog: {
   }>;
 } = {
   providers: [
-    ...routes.map(([id, flash, m3, legacy]) => ({
+    ...routes.map(([id, flash, m3, legacy, m4]) => ({
       id,
       name: id,
-      models: Object.fromEntries([legacy, m3, flash].map((modelID) => [modelID, { id: modelID }])),
+      models: Object.fromEntries(
+        [legacy, m3, flash, ...(m4 ? [m4] : [])].map((modelID) => [modelID, { id: modelID }]),
+      ),
     })),
     { id: "custom", name: "Custom", models: { "MiniMax-M2.7": { id: "MiniMax-M2.7" } } },
     { id: "test-provider", name: "Test", models: { "test-model": { id: "test-model" } } },
@@ -142,21 +150,19 @@ describe.each(["v1", "v2"] as const)(
     });
     it.each(routes)(
       "orders current %s choices while retaining legacy availability",
-      async (providerID, flash, m3, legacy) => {
+      async (providerID, flash, m3, legacy, m4) => {
+        const current = [flash, ...(m4 ? [m4] : []), m3].map((modelID) => ({
+          providerID,
+          modelID,
+        }));
         expect((await opencodeClient.config.providers()).error).toBeUndefined();
-        expect(await getProviderModels(providerID)).toEqual([
-          { providerID, modelID: flash },
-          { providerID, modelID: m3 },
-        ]);
+        expect(await getProviderModels(providerID)).toEqual(current);
         expect(
           (await searchModels(`${providerID}/`)).filter((model) => model.providerID === providerID),
-        ).toEqual([
-          { providerID, modelID: flash },
-          { providerID, modelID: m3 },
-        ]);
+        ).toEqual(current);
         expect(
           (await getProviders()).find((provider) => provider.id === providerID)?.modelCount,
-        ).toBe(2);
+        ).toBe(current.length);
         selectModel({ providerID, modelID: legacy, variant: "high" });
         expect(await getModelAvailability(providerID, legacy)).toBe("offered");
         expect(await reconcileStoredModelSelection()).toMatchObject({
@@ -217,10 +223,10 @@ describe.each(["v1", "v2"] as const)(
 
     it.each(routes)(
       "serializes picked and explicit %s IDs unchanged with files and variants",
-      async (providerID, flash, m3, legacy) => {
+      async (providerID, flash, m3, legacy, m4) => {
         const choices = await getProviderModels(providerID);
         expect(choices[0]?.modelID).toBe(flash);
-        for (const modelID of [flash, m3, legacy, "my-custom-model"]) {
+        for (const modelID of [flash, ...(m4 ? [m4] : []), m3, legacy, "my-custom-model"]) {
           selectModel({ providerID, modelID, variant: "high" });
           const selection = getStoredModel();
           const file = {
