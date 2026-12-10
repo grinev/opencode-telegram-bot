@@ -887,6 +887,44 @@ describe("bot/handlers/document", () => {
       expect(saveFileMock).not.toHaveBeenCalled();
       expect(processPromptMock).not.toHaveBeenCalled();
     });
+
+    it("rejects oversized PDF documents upfront before attempting download", async () => {
+      const { ctx, replyMock } = createDocumentContext({
+        document: {
+          file_id: "big-pdf-id",
+          file_unique_id: "big-pdf-unique",
+          file_name: "huge.pdf",
+          mime_type: "application/pdf",
+          file_size: MAX_FILE_SIZE_BYTES + 1,
+        },
+      });
+      const { deps, downloadMock, processPromptMock } = createDocumentDeps();
+
+      await handleDocumentMessage(ctx, deps);
+
+      expect(replyMock).toHaveBeenCalledWith(t("bot.file_too_large", { maxSizeMb: "20" }));
+      expect(downloadMock).not.toHaveBeenCalled();
+      expect(processPromptMock).not.toHaveBeenCalled();
+    });
+
+    it("surfaces file_too_large when Telegram rejects getFile as too big", async () => {
+      const { ctx, replyMock } = createDocumentContext({
+        document: {
+          file_id: "big-pdf-no-size",
+          file_unique_id: "big-pdf-no-size-unique",
+          file_name: "unknown-size.pdf",
+          mime_type: "application/pdf",
+        },
+      });
+      const { deps, processPromptMock } = createDocumentDeps({
+        downloadFile: vi.fn().mockRejectedValue(new Error("Bad Request: file is too big")),
+      });
+
+      await handleDocumentMessage(ctx, deps);
+
+      expect(replyMock).toHaveBeenCalledWith(t("bot.file_too_large", { maxSizeMb: "20" }));
+      expect(processPromptMock).not.toHaveBeenCalled();
+    });
   });
 
   describe("missing document", () => {
