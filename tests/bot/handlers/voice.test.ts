@@ -352,4 +352,60 @@ describe("bot/handlers/voice-handler", () => {
       "https://tg-proxy.example.com/file/bottest-telegram-token/voice/file_123.oga",
     );
   });
+
+  it("reads absolute file_path directly from disk for local Telegram Bot API (--local)", async () => {
+    const fs = await import("node:fs");
+    const os = await import("node:os");
+    const path = await import("node:path");
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "otb-local-voice-"));
+    const localFile = path.join(tmpDir, "file_42.oga");
+    const audioBytes = Buffer.from("OggS-test-payload");
+    fs.writeFileSync(localFile, audioBytes);
+
+    try {
+      const httpsGetMock = mockHttpsDownload();
+      const { handleVoiceMessage } = await loadVoiceModule();
+      const { ctx } = createVoiceContext();
+      const getFileMock = vi.fn().mockResolvedValue({
+        file_path: localFile,
+        file_size: audioBytes.length,
+      });
+      (ctx.api as unknown as { getFile: typeof getFileMock }).getFile = getFileMock;
+      const transcribeMock = vi.fn().mockResolvedValue({ text: "local voice transcript" });
+      const { deps, processPromptMock } = createVoiceDeps({
+        downloadTelegramFile: undefined,
+        transcribeAudio: transcribeMock,
+      });
+
+      await handleVoiceMessage(ctx, deps);
+
+      expect(httpsGetMock).not.toHaveBeenCalled();
+      expect(transcribeMock).toHaveBeenCalledWith(audioBytes, "file_42.ogg");
+      expect(processPromptMock).toHaveBeenCalledWith(ctx, "local voice transcript", deps, [], {
+        responseMode: "text_only",
+      });
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it("fails cleanly when local Bot API file_path exceeds size ceiling or is unreadable", async () => {
+    const httpsGetMock = mockHttpsDownload();
+    const { handleVoiceMessage } = await loadVoiceModule();
+    const { ctx, editMessageTextMock } = createVoiceContext();
+    const getFileMock = vi.fn().mockResolvedValue({
+      file_path: "/nonexistent/local-bot-api/voice/missing.oga",
+      file_size: 1024,
+    });
+    (ctx.api as unknown as { getFile: typeof getFileMock }).getFile = getFileMock;
+    const { deps, processPromptMock } = createVoiceDeps({
+      downloadTelegramFile: undefined,
+    });
+
+    await handleVoiceMessage(ctx, deps);
+
+    expect(httpsGetMock).not.toHaveBeenCalled();
+    expect(processPromptMock).not.toHaveBeenCalled();
+    expect(editMessageTextMock).toHaveBeenCalled();
+  });
 });
