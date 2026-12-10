@@ -520,6 +520,8 @@ export const id: I18nDictionary = {
   "pinned.files.item": "  {path}{diff}",
   "pinned.files.more": "  ... dan {count} lagi",
 
+  "tool.local_page.hint":
+    "🌐 Langkah ini memakai {url} — hanya bisa diakses di mesin yang menjalankan OpenCode. Jika agen tampak macet, buka halamannya di sana atau hentikan proses dengan /abort.",
   "tool.todo.overflow": "*({count} tugas lagi)*",
   "tool.file_header.write":
     "Tulis File/Path: {path}\n============================================================\n\n",

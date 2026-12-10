@@ -508,6 +508,8 @@ export const ar: I18nDictionary = {
   "pinned.files.item": "  {path}{diff}",
   "pinned.files.more": "  ... و{count} أخرى",
 
+  "tool.local_page.hint":
+    "🌐 تستخدم هذه الخطوة {url} — وهو متاح فقط على الجهاز الذي يعمل عليه OpenCode. إذا بدا أن الوكيل متوقف، افتح الصفحة هناك أو أوقف التشغيل بالأمر /abort.",
   "tool.todo.overflow": "*({count} مهام أخرى)*",
   "tool.file_header.write":
     "كتابة ملف/مسار: {path}\n============================================================\n\n",
