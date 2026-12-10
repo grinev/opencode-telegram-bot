@@ -496,6 +496,7 @@ export const ru: I18nDictionary = {
   "dashboard.button.no_session": "Нет сессии",
   "dashboard.button.unnamed_session": "Новая сессия",
   "dashboard.card.no_project": "Проект не выбран. Используйте /projects.",
+  "dashboard.todo.title": "📝 ЗАДАЧИ: {counts}",
   "dashboard.card.no_session": "Сессия не выбрана. Используйте /sessions или /new.",
   "dashboard.keyboard.restored": "Подключён к сессии «{title}»",
 
@@ -524,9 +525,9 @@ export const ru: I18nDictionary = {
   "subagent.status.running": "в работе",
   "subagent.status.completed": "завершен",
   "subagent.status.error": "ошибка",
-  "pinned.files.title": "Файлы ({count}):",
-  "pinned.files.item": "  {path}{diff}",
-  "pinned.files.more": "  ... и еще {count}",
+  "pinned.files.title": "📄 Файлы: {count}{diff}",
+  "pinned.files.item": "{path}{diff}",
+  "pinned.files.more": "... и еще {count}",
 
   "tool.todo.overflow": "*(ещё {count} задач)*",
   "tool.file_header.write":

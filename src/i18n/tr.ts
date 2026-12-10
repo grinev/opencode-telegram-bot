@@ -488,6 +488,7 @@ export const tr: I18nDictionary = {
   "dashboard.button.no_session": "Oturum yok",
   "dashboard.button.unnamed_session": "Yeni oturum",
   "dashboard.card.no_project": "Proje seçilmedi. /projects komutunu kullanın.",
+  "dashboard.todo.title": "📝 YAPILACAKLAR: {counts}",
   "dashboard.card.no_session": "Oturum seçilmedi. /sessions veya /new komutunu kullanın.",
   "dashboard.keyboard.restored": "“{title}” oturumuna bağlanıldı",
 
@@ -516,9 +517,9 @@ export const tr: I18nDictionary = {
   "subagent.status.running": "çalışıyor",
   "subagent.status.completed": "tamamlandı",
   "subagent.status.error": "hata",
-  "pinned.files.title": "Dosyalar ({count}):",
-  "pinned.files.item": "  {path}{diff}",
-  "pinned.files.more": "  ... ve {count} tane daha",
+  "pinned.files.title": "📄 Dosyalar: {count}{diff}",
+  "pinned.files.item": "{path}{diff}",
+  "pinned.files.more": "... ve {count} tane daha",
 
   "tool.todo.overflow": "*({count} görev daha)*",
   "tool.file_header.write":

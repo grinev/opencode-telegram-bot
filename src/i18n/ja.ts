@@ -511,6 +511,7 @@ export const ja: I18nDictionary = {
   "dashboard.button.no_session": "セッションなし",
   "dashboard.button.unnamed_session": "新しいセッション",
   "dashboard.card.no_project": "プロジェクトが選択されていません。/projects を使ってください。",
+  "dashboard.todo.title": "📝 やること: {counts}",
   "dashboard.card.no_session": "セッションが選択されていません。/sessions または /new を使ってください。",
   "dashboard.keyboard.restored": "セッション「{title}」に接続しました",
 
@@ -587,9 +588,9 @@ export const ja: I18nDictionary = {
   "subagent.status.running": "実行中",
   "subagent.status.completed": "完了",
   "subagent.status.error": "エラー",
-  "pinned.files.title": "ファイル（{count}）：",
-  "pinned.files.item": "  {path}{diff}",
-  "pinned.files.more": "  ... ほか{count}件",
+  "pinned.files.title": "📄 ファイル: {count}{diff}",
+  "pinned.files.item": "{path}{diff}",
+  "pinned.files.more": "... ほか{count}件",
 
   "tool.todo.overflow": "*（ほか{count}件のタスク）*",
   "tool.file_header.write":

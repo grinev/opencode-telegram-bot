@@ -494,6 +494,7 @@ export const en = {
   "dashboard.button.no_session": "No session",
   "dashboard.button.unnamed_session": "New session",
   "dashboard.card.no_project": "Project not selected. Use /projects.",
+  "dashboard.todo.title": "📝 TODO: {counts}",
   "dashboard.card.no_session": "Session not selected. Use /sessions or /new.",
   "dashboard.keyboard.restored": "Connected to session “{title}”",
 
@@ -570,9 +571,9 @@ export const en = {
   "subagent.status.running": "running",
   "subagent.status.completed": "completed",
   "subagent.status.error": "error",
-  "pinned.files.title": "Files ({count}):",
-  "pinned.files.item": "  {path}{diff}",
-  "pinned.files.more": "  ... and {count} more",
+  "pinned.files.title": "📄 Files: {count}{diff}",
+  "pinned.files.item": "{path}{diff}",
+  "pinned.files.more": "... and {count} more",
 
   "tool.todo.overflow": "*({count} more tasks)*",
   "tool.file_header.write":

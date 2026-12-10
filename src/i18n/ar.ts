@@ -476,6 +476,7 @@ export const ar: I18nDictionary = {
   "dashboard.button.no_session": "لا توجد جلسة",
   "dashboard.button.unnamed_session": "جلسة جديدة",
   "dashboard.card.no_project": "لم يتم اختيار مشروع. استخدم /projects.",
+  "dashboard.todo.title": "📝 المهام: {counts}",
   "dashboard.card.no_session": "لم يتم اختيار جلسة. استخدم /sessions أو /new.",
   "dashboard.keyboard.restored": "تم الاتصال بالجلسة «{title}»",
 
@@ -504,9 +505,9 @@ export const ar: I18nDictionary = {
   "subagent.status.running": "قيد التشغيل",
   "subagent.status.completed": "مكتملة",
   "subagent.status.error": "خطأ",
-  "pinned.files.title": "الملفات ({count}):",
-  "pinned.files.item": "  {path}{diff}",
-  "pinned.files.more": "  ... و{count} أخرى",
+  "pinned.files.title": "📄 الملفات: {count}{diff}",
+  "pinned.files.item": "{path}{diff}",
+  "pinned.files.more": "... و{count} أخرى",
 
   "tool.todo.overflow": "*({count} مهام أخرى)*",
   "tool.file_header.write":

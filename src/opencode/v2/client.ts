@@ -123,10 +123,62 @@ interface CommandParams {
 const HEARTBEAT_INTERVAL_MS = 10_000;
 const MESSAGE_PAGE_SIZE = 200;
 const MAX_MESSAGE_PAGES = 50;
+const TODO_MESSAGE_PAGE_SIZE = 50;
+const MAX_TODO_MESSAGE_PAGES = 4;
 const SESSION_PAGE_SIZE = 100;
 const COMPLETION_POLL_INTERVAL_MS = 250;
 const COMPLETION_POLL_ATTEMPTS = 40;
 const SERVER_IDENTITY_TIMEOUT_MS = 2_000;
+
+type SessionTodoItem = { content: string; status: string; priority: string; id: string };
+
+function isSessionTodoItem(
+  value: unknown,
+): value is { content: string; status: string; priority?: unknown; id?: unknown } {
+  if (typeof value !== "object" || value === null) {
+    return false;
+  }
+
+  const todo = value as Record<string, unknown>;
+  return typeof todo.content === "string" && typeof todo.status === "string";
+}
+
+function toSessionTodoItems(value: unknown): SessionTodoItem[] | undefined {
+  if (value === undefined) {
+    return undefined;
+  }
+  if (!Array.isArray(value)) {
+    return [];
+  }
+
+  return value.filter(isSessionTodoItem).map((todo) => ({
+    content: todo.content,
+    status: todo.status,
+    priority: typeof todo.priority === "string" ? todo.priority : "",
+    id: typeof todo.id === "string" ? todo.id : "",
+  }));
+}
+
+function readTodoItemsFromMessage(message: V1MessageWithParts): SessionTodoItem[] | undefined {
+  for (let index = message.parts.length - 1; index >= 0; index--) {
+    const part = message.parts[index];
+    if (!part || part.type !== "tool" || part.tool !== "todowrite") {
+      continue;
+    }
+
+    const state = part.state;
+    const finished = state.status === "completed" || state.status === "error";
+    const input = "input" in state ? state.input : undefined;
+    const metadata = "metadata" in state ? state.metadata : undefined;
+    const source = finished ? metadata?.todos : (input?.todos ?? metadata?.todos);
+    const todos = toSessionTodoItems(source);
+    if (todos !== undefined) {
+      return todos;
+    }
+  }
+
+  return undefined;
+}
 
 function isNotFound(error: Error): boolean {
   // Declared answers are named after their tag (SessionNotFoundError, ...); an undeclared
@@ -658,6 +710,42 @@ export function createV2OpencodeClient(options: V2ClientOptions): OpencodeClient
         }),
       messages: (params: { sessionID: string; limit?: number }) =>
         run(() => sessionMessages(params.sessionID, params.limit)),
+      todo: (
+        params: { sessionID: string; directory?: string },
+        options?: { signal?: AbortSignal },
+      ) =>
+        run(async () => {
+          let cursor: string | undefined;
+          for (let pageIndex = 0; pageIndex < MAX_TODO_MESSAGE_PAGES; pageIndex++) {
+            const request: Parameters<OpenCodeClient["message"]["list"]>[0] = {
+              sessionID: params.sessionID,
+              type: "assistant",
+              limit: TODO_MESSAGE_PAGE_SIZE,
+              ...location(params.directory),
+              ...(cursor ? { cursor } : { order: "desc" }),
+            };
+            const page = options?.signal
+              ? await client.message.list(request, { signal: options.signal })
+              : await client.message.list(request);
+            for (const message of page.data) {
+              const mapped = toV1Message(message, params.sessionID, params.directory ?? "");
+              if (!mapped) {
+                continue;
+              }
+              const todos = readTodoItemsFromMessage(mapped);
+              if (todos !== undefined) {
+                return todos;
+              }
+            }
+
+            const next = page.cursor?.next;
+            if (!next) {
+              break;
+            }
+            cursor = next;
+          }
+          return [];
+        }),
       message: (params: { sessionID: string; messageID: string }) =>
         run(async () => {
           const [session, message] = await Promise.all([
