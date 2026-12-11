@@ -9,12 +9,14 @@ import {
   getSendDiffFileAttachments,
   getShowAssistantRunFooter,
   getShowBackgroundSessionNotifications,
+  getShowConnectionNotices,
   getShowThinkingContent,
   getTtsMode,
   setDeleteCompactProgressOnFinish,
   setOutputMode,
   setPromptQueueMode,
   setShowBackgroundSessionNotifications,
+  setShowConnectionNotices,
   setResponseStreamingMode,
   setSendDiffFileAttachments,
   setShowAssistantRunFooter,
@@ -34,6 +36,7 @@ import {
   SETTINGS_BACKGROUND_NOTIFICATIONS_CALLBACK,
   SETTINGS_CALLBACK_PREFIX,
   SETTINGS_COMPACT_OUTPUT_CALLBACK,
+  SETTINGS_CONNECTION_NOTICES_CALLBACK,
   SETTINGS_DELETE_PROGRESS_ON_FINISH_CALLBACK,
   SETTINGS_DIFF_FILES_CALLBACK,
   SETTINGS_PROMPT_QUEUE_CALLBACK,
@@ -176,6 +179,16 @@ export async function handleSettingsCallback(
 
     if (callbackData === SETTINGS_BACKGROUND_NOTIFICATIONS_CALLBACK) {
       setShowBackgroundSessionNotifications(!getShowBackgroundSessionNotifications());
+      const { text, keyboard } = buildSettingsMenuView();
+      await ctx.answerCallbackQuery({ text: t("settings.saved") });
+      await ctx.editMessageText(text, {
+        reply_markup: appendInlineMenuCancelButton(keyboard, "settings"),
+      });
+      return true;
+    }
+
+    if (callbackData === SETTINGS_CONNECTION_NOTICES_CALLBACK) {
+      setShowConnectionNotices(!getShowConnectionNotices());
       const { text, keyboard } = buildSettingsMenuView();
       await ctx.answerCallbackQuery({ text: t("settings.saved") });
       await ctx.editMessageText(text, {

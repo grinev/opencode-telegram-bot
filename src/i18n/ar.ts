@@ -193,6 +193,7 @@ export const ar: I18nDictionary = {
   "settings.assistant_footer.label": "تذييل الرد",
   "assistant.footer.interrupted": "interrupted",
   "settings.background_notifications.label": "إشعارات من جلسات أخرى",
+  "settings.connection_notices.label": "إشعارات البدء والاتصال",
   "settings.tts.label": "الردود الصوتية",
   "settings.prompt_queue.label": "قائمة انتظار الرسائل",
   "settings.value.on": "مفعّل",

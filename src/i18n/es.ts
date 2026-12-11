@@ -201,6 +201,7 @@ export const es: I18nDictionary = {
   "settings.assistant_footer.label": "Pie de respuesta",
   "assistant.footer.interrupted": "interrupted",
   "settings.background_notifications.label": "Notificaciones de otras sesiones",
+  "settings.connection_notices.label": "Avisos de inicio y conexión",
   "settings.tts.label": "Respuestas de audio",
   "settings.prompt_queue.label": "Cola de mensajes",
   "settings.value.on": "Activado",

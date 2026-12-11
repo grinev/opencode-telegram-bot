@@ -335,6 +335,7 @@ Runtime preferences are changed from `/settings` and stored in `settings.json`:
 - Thinking content display: available only in Full
 - Assistant run footer display
 - Notifications from other sessions: on by default, across projects and worktrees. Only confirmed root sessions send background notices about replies, questions and permissions. Detached manual compaction can still report success for a child session. Off silences these notices without stopping tracking; pending questions and permissions stay answerable from a TUI or Desktop.
+- Startup and connection notices: on by default. Turn off to stop the "🟢 Bot started" and "🔌 Connected/reconnected" messages after a restart or reconnect.
 - Diff file attachments: available only in Full; files in the assistant reply are unaffected
 - Response streaming mode: `edit` (default), `draft (experimental)`, or `off`. With `off`, each completed assistant reply is sent in full as soon as it is ready, without a preview and without waiting for the turn to end. Thinking, progress and interactive prompts are unaffected. A mode change applies to the next reply.
 - Audio replies: `off`, `all`, or `auto` when TTS is configured

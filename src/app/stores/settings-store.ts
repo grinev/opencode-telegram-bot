@@ -270,6 +270,15 @@ export function setShowBackgroundSessionNotifications(enabled: boolean): void {
   void writeSettingsFile(currentSettings);
 }
 
+export function getShowConnectionNotices(): boolean {
+  return currentSettings.showConnectionNotices ?? true;
+}
+
+export function setShowConnectionNotices(enabled: boolean): void {
+  currentSettings.showConnectionNotices = enabled;
+  void writeSettingsFile(currentSettings);
+}
+
 export type { OutputMode, PromptQueueMode, ResponseStreamingMode };
 
 export function getResponseStreamingMode(): ResponseStreamingMode {
@@ -428,6 +437,7 @@ function applyInitialSettingsPreset(preset: Record<string, unknown>): void {
     "showAssistantRunFooter",
     "pinnedDashboardEnabled",
     "showBackgroundSessionNotifications",
+    "showConnectionNotices",
     "responseStreamingMode",
     "sendDiffFileAttachments",
     "promptQueueEnabled",
@@ -489,6 +499,10 @@ function applyInitialSettingsPreset(preset: Record<string, unknown>): void {
         case "showBackgroundSessionNotifications":
           if (currentSettings.showBackgroundSessionNotifications === undefined)
             currentSettings.showBackgroundSessionNotifications = value;
+          break;
+        case "showConnectionNotices":
+          if (currentSettings.showConnectionNotices === undefined)
+            currentSettings.showConnectionNotices = value;
           break;
         case "sendDiffFileAttachments":
           if (currentSettings.sendDiffFileAttachments === undefined)
