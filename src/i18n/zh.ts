@@ -180,6 +180,7 @@ export const zh: I18nDictionary = {
   "settings.assistant_footer.label": "回复页脚",
   "assistant.footer.interrupted": "interrupted",
   "settings.background_notifications.label": "其他会话的通知",
+  "settings.connection_notices.label": "启动和连接通知",
   "settings.tts.label": "语音回复",
   "settings.prompt_queue.label": "消息队列",
   "settings.value.on": "开启",

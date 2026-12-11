@@ -185,6 +185,7 @@ export const en = {
   "settings.assistant_footer.label": "Assistant footer",
   "assistant.footer.interrupted": "interrupted",
   "settings.background_notifications.label": "Notifications from other sessions",
+  "settings.connection_notices.label": "Startup and connection notices",
   "settings.tts.label": "Audio replies",
   "settings.prompt_queue.label": "Message queue",
   "settings.value.on": "On",

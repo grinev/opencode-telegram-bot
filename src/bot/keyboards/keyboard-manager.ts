@@ -4,6 +4,7 @@ import { getQueuedPromptButtonLabels } from "./queued-prompt-button.js";
 import { getStoredAgent } from "../../app/services/agent-selection-service.js";
 import { getStoredModel } from "../../app/services/model-selection-service.js";
 import { formatVariantForButton } from "../../app/services/variant-selection-service.js";
+import { getShowConnectionNotices } from "../../app/stores/settings-store.js";
 import type { ModelInfo } from "../../app/types/model.js";
 import { logger } from "../../utils/logger.js";
 import type { ContextInfo, KeyboardState } from "./keyboard-types.js";
@@ -185,7 +186,7 @@ export class KeyboardManager {
   }
 
   public observesOpenCodeConnection(): boolean {
-    return this.startupNotice.kind !== "idle";
+    return getShowConnectionNotices() && this.startupNotice.kind !== "idle";
   }
 
   public sendStartupUpdate(
@@ -193,6 +194,10 @@ export class KeyboardManager {
     status: OpenCodeConnectionStatus,
     isAttached: (session: SessionInfo) => boolean,
   ): Promise<void> {
+    if (!getShowConnectionNotices()) {
+      this.startupNotice = { kind: "idle" };
+      return Promise.resolve();
+    }
     this.observeOpenCodeStatus(status, true);
     this.startupNotice = { kind: "pending", isAttached };
     this.cancelDashboardTitleUpdate();
@@ -204,7 +209,8 @@ export class KeyboardManager {
     status: OpenCodeConnectionStatus,
     silent: boolean,
   ): Promise<void> {
-    if (!status.connection || !this.observesOpenCodeConnection()) return Promise.resolve();
+    if (!getShowConnectionNotices() || !status.connection || !this.observesOpenCodeConnection())
+      return Promise.resolve();
     this.observeOpenCodeStatus(status, silent);
     return this.flushConnectionNotices(chatId);
   }
@@ -228,6 +234,7 @@ export class KeyboardManager {
   }
 
   public flushConnectionNotices(chatId: number): Promise<void> {
+    if (!getShowConnectionNotices()) return Promise.resolve();
     if (!this.hasConnectionNoticeToFlush()) return Promise.resolve();
     return this.enqueueKeyboardTask(chatId, async (api, targetChatId) => {
       const observed = this.observedOpenCodeStatus;

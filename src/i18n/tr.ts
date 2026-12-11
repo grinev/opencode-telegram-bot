@@ -194,6 +194,7 @@ export const tr: I18nDictionary = {
   "settings.assistant_footer.label": "Asistan alt bilgisi",
   "assistant.footer.interrupted": "interrupted",
   "settings.background_notifications.label": "Diğer oturumlardan bildirimler",
+  "settings.connection_notices.label": "Başlatma ve bağlantı bildirimleri",
   "settings.tts.label": "Sesli yanıtlar",
   "settings.prompt_queue.label": "Mesaj kuyruğu",
   "settings.value.on": "Açık",

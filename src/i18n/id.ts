@@ -200,6 +200,7 @@ export const id: I18nDictionary = {
   "settings.assistant_footer.label": "Tampilkan footer asisten",
   "assistant.footer.interrupted": "interrupted",
   "settings.background_notifications.label": "Notifikasi dari sesi lain",
+  "settings.connection_notices.label": "Notifikasi mulai dan koneksi",
   "settings.tts.label": "Balasan audio",
   "settings.prompt_queue.label": "Antrean pesan",
   "settings.value.on": "Aktif",

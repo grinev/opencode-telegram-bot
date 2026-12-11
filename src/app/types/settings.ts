@@ -49,6 +49,7 @@ export interface Settings {
   showThinkingContent?: boolean | undefined;
   showAssistantRunFooter?: boolean | undefined;
   showBackgroundSessionNotifications?: boolean | undefined;
+  showConnectionNotices?: boolean | undefined;
   responseStreamingMode?: ResponseStreamingMode | undefined;
   sendDiffFileAttachments?: boolean | undefined;
   promptQueueEnabled?: boolean | undefined;

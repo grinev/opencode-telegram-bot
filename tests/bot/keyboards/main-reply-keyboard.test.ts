@@ -15,6 +15,7 @@ vi.mock("../../../src/app/stores/settings-store.js", () => ({
   getCurrentSession: selection.session,
   getCurrentAgent: () => "build",
   getCurrentModel: () => ({ providerID: "p", modelID: "m" }),
+  getShowConnectionNotices: () => true,
 }));
 
 beforeEach(() => vi.resetAllMocks());
