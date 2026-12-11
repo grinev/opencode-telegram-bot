@@ -7,6 +7,7 @@ import {
   isReplyKeyboardButtonText,
   MODEL_BUTTON_TEXT_PATTERN,
   QUEUED_PROMPT_BUTTON_TEXT_PATTERN,
+  SESSION_SUMMARY_BUTTON_TEXT_PATTERN,
   VARIANT_BUTTON_TEXT_PATTERN,
 } from "../../src/bot/message-patterns.js";
 import { formatQueuedPromptButtonLabel } from "../../src/bot/keyboards/queued-prompt-button.js";
@@ -92,6 +93,10 @@ describe("bot/message-patterns", () => {
     expect(isReplyKeyboardButtonText(getButtonText(defined(keyboard.keyboard[1]?.[1])))).toBe(true);
     expect(isReplyKeyboardButtonText(getButtonText(defined(keyboard.keyboard[2]?.[0])))).toBe(true);
     expect(isReplyKeyboardButtonText(getButtonText(defined(keyboard.keyboard[2]?.[1])))).toBe(true);
+    expect(isReplyKeyboardButtonText(getButtonText(defined(keyboard.keyboard[3]?.[0])))).toBe(true);
+    expect(getButtonText(defined(keyboard.keyboard[3]?.[0]))).toMatch(
+      SESSION_SUMMARY_BUTTON_TEXT_PATTERN,
+    );
     expect(isReplyKeyboardButtonText(formatQueuedPromptButtonLabel(1, "queued"))).toBe(true);
     expect(isReplyKeyboardButtonText("Create a migration plan")).toBe(false);
   });

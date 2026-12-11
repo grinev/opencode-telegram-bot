@@ -21,6 +21,7 @@ export type EventRouterDeps = Pick<
   | "foregroundSessionState"
   | "goalService"
   | "scheduledTaskRuntime"
+  | "sessionCounts"
   | "summaryAggregator"
 > & Partial<Pick<AppContainer, "manualCompaction" | "captureMinimalProgressEnd">>;
 
@@ -30,6 +31,7 @@ export interface EventRouterOptions {
   isCurrent?: () => boolean;
   onLiveToolActivity?: (sessionId: string, callId: string) => void;
   onSelectedTitleChanged?: (previous: SessionInfo, title: string) => void;
+  onSessionCountsChanged?: () => void;
 }
 
 /** The session an event belongs to, read from the event itself. */
@@ -71,10 +73,15 @@ export function createEventRouter({
   isCurrent = () => true,
   onLiveToolActivity,
   onSelectedTitleChanged,
+  onSessionCountsChanged,
 }: EventRouterOptions): (envelope: EventEnvelope) => void {
   const backgroundTails = new Map<string, Promise<void>>();
 
   return ({ event, directory, backgroundOnly }) => {
+    if (deps.sessionCounts?.applyEvent(event)) {
+      onSessionCountsChanged?.();
+    }
+
     // The SDK event union does not list the heartbeat the server sends.
     if ((event as { type: string }).type === "server.heartbeat") {
       const directories = new Set(

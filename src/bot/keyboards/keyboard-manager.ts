@@ -12,6 +12,7 @@ import type { GoalManager } from "../../app/managers/goal-manager.js";
 import { getGoalButtonLabels } from "./goal-button.js";
 import { getDashboardSelection } from "./dashboard-button.js";
 import type { SessionInfo } from "../../app/types/session.js";
+import type { SessionStatusCounts } from "../../app/managers/session-counts-manager.js";
 import {
   getTelegramRetryAfterMs,
   isUnsentTelegramNetworkError,
@@ -61,6 +62,7 @@ export class KeyboardManager {
   private startupNotice: StartupNotice = { kind: "idle" };
   private observedOpenCodeStatus: (OpenCodeConnectionStatus & { silent: boolean }) | null = null;
   private lastOpenCodeConnection: OpenCodeConnection | null = null;
+  private sessionCounts: SessionStatusCounts | null = null;
 
   /**
    * Initialize the keyboard manager with Telegram API and chat ID
@@ -158,6 +160,11 @@ export class KeyboardManager {
     return this.state?.contextInfo ?? null;
   }
 
+  /** Store the latest status counts; the next keyboard build renders them. */
+  public updateSessionCounts(counts: SessionStatusCounts | null): void {
+    this.sessionCounts = counts ? { ...counts } : null;
+  }
+
   /**
    * Build keyboard with current state
    */
@@ -174,6 +181,7 @@ export class KeyboardManager {
       this.state.variantName,
       getQueuedPromptButtonLabels(),
       this.getGoalLabels(),
+      this.sessionCounts,
     );
   }
 

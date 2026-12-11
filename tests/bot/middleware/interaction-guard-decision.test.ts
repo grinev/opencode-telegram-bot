@@ -254,6 +254,41 @@ describe("interaction guard", () => {
     expect(decision.state?.kind).toBe("question");
   });
 
+  it("allows the status summary button and /recent while a session is busy", () => {
+    deps.foregroundSessionState.markBusy("session", "/repo");
+
+    const panel = resolveInteractionGuardDecision(createContext({ text: "🗂 ⏳1 ○2" }), deps);
+    const command = resolveInteractionGuardDecision(createContext({ text: "/recent" }), deps);
+    const callback = resolveInteractionGuardDecision(
+      createContext({ callbackData: "recent:0" }),
+      deps,
+    );
+
+    expect(panel.allow).toBe(true);
+    expect(command.allow).toBe(true);
+    expect(callback.allow).toBe(true);
+  });
+
+  it("does not replace a permission prompt with the status summary", () => {
+    deps.foregroundSessionState.markBusy("session", "/repo");
+    startInteractionForTest(deps.interactionManager, {
+      kind: "permission",
+      expectedInput: "callback",
+    });
+
+    const panel = resolveInteractionGuardDecision(createContext({ text: "🗂 ⏳1" }), deps);
+    const command = resolveInteractionGuardDecision(createContext({ text: "/recent" }), deps);
+    const callback = resolveInteractionGuardDecision(
+      createContext({ callbackData: "recent:0" }),
+      deps,
+    );
+
+    expect(panel.allow).toBe(false);
+    expect(command.allow).toBe(false);
+    expect(callback.allow).toBe(false);
+    expect(deps.interactionManager.getSnapshot()?.kind).toBe("permission");
+  });
+
   it("allows rename cancel callback when rename expects text", () => {
     startInteractionForTest(deps.interactionManager, {
       kind: "rename",

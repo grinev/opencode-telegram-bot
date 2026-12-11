@@ -9,6 +9,7 @@ import {
   type InlineMenuKind,
 } from "../menus/inline-menu.js";
 import { logger } from "../../utils/logger.js";
+import { recentPickerHold } from "../services/recent-picker-hold.js";
 import { cancelMenu } from "./feedback.js";
 
 export async function handleInlineMenuCancel(
@@ -40,6 +41,9 @@ export async function handleInlineMenuCancel(
     return true;
   }
 
+  if (menuKind === "recent") {
+    recentPickerHold.release("cancelled");
+  }
   clearActiveInlineMenu(`inline_menu_cancel:${menuKind}`, deps);
 
   await cancelMenu(ctx);
