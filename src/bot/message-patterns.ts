@@ -1,6 +1,7 @@
 import { GOAL_BUTTON_TEXT_PATTERN } from "./keyboards/goal-button.js";
+import { SESSION_SUMMARY_BUTTON_TEXT_PATTERN } from "./keyboards/session-summary-button.js";
 
-export { GOAL_BUTTON_TEXT_PATTERN };
+export { GOAL_BUTTON_TEXT_PATTERN, SESSION_SUMMARY_BUTTON_TEXT_PATTERN };
 
 export const AGENT_MODE_BUTTON_TEXT_PATTERN = /^(📋|🛠️|💬|🔍|📝|📄|📦|🤖)\s.+\s(?:Mode|Agent)$/;
 
@@ -24,6 +25,7 @@ const REPLY_KEYBOARD_BUTTON_TEXT_PATTERNS = [
   CONTEXT_BUTTON_TEXT_PATTERN,
   QUEUED_PROMPT_BUTTON_TEXT_PATTERN,
   GOAL_BUTTON_TEXT_PATTERN,
+  SESSION_SUMMARY_BUTTON_TEXT_PATTERN,
 ];
 
 /**

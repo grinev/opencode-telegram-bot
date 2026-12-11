@@ -22,6 +22,7 @@ import { QuestionManager } from "../managers/question-manager.js";
 import { RenameManager } from "../managers/rename-manager.js";
 import { TaskCreationManager } from "../managers/scheduled-task-creation-manager.js";
 import { SummaryAggregator } from "../managers/summary-aggregation-manager.js";
+import { SessionCountsManager } from "../managers/session-counts-manager.js";
 import { GoalService } from "../services/goal-service.js";
 import { HealthServer } from "../services/health-server-service.js";
 import { ManualCompactionService } from "../services/manual-compaction-service.js";
@@ -57,6 +58,7 @@ export interface AppContainer {
   readonly questionManager: QuestionManager;
   readonly renameManager: RenameManager;
   readonly scheduledTaskRuntime: ScheduledTaskRuntime;
+  readonly sessionCounts: SessionCountsManager;
   readonly summaryAggregator: SummaryAggregator;
   readonly taskCreationManager: TaskCreationManager;
 
@@ -102,6 +104,7 @@ export function createAppContainer(): AppContainer {
   const goalService = new GoalService(goalManager);
   const interactionManager = new InteractionManager();
   const opencodeReadyLifecycle = new OpencodeReadyLifecycle();
+  const sessionCounts = new SessionCountsManager();
   const summaryAggregator = new SummaryAggregator();
 
   let heartbeatTimer: ReturnType<typeof setInterval> | null = null;
@@ -139,6 +142,7 @@ export function createAppContainer(): AppContainer {
     questionManager: new QuestionManager(interactionManager),
     renameManager: new RenameManager(interactionManager),
     scheduledTaskRuntime: new ScheduledTaskRuntime(foregroundSessionState),
+    sessionCounts,
     summaryAggregator,
     taskCreationManager: new TaskCreationManager(interactionManager),
 

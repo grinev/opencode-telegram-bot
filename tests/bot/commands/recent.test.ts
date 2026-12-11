@@ -6,14 +6,21 @@ import { handleRecentSelect } from "../../../src/bot/callbacks/recent-callback-h
 import { startInteractionForTest } from "../../helpers/interaction.js";
 
 const mocked = vi.hoisted(() => ({
-  rows: vi.fn(), get: vi.fn(), switch: vi.fn(), select: vi.fn(),
+  rows: vi.fn(), get: vi.fn(), switch: vi.fn(), select: vi.fn(), detach: vi.fn(),
   currentProject: null as { worktree: string } | null,
+  currentSession: null as { id: string; title: string; directory: string } | null,
 }));
 vi.mock("../../../src/app/services/recent-sessions-service.js", () => ({ loadRecentSessions: mocked.rows }));
 vi.mock("../../../src/opencode/client.js", () => ({ opencodeClient: { session: { get: mocked.get } } }));
 vi.mock("../../../src/app/services/project-switch-service.js", () => ({ switchToProject: mocked.switch }));
-vi.mock("../../../src/app/stores/settings-store.js", () => ({ getCurrentProject: () => mocked.currentProject }));
+vi.mock("../../../src/app/stores/settings-store.js", () => ({
+  getCurrentProject: () => mocked.currentProject,
+  getCurrentSession: () => mocked.currentSession,
+}));
 vi.mock("../../../src/bot/callbacks/session-callback-handler.js", () => ({ selectSessionById: mocked.select }));
+vi.mock("../../../src/bot/handlers/session-switch.js", () => ({
+  detachForSessionSwitch: mocked.detach,
+}));
 
 function context(data?: string): Context {
   return {
@@ -28,8 +35,9 @@ function context(data?: string): Context {
 describe("/recent and picker", () => {
   beforeEach(() => {
     mocked.rows.mockReset(); mocked.get.mockReset();
-    mocked.switch.mockReset(); mocked.select.mockReset();
+    mocked.switch.mockReset(); mocked.select.mockReset(); mocked.detach.mockReset();
     mocked.currentProject = null;
+    mocked.currentSession = null;
   });
 
   it("opens the picker without a project and handles the empty list", async () => {
@@ -56,6 +64,37 @@ describe("/recent and picker", () => {
     expect(await handleRecentSelect(ctx, { ...deps, bot: {} } as never)).toBe(true);
     expect(mocked.switch).toHaveBeenCalledWith(ctx, { id: "project", worktree: "/linked", name: "/linked" }, "recent_project_switched", expect.anything());
     expect(mocked.select).toHaveBeenCalledWith(ctx, expect.anything(), "s1", expect.objectContaining({ postSelectAction: "preview" }));
+  });
+
+  it("opens while busy and detaches the current session before switching", async () => {
+    const deps = createTestAppContainer();
+    mocked.currentProject = { worktree: "/linked" };
+    mocked.currentSession = { id: "old", title: "Old", directory: "/linked" };
+    deps.attachManager.attach("old", "/linked");
+    deps.attachManager.markBusy("old");
+    deps.foregroundSessionState.markBusy("old", "/linked");
+    mocked.rows.mockResolvedValueOnce([
+      { session: { id: "s1", title: "Next", directory: "/linked" }, status: "idle" },
+    ]);
+
+    const open = context();
+    await recentCommand(open as never, deps);
+    expect(open.reply).toHaveBeenCalledWith(expect.stringContaining("Recent sessions"), expect.anything());
+
+    mocked.get.mockResolvedValue({
+      data: { id: "s1", projectID: "project", directory: "/linked", time: { updated: 10 } },
+      error: null,
+    });
+    const select = context("recent:0");
+    expect(await handleRecentSelect(select, { ...deps, bot: {} } as never)).toBe(true);
+
+    expect(mocked.detach).toHaveBeenCalledWith(mocked.currentSession, expect.anything());
+    expect(mocked.select).toHaveBeenCalledWith(
+      select,
+      expect.anything(),
+      "s1",
+      expect.objectContaining({ postSelectAction: "preview" }),
+    );
   });
 
   it("rejects stale rows and leaves the current project untouched", async () => {
