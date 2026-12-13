@@ -105,6 +105,32 @@ describe("opencode server mode", () => {
   });
 });
 
+describe("TTS response format", () => {
+  beforeEach(() => {
+    vi.stubEnv("TELEGRAM_BOT_TOKEN", "test-telegram-token");
+    vi.stubEnv("TELEGRAM_ALLOWED_USER_ID", "123456789");
+    vi.stubEnv("OPENCODE_MODEL_PROVIDER", "test-provider");
+    vi.stubEnv("OPENCODE_MODEL_ID", "test-model");
+  });
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  it.each([
+    [" WaV ", "wav"],
+    ["mp3", "mp3"],
+    ["", "mp3"],
+    ["flac", "mp3"],
+  ])("reads TTS_RESPONSE_FORMAT=%j as %s", async (value, expected) => {
+    vi.stubEnv("TTS_RESPONSE_FORMAT", value);
+
+    const config = await loadConfig();
+
+    expect(config.tts.responseFormat).toBe(expected);
+  });
+});
+
 describe("config boolean env parsing", () => {
   beforeEach(() => {
     vi.stubEnv("TELEGRAM_BOT_TOKEN", "test-telegram-token");

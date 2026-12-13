@@ -1,3 +1,5 @@
+# syntax=docker/dockerfile:1
+
 # Build stage
 FROM node:22-bookworm-slim AS builder
 
@@ -52,6 +54,14 @@ RUN mkdir -p /app/data/logs /app/data/run && \
 COPY --from=builder --chown=node:node /app/dist ./dist
 COPY --from=builder --chown=node:node /app/node_modules ./node_modules
 COPY --from=builder --chown=node:node /app/package.json ./package.json
+
+# Ship the corresponding source from the npm release's gitHead and the license texts.
+ADD --chmod=0644 --checksum=sha256:af8f08f0ff9a13777f2ffff737b48e40019b53a4b21db270dd62e829574e2b83 \
+    https://codeload.github.com/gideonstele/lamejs/tar.gz/1fb0ef5fa177413107e2e107d054a9b994e3f79c \
+    /app/licenses/lamejs/lamejs-1.2.7-source.tar.gz
+RUN test "$(node -p "require('./node_modules/@breezystack/lamejs/package.json').version")" = "1.2.7" && \
+    cp /usr/share/common-licenses/GPL-3 /usr/share/common-licenses/LGPL-3 /app/licenses/lamejs/ && \
+    cp node_modules/@breezystack/lamejs/LICENSE /app/licenses/lamejs/NOTICE
 
 # Run as non-root node user (uid 1000)
 USER node

@@ -1,11 +1,13 @@
+import { Worker } from "node:worker_threads";
 import { config } from "../../config.js";
 import { logger } from "../../utils/logger.js";
 import textToSpeech from "@google-cloud/text-to-speech";
 import { synthesizeWithEdgeTts, EDGE_DEFAULT_VOICE } from "./edge-tts.js";
-import { Mp3Encoder } from "@breezystack/lamejs";
 
 const TTS_REQUEST_TIMEOUT_MS = 60_000;
 const MAX_TTS_INPUT_CHARS = 4_000;
+const MAX_TTS_AUDIO_BYTES = 32 * 1024 * 1024;
+const MAX_TTS_ERROR_BYTES = 8 * 1024;
 
 export interface TtsResult {
   buffer: Buffer;
@@ -117,8 +119,64 @@ async function synthesizeWithGoogle(text: string): Promise<TtsResult> {
   return { buffer, filename: "assistant-reply.mp3", mimeType: "audio/mpeg" };
 }
 
+async function readTtsBody(response: Response, maxBytes: number): Promise<Buffer<ArrayBuffer>> {
+  const body = response.body;
+  if (!body) {
+    return Buffer.alloc(0);
+  }
+
+  const sizeError = new Error(`TTS API response exceeds the ${maxBytes}-byte limit`);
+  if (Number(response.headers.get("content-length")) > maxBytes) {
+    await body.cancel().catch(() => undefined);
+    throw sizeError;
+  }
+
+  const reader = body.getReader();
+  let buffer = Buffer.alloc(0);
+  let size = 0;
+  try {
+    for (let chunk = await reader.read(); !chunk.done; chunk = await reader.read()) {
+      const nextSize = size + chunk.value.byteLength;
+      if (nextSize > maxBytes) {
+        await reader.cancel().catch(() => undefined);
+        throw sizeError;
+      }
+      if (nextSize > buffer.length) {
+        // Grow an unpooled buffer that can be transferred to the encoder without copying.
+        const capacity = Math.min(maxBytes, Math.max(nextSize, buffer.length * 2));
+        const largerBuffer = Buffer.alloc(capacity);
+        largerBuffer.set(buffer.subarray(0, size));
+        buffer = largerBuffer;
+      }
+      buffer.set(chunk.value, size);
+      size = nextSize;
+    }
+  } finally {
+    reader.releaseLock();
+  }
+
+  return buffer.subarray(0, size);
+}
+
+function encodeWavInWorker(wav: Buffer<ArrayBuffer>): Promise<Buffer> {
+  return new Promise((resolve, reject) => {
+    const worker = new Worker(new URL("./tts-wav-worker.js", import.meta.url), {
+      workerData: wav,
+      transferList: [wav.buffer],
+    });
+    worker.once("message", (mp3: Uint8Array) => {
+      resolve(Buffer.from(mp3.buffer, mp3.byteOffset, mp3.byteLength));
+    });
+    worker.once("error", reject);
+    worker.once("exit", (code) =>
+      reject(new Error(`TTS WAV encoder exited without audio (${code})`)),
+    );
+  });
+}
+
 async function synthesizeWithOpenAi(text: string): Promise<TtsResult> {
   const url = `${config.tts.apiUrl}/audio/speech`;
+  const responseFormat = config.tts.responseFormat;
 
   logger.debug(
     `[TTS] OpenAI-compatible: url=${url}, model=${config.tts.model}, voice=${config.tts.voice}, chars=${text.length}`,
@@ -127,6 +185,7 @@ async function synthesizeWithOpenAi(text: string): Promise<TtsResult> {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), TTS_REQUEST_TIMEOUT_MS);
 
+  let buffer: Buffer<ArrayBuffer>;
   try {
     const response = await fetch(url, {
       method: "POST",
@@ -138,29 +197,30 @@ async function synthesizeWithOpenAi(text: string): Promise<TtsResult> {
         model: config.tts.model,
         voice: config.tts.voice,
         input: text,
-        response_format: config.tts.responseFormat,
+        response_format: responseFormat,
       }),
       signal: controller.signal,
     });
 
     if (!response.ok) {
-      const errorBody = await response.text().catch(() => "");
+      const errorBody = await readTtsBody(response, MAX_TTS_ERROR_BYTES).catch(() => null);
       throw new Error(
-        `TTS API returned HTTP ${response.status}: ${errorBody || response.statusText}`,
+        `TTS API returned HTTP ${response.status}: ${errorBody?.toString() || response.statusText}`,
       );
     }
 
-    const buffer = Buffer.from(await response.arrayBuffer());
-    if (buffer.length === 0) {
-      throw new Error("TTS API returned an empty audio response");
-    }
-
-    logger.debug(`[TTS] Generated speech audio: ${buffer.length} bytes`);
-    const mp3 = config.tts.responseFormat === "wav" ? wavToMp3(buffer) : buffer;
-    return { buffer: mp3, filename: "assistant-reply.mp3", mimeType: "audio/mpeg" };
+    buffer = await readTtsBody(response, MAX_TTS_AUDIO_BYTES);
   } finally {
     clearTimeout(timeout);
   }
+
+  if (buffer.length === 0) {
+    throw new Error("TTS API returned an empty audio response");
+  }
+
+  logger.debug(`[TTS] Generated speech audio: ${buffer.length} bytes`);
+  const mp3 = responseFormat === "wav" ? await encodeWavInWorker(buffer) : buffer;
+  return { buffer: mp3, filename: "assistant-reply.mp3", mimeType: "audio/mpeg" };
 }
 
 async function synthesizeWithElevenLabs(text: string): Promise<TtsResult> {
@@ -303,46 +363,4 @@ export async function prepareTtsResponseForSession({
   }
 
   return { shouldSend: true, speech: await synthesizeSpeechImpl(normalizedText) };
-}
-
-/** Encodes a PCM16 WAV as MP3, the format every reply is sent in. */
-export function wavToMp3(wav: Buffer): Buffer {
-  const fmt = wav.indexOf("fmt ");
-  const data = wav.indexOf("data", fmt);
-  if (
-    wav.toString("ascii", 0, 4) !== "RIFF" ||
-    fmt < 0 ||
-    data < 0 ||
-    wav.readUInt16LE(fmt + 22) !== 16
-  ) {
-    throw new Error("TTS API returned audio that is not a PCM16 WAV");
-  }
-  const channels = wav.readUInt16LE(fmt + 10);
-  const sampleRate = wav.readUInt32LE(fmt + 12);
-  const frame = channels * 2;
-  const start = data + 8;
-  const last = Math.min(start + wav.readUInt32LE(data + 4), wav.length);
-  const end = start + Math.floor((last - start) / frame) * frame;
-  const pcm = new Int16Array(wav.buffer.slice(wav.byteOffset + start, wav.byteOffset + end));
-
-  const encoder = new Mp3Encoder(channels, sampleRate, 64);
-  const chunks: Uint8Array[] = [];
-  const step = 1152 * channels;
-  for (let i = 0; i < pcm.length; i += step) {
-    const block = pcm.subarray(i, i + step);
-    if (channels === 2) {
-      const left = new Int16Array(block.length / 2);
-      const right = new Int16Array(block.length / 2);
-      for (let j = 0; j < left.length; j++) {
-        left[j] = block[2 * j] ?? 0;
-        right[j] = block[2 * j + 1] ?? 0;
-      }
-      chunks.push(encoder.encodeBuffer(left, right));
-    } else {
-      chunks.push(encoder.encodeBuffer(block));
-    }
-  }
-  chunks.push(encoder.flush());
-  // lamejs returns Int8Array chunks, whatever its type declarations say.
-  return Buffer.concat(chunks.map((c) => Buffer.from(c.buffer, c.byteOffset, c.byteLength)));
 }

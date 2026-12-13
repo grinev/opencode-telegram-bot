@@ -1,5 +1,21 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+vi.mock("node:worker_threads", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("node:worker_threads")>();
+  return {
+    ...actual,
+    // Run the real worker from source so the test doesn't need a prior build.
+    Worker: class extends actual.Worker {
+      constructor(entry: URL, options: import("node:worker_threads").WorkerOptions) {
+        super(new URL(entry.href.replace(/\.js$/, ".ts")), {
+          ...options,
+          execArgv: ["--experimental-strip-types"],
+        });
+      }
+    },
+  };
+});
+
 const mockSynthesizeSpeech = vi.hoisted(() => vi.fn());
 
 vi.mock("../../../src/utils/logger.js", () => ({
@@ -307,6 +323,43 @@ describe("synthesizeSpeech (OpenAI)", () => {
     expect((result.buffer[1] ?? 0) & 0xe0).toBe(0xe0);
   });
 
+  it("encodes the same audio when odd-length metadata contains a fake data header", async () => {
+    mockTts.responseFormat = "wav";
+    const wav = pcm16Wav(24000, 2400);
+    const junk = Buffer.alloc(18);
+    junk.write("JUNK", 0);
+    junk.writeUInt32LE(9, 4);
+    junk.write("data", 8);
+    const wavWithJunk = Buffer.concat([wav.subarray(0, 36), junk, wav.subarray(36)]);
+    wavWithJunk.writeUInt32LE(wavWithJunk.length - 8, 4);
+    vi.spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(new Response(new Uint8Array(wav)))
+      .mockResolvedValueOnce(new Response(new Uint8Array(wavWithJunk)));
+
+    const original = await synthesizeSpeech("Hello world");
+    const withMetadata = await synthesizeSpeech("Hello world");
+
+    expect(withMetadata.buffer).toEqual(original.buffer);
+  });
+
+  it("encodes stereo extensible PCM16 with the same samples as standard PCM16", async () => {
+    mockTts.responseFormat = "wav";
+    const wav = pcm16Wav(48000, 4800, 2);
+    const extension = Buffer.from("16001000030000000100000000001000800000aa00389b71", "hex");
+    const extensible = Buffer.concat([wav.subarray(0, 36), extension, wav.subarray(36)]);
+    extensible.writeUInt32LE(extensible.length - 8, 4);
+    extensible.writeUInt32LE(40, 16);
+    extensible.writeUInt16LE(0xfffe, 20);
+    vi.spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(new Response(new Uint8Array(wav)))
+      .mockResolvedValueOnce(new Response(new Uint8Array(extensible)));
+
+    const original = await synthesizeSpeech("Hello world");
+    const withExtension = await synthesizeSpeech("Hello world");
+
+    expect(withExtension.buffer).toEqual(original.buffer);
+  });
+
   it("rejects a reply that is not a PCM16 WAV when responseFormat is wav", async () => {
     mockTts.responseFormat = "wav";
     vi.spyOn(globalThis, "fetch").mockResolvedValue(
@@ -315,6 +368,69 @@ describe("synthesizeSpeech (OpenAI)", () => {
 
     await expect(synthesizeSpeech("Hello world")).rejects.toThrow("not a PCM16 WAV");
   });
+
+  it.each([
+    ["wrong WAVE signature", (wav: Buffer) => wav.write("AVI ", 8)],
+    ["truncated RIFF", (wav: Buffer) => wav.writeUInt32LE(wav.length, 4)],
+    ["short format chunk", (wav: Buffer) => wav.writeUInt32LE(14, 16)],
+    ["non-PCM format", (wav: Buffer) => wav.writeUInt16LE(3, 20)],
+    ["unsupported channel count", (wav: Buffer) => wav.writeUInt16LE(0, 22)],
+    ["invalid sample rate", (wav: Buffer) => wav.writeUInt32LE(0, 24)],
+    ["inconsistent block alignment", (wav: Buffer) => wav.writeUInt16LE(4, 32)],
+    ["data extending beyond RIFF", (wav: Buffer) => wav.writeUInt32LE(wav.length, 40)],
+    ["partial PCM frame", (wav: Buffer) => wav.writeUInt32LE(4799, 40)],
+  ] as const)("rejects an invalid WAV with %s", async (_description, corrupt) => {
+    mockTts.responseFormat = "wav";
+    const wav = pcm16Wav(24000, 2400);
+    corrupt(wav);
+    vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response(new Uint8Array(wav)));
+
+    await expect(synthesizeSpeech("Hello world")).rejects.toThrow("not a PCM16 WAV");
+  });
+
+  it("cancels a WAV response with an oversized Content-Length before reading it", async () => {
+    mockTts.responseFormat = "wav";
+    const pull = vi.fn();
+    const cancel = vi.fn();
+    const stream = new ReadableStream<Uint8Array>({ pull, cancel }, { highWaterMark: 0 });
+    vi.spyOn(globalThis, "fetch").mockResolvedValue(
+      new Response(stream, { headers: { "Content-Length": String(32 * 1024 * 1024 + 1) } }),
+    );
+
+    await expect(synthesizeSpeech("Hello world")).rejects.toThrow("byte limit");
+    expect(pull).not.toHaveBeenCalled();
+    expect(cancel).toHaveBeenCalledOnce();
+  });
+
+  it.each([undefined, "100"])(
+    "cancels an oversized WAV stream with Content-Length %s",
+    async (length) => {
+      mockTts.responseFormat = "wav";
+      const chunk = new Uint8Array(8 * 1024 * 1024);
+      const cancel = vi.fn();
+      let chunksSent = 0;
+      const stream = new ReadableStream<Uint8Array>(
+        {
+          pull(controller) {
+            if (chunksSent === 5) {
+              controller.close();
+            } else {
+              controller.enqueue(chunk);
+              chunksSent++;
+            }
+          },
+          cancel,
+        },
+        { highWaterMark: 0 },
+      );
+      vi.spyOn(globalThis, "fetch").mockResolvedValue(
+        new Response(stream, length ? { headers: { "Content-Length": length } } : undefined),
+      );
+
+      await expect(synthesizeSpeech("Hello world")).rejects.toThrow("byte limit");
+      expect(cancel).toHaveBeenCalledOnce();
+    },
+  );
 
   it("throws on non-OK HTTP response", async () => {
     vi.spyOn(globalThis, "fetch").mockResolvedValue(
@@ -523,24 +639,27 @@ describe("synthesizeSpeech (Edge)", () => {
   });
 });
 
-/** One mono PCM16 WAV of a 440 Hz tone. */
-function pcm16Wav(sampleRate: number, samples: number): Buffer {
-  const wav = Buffer.alloc(44 + samples * 2);
+/** One PCM16 WAV of a 440 Hz tone. */
+function pcm16Wav(sampleRate: number, samples: number, channels = 1): Buffer {
+  const frameSize = channels * 2;
+  const wav = Buffer.alloc(44 + samples * frameSize);
   wav.write("RIFF", 0);
-  wav.writeUInt32LE(36 + samples * 2, 4);
+  wav.writeUInt32LE(wav.length - 8, 4);
   wav.write("WAVEfmt ", 8);
   wav.writeUInt32LE(16, 16);
   wav.writeUInt16LE(1, 20);
-  wav.writeUInt16LE(1, 22);
+  wav.writeUInt16LE(channels, 22);
   wav.writeUInt32LE(sampleRate, 24);
-  wav.writeUInt32LE(sampleRate * 2, 28);
-  wav.writeUInt16LE(2, 32);
+  wav.writeUInt32LE(sampleRate * frameSize, 28);
+  wav.writeUInt16LE(frameSize, 32);
   wav.writeUInt16LE(16, 34);
   wav.write("data", 36);
-  wav.writeUInt32LE(samples * 2, 40);
+  wav.writeUInt32LE(samples * frameSize, 40);
   for (let i = 0; i < samples; i++) {
     const sample = Math.round(8000 * Math.sin((2 * Math.PI * 440 * i) / sampleRate));
-    wav.writeInt16LE(sample, 44 + i * 2);
+    for (let channel = 0; channel < channels; channel++) {
+      wav.writeInt16LE(sample, 44 + i * frameSize + channel * 2);
+    }
   }
   return wav;
 }
