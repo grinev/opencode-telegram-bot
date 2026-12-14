@@ -5,7 +5,10 @@ import { opencodeServerVersion } from "../../opencode/client.js";
 import { getCurrentSession, reconcileSelectedSessionTitle } from "../../app/services/session-service.js";
 import type { SessionInfo } from "../../app/types/session.js";
 import { countToolCall } from "../../app/formatters/compact-summary-formatter.js";
-import { getDeleteCompactProgressOnFinish } from "../../app/stores/settings-store.js";
+import {
+  getDeleteCompactProgressOnFinish,
+  getShowConnectionNotices,
+} from "../../app/stores/settings-store.js";
 import { restorePendingInteractionsAfterReconnect } from "../../app/services/attach-service.js";
 import { reconcileInboxPrompts } from "../../app/services/prompt-inbox-service.js";
 import { logger } from "../../utils/logger.js";
@@ -328,7 +331,7 @@ class EventSubscriptionService implements BotEventSubscriptionService {
     // A pickup or cancel of a waiting message in the gap was missed with the other events.
     const session = getCurrentSession();
     if (session) {
-      this.reconcileTitle(session);
+      this.reconcileTitle(session, true);
       logger.debug(`[Bot] Reconciling the session inbox after reconnect: session=${session.id}`);
       reconcileInboxPrompts(session.id).catch((error) => {
         logger.warn("[Bot] Failed to reconcile the session inbox after reconnect:", error);
@@ -358,23 +361,25 @@ class EventSubscriptionService implements BotEventSubscriptionService {
     });
   }
 
-  private reconcileTitle(session: SessionInfo): void {
+  private reconcileTitle(session: SessionInfo, onReconnect = false): void {
     safeBackgroundTask({
       taskName: "dashboard.reconcileTitle",
       task: () => reconcileSelectedSessionTitle(session),
       onSuccess: (previous) => {
         const selected = getCurrentSession();
-        if (previous && selected?.id === previous.id) this.publishTitle(previous, selected.title);
+        if (previous && selected?.id === previous.id && (!onReconnect || getShowConnectionNotices())) {
+          this.publishTitle(previous, selected.title, onReconnect);
+        }
       },
     });
   }
 
-  private publishTitle(previous: SessionInfo, title: string): void {
+  private publishTitle(previous: SessionInfo, title: string, isConnectionNotice = false): void {
     if (this.deps.renameManager.isSubmittingTitle(previous.id, title)) return;
     const destination = this.getChatDestination();
     if (!destination || getDashboardButtonLabel(previous.title) === getDashboardButtonLabel()) return;
     this.deps.keyboardManager.initialize(destination.api, destination.chatId);
-    this.deps.keyboardManager.scheduleDashboardTitleUpdate(destination.chatId);
+    this.deps.keyboardManager.scheduleDashboardTitleUpdate(destination.chatId, { isConnectionNotice });
   }
 
   private getChatDestination(): TelegramDestination | null {

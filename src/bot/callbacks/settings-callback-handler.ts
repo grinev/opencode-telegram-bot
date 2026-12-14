@@ -88,7 +88,8 @@ function getNextResponseStreamingMode(mode: ResponseStreamingMode): ResponseStre
   return "edit";
 }
 
-export type SettingsCallbackDeps = Pick<AppContainer, "interactionManager">;
+export type SettingsCallbackDeps = Pick<AppContainer, "interactionManager"> &
+  Partial<Pick<AppContainer, "keyboardManager">>;
 
 export async function handleSettingsCallback(
   ctx: Context,
@@ -188,7 +189,11 @@ export async function handleSettingsCallback(
     }
 
     if (callbackData === SETTINGS_CONNECTION_NOTICES_CALLBACK) {
-      setShowConnectionNotices(!getShowConnectionNotices());
+      const nextEnabled = !getShowConnectionNotices();
+      setShowConnectionNotices(nextEnabled);
+      if (!nextEnabled) {
+        deps.keyboardManager?.suppressPendingConnectionNotices();
+      }
       const { text, keyboard } = buildSettingsMenuView();
       await ctx.answerCallbackQuery({ text: t("settings.saved") });
       await ctx.editMessageText(text, {

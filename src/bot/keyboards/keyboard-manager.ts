@@ -42,7 +42,11 @@ export interface OpenCodeConnectionStatus {
 
 type StartupNotice =
   | { kind: "idle" | "collecting" | "settled" }
-  | { kind: "pending"; isAttached: (session: SessionInfo) => boolean };
+  | {
+      kind: "pending";
+      isAttached: (session: SessionInfo) => boolean;
+      suppressed?: { checkedAt: number; connection: OpenCodeConnection | null };
+    };
 
 /**
  * Keyboard Manager - manages Reply Keyboard state and updates
@@ -59,6 +63,8 @@ export class KeyboardManager {
   private chatId: number | null = null;
   private updateQueue: Promise<void> = Promise.resolve();
   private dashboardTitleUpdate: ReturnType<typeof setTimeout> | undefined;
+  private lastCompletedTitleUpdate: ReturnType<typeof setTimeout> | undefined;
+  private dashboardTitleUpdateSuppressible = false;
   private startupNotice: StartupNotice = { kind: "idle" };
   private observedOpenCodeStatus: (OpenCodeConnectionStatus & { silent: boolean }) | null = null;
   private lastOpenCodeConnection: OpenCodeConnection | null = null;
@@ -186,7 +192,7 @@ export class KeyboardManager {
   }
 
   public observesOpenCodeConnection(): boolean {
-    return getShowConnectionNotices() && this.startupNotice.kind !== "idle";
+    return this.startupNotice.kind !== "idle";
   }
 
   public sendStartupUpdate(
@@ -194,12 +200,14 @@ export class KeyboardManager {
     status: OpenCodeConnectionStatus,
     isAttached: (session: SessionInfo) => boolean,
   ): Promise<void> {
-    if (!getShowConnectionNotices()) {
-      this.startupNotice = { kind: "idle" };
-      return Promise.resolve();
-    }
     this.observeOpenCodeStatus(status, true);
-    this.startupNotice = { kind: "pending", isAttached };
+    this.startupNotice = getShowConnectionNotices()
+      ? { kind: "pending", isAttached }
+      : {
+          kind: "pending",
+          isAttached,
+          suppressed: { checkedAt: status.checkedAt, connection: status.connection },
+        };
     this.cancelDashboardTitleUpdate();
     return this.flushConnectionNotices(chatId);
   }
@@ -209,9 +217,8 @@ export class KeyboardManager {
     status: OpenCodeConnectionStatus,
     silent: boolean,
   ): Promise<void> {
-    if (!getShowConnectionNotices() || !status.connection || !this.observesOpenCodeConnection())
-      return Promise.resolve();
-    this.observeOpenCodeStatus(status, silent);
+    if (!status.connection || !this.observesOpenCodeConnection()) return Promise.resolve();
+    this.observeOpenCodeStatus(status, silent || !getShowConnectionNotices());
     return this.flushConnectionNotices(chatId);
   }
 
@@ -220,7 +227,14 @@ export class KeyboardManager {
     if (previous && status.checkedAt < previous.checkedAt) return;
     const alreadyCovered =
       previous?.silent && status.connection && isSameConnection(previous.connection, status.connection);
-    this.observedOpenCodeStatus = { ...status, silent: silent || !!alreadyCovered };
+    const next = { ...status, silent: silent || !!alreadyCovered };
+    this.observedOpenCodeStatus = next;
+    if (this.startupNotice.kind === "pending" && this.startupNotice.suppressed && next.silent) {
+      this.startupNotice = {
+        ...this.startupNotice,
+        suppressed: { checkedAt: next.checkedAt, connection: next.connection },
+      };
+    }
   }
 
   private hasConnectionNoticeToFlush(): boolean {
@@ -233,13 +247,57 @@ export class KeyboardManager {
     );
   }
 
+  private settleObservedConnectionNotice(): void {
+    const observed = this.observedOpenCodeStatus;
+    if (!observed || !this.hasConnectionNoticeToFlush()) return;
+    if (this.startupNotice.kind === "pending") {
+      const suppressed = this.startupNotice.suppressed;
+      this.startupNotice = { kind: "settled" };
+      this.lastOpenCodeConnection =
+        suppressed && observed.checkedAt > suppressed.checkedAt
+          ? suppressed.connection
+          : observed.connection;
+      return;
+    }
+    this.lastOpenCodeConnection = observed.connection;
+  }
+
+  public suppressPendingConnectionNotices(): void {
+    if (this.startupNotice.kind === "pending") {
+      this.startupNotice = {
+        ...this.startupNotice,
+        suppressed: {
+          checkedAt: this.observedOpenCodeStatus?.checkedAt ?? performance.now(),
+          connection: this.observedOpenCodeStatus?.connection ?? null,
+        },
+      };
+    }
+    if (this.observedOpenCodeStatus) {
+      this.observedOpenCodeStatus = { ...this.observedOpenCodeStatus, silent: true };
+    }
+  }
+
   public flushConnectionNotices(chatId: number): Promise<void> {
-    if (!getShowConnectionNotices()) return Promise.resolve();
     if (!this.hasConnectionNoticeToFlush()) return Promise.resolve();
+    if (!getShowConnectionNotices()) {
+      this.suppressPendingConnectionNotices();
+      if (!this.api) {
+        this.settleObservedConnectionNotice();
+        return Promise.resolve();
+      }
+    }
     return this.enqueueKeyboardTask(chatId, async (api, targetChatId) => {
       const observed = this.observedOpenCodeStatus;
       if (!observed || !this.hasConnectionNoticeToFlush()) return;
+      if (!getShowConnectionNotices()) {
+        this.settleObservedConnectionNotice();
+        return;
+      }
       if (this.startupNotice.kind === "pending") {
+        if (this.startupNotice.suppressed) {
+          this.settleObservedConnectionNotice();
+          return;
+        }
         const { session } = getDashboardSelection();
         let detail = t("keyboard.no_session");
         if (!observed.connection) {
@@ -282,12 +340,33 @@ export class KeyboardManager {
   }
 
   public sendRestoredSelectionUpdate(chatId: number, restoredSession?: SessionInfo): Promise<void> {
-    if (this.startupNotice.kind === "collecting" || this.startupNotice.kind === "pending") {
+    if (
+      !getShowConnectionNotices() ||
+      this.startupNotice.kind === "collecting" ||
+      this.startupNotice.kind === "pending"
+    ) {
       return Promise.resolve();
     }
-    if (!restoredSession) return this.sendKeyboardUpdate(chatId);
+    if (!restoredSession) {
+      if (this.dashboardTitleUpdateSuppressible) {
+        this.cancelDashboardTitleUpdate();
+      }
+      const pendingLiveTitleUpdate = !this.dashboardTitleUpdateSuppressible
+        ? this.dashboardTitleUpdate
+        : undefined;
+      return this.enqueueKeyboardUpdate(chatId, (session) => {
+        if (!getShowConnectionNotices()) return undefined;
+        if (pendingLiveTitleUpdate && this.lastCompletedTitleUpdate === pendingLiveTitleUpdate) {
+          return undefined;
+        }
+        this.cancelDashboardTitleUpdate();
+        return session
+          ? t("keyboard.updated", { title: sessionTitle(session) })
+          : `📋 ${t("keyboard.no_session")}`;
+      });
+    }
     return this.enqueueKeyboardUpdate(chatId, (session) =>
-      session && isSameSession(session, restoredSession)
+      getShowConnectionNotices() && session && isSameSession(session, restoredSession)
         ? `📋 ${t("dashboard.keyboard.restored", { title: sessionTitle(session) })}`
         : undefined,
     );
@@ -301,21 +380,41 @@ export class KeyboardManager {
   }
 
   /** Batch rapid title changes; a normal keyboard update can deliver the new title sooner. */
-  public scheduleDashboardTitleUpdate(chatId: number): void {
+  public scheduleDashboardTitleUpdate(
+    chatId: number,
+    options?: { isConnectionNotice?: boolean },
+  ): void {
+    const isConnectionNotice = options?.isConnectionNotice ?? false;
     if (
       this.startupNotice.kind === "collecting" ||
       this.startupNotice.kind === "pending" ||
-      this.dashboardTitleUpdate ||
       !this.api
     ) {
       return;
     }
+    if (isConnectionNotice && !getShowConnectionNotices()) return;
+    if (this.dashboardTitleUpdate) {
+      if (!isConnectionNotice) {
+        this.dashboardTitleUpdateSuppressible = false;
+      }
+      return;
+    }
+    this.dashboardTitleUpdateSuppressible = isConnectionNotice;
     const timer = setTimeout(() => {
-      void this.enqueueKeyboardUpdate(chatId, (session) => {
-        if (this.dashboardTitleUpdate !== timer) return;
-        this.dashboardTitleUpdate = undefined;
-        if (session) return t("rename.success", { title: sessionTitle(session) });
-      });
+      void this.enqueueKeyboardUpdate(
+        chatId,
+        (session) => {
+          if (this.dashboardTitleUpdate !== timer) return;
+          const suppressible = this.dashboardTitleUpdateSuppressible;
+          this.dashboardTitleUpdate = undefined;
+          this.dashboardTitleUpdateSuppressible = false;
+          if (suppressible && !getShowConnectionNotices()) return;
+          if (session) return t("rename.success", { title: sessionTitle(session) });
+        },
+        () => {
+          this.lastCompletedTitleUpdate = timer;
+        },
+      );
     }, 1000);
     this.dashboardTitleUpdate = timer;
     timer.unref();
@@ -324,16 +423,21 @@ export class KeyboardManager {
   private cancelDashboardTitleUpdate(): void {
     clearTimeout(this.dashboardTitleUpdate);
     this.dashboardTitleUpdate = undefined;
+    this.dashboardTitleUpdateSuppressible = false;
   }
 
   /** Serialize notices and use the selection and keyboard current at send time. */
   private enqueueKeyboardUpdate(
     chatId: number | undefined,
     getText: (session: SessionInfo | undefined) => string | undefined,
+    onSent?: () => void,
   ): Promise<void> {
     return this.enqueueKeyboardTask(chatId, async (api, targetChatId) => {
       const text = getText(getDashboardSelection().session);
-      if (text) await api.sendMessage(targetChatId, text, { reply_markup: this.buildKeyboard() });
+      if (text) {
+        await api.sendMessage(targetChatId, text, { reply_markup: this.buildKeyboard() });
+        onSent?.();
+      }
     });
   }
 
