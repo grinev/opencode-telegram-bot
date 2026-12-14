@@ -133,7 +133,7 @@ No public inbound ports are required for normal usage.
 - Configurable scheduled task limit (default: 10)
 - Configurable bot locale
 - Configurable visibility for thinking content and diff-file attachments
-- Output mode (`/settings`) cycles full (default), compact, and minimal; thinking content and diff files are Full-only, and deleting progress on finish is Compact-only. Assistant footer, notifications from other sessions, message queue and TTS remain configurable.
+- Output mode (`/settings`) cycles full (default), compact, and minimal; thinking content and diff files are Full-only, and deleting progress on finish is Compact-only. Assistant footer, notifications from other sessions, startup and connection notices, message queue and TTS remain configurable.
 - Assistant response streaming (`/settings`) cycles edit (default), draft (experimental), and off independently of output mode; changing the setting does not switch the mode of a reply already in progress
 - Configurable opt-in display of full thinking/reasoning content
 - Configurable max code file size in KB (default: 100)

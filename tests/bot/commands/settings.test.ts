@@ -21,6 +21,7 @@ import {
   SETTINGS_BACKGROUND_NOTIFICATIONS_CALLBACK,
   SETTINGS_CALLBACK_PREFIX,
   SETTINGS_COMPACT_OUTPUT_CALLBACK,
+  SETTINGS_CONNECTION_NOTICES_CALLBACK,
   SETTINGS_DELETE_PROGRESS_ON_FINISH_CALLBACK,
   SETTINGS_DIFF_FILES_CALLBACK,
   SETTINGS_PROMPT_QUEUE_CALLBACK,
@@ -46,6 +47,8 @@ const mocked = vi.hoisted(() => ({
   setShowAssistantRunFooterMock: vi.fn(),
   getShowBackgroundSessionNotificationsMock: vi.fn(),
   setShowBackgroundSessionNotificationsMock: vi.fn(),
+  getShowConnectionNoticesMock: vi.fn(),
+  setShowConnectionNoticesMock: vi.fn(),
   getTtsModeMock: vi.fn(),
   setTtsModeMock: vi.fn(),
   getPromptQueueModeMock: vi.fn(),
@@ -79,6 +82,8 @@ vi.mock("../../../src/app/stores/settings-store.js", () => ({
   setShowAssistantRunFooter: mocked.setShowAssistantRunFooterMock,
   getShowBackgroundSessionNotifications: mocked.getShowBackgroundSessionNotificationsMock,
   setShowBackgroundSessionNotifications: mocked.setShowBackgroundSessionNotificationsMock,
+  getShowConnectionNotices: mocked.getShowConnectionNoticesMock,
+  setShowConnectionNotices: mocked.setShowConnectionNoticesMock,
   getTtsMode: mocked.getTtsModeMock,
   setTtsMode: mocked.setTtsModeMock,
   getPromptQueueMode: mocked.getPromptQueueModeMock,
@@ -115,6 +120,8 @@ describe("bot/commands/settings-command", () => {
     mocked.setShowAssistantRunFooterMock.mockReset();
     mocked.getShowBackgroundSessionNotificationsMock.mockReset();
     mocked.setShowBackgroundSessionNotificationsMock.mockReset();
+    mocked.getShowConnectionNoticesMock.mockReset();
+    mocked.setShowConnectionNoticesMock.mockReset();
     mocked.getTtsModeMock.mockReset();
     mocked.setTtsModeMock.mockReset();
     mocked.getPromptQueueModeMock.mockReset();
@@ -124,6 +131,7 @@ describe("bot/commands/settings-command", () => {
     mocked.getSendDiffFileAttachmentsMock.mockReturnValue(true);
     mocked.getShowAssistantRunFooterMock.mockReturnValue(true);
     mocked.getShowBackgroundSessionNotificationsMock.mockReturnValue(true);
+    mocked.getShowConnectionNoticesMock.mockReturnValue(true);
     mocked.getPromptQueueModeMock.mockReturnValue("off");
     container.interactionManager.clear("settings_test_reset");
   });
@@ -162,12 +170,15 @@ describe("bot/commands/settings-command", () => {
       `${t("settings.background_notifications.label")}: ${t("settings.value.on")}`,
     );
     expect(opts.reply_markup.inline_keyboard[5][0].text).toBe(
-      `${t("settings.tts.label")}: ${t("status.tts.auto")}`,
+      `${t("settings.connection_notices.label")}: ${t("settings.value.on")}`,
     );
     expect(opts.reply_markup.inline_keyboard[6][0].text).toBe(
+      `${t("settings.tts.label")}: ${t("status.tts.auto")}`,
+    );
+    expect(opts.reply_markup.inline_keyboard[7][0].text).toBe(
       `${t("settings.prompt_queue.label")}: ${t("settings.value.off")}`,
     );
-    expect(opts.reply_markup.inline_keyboard[7][0].text).toBe(t("inline.button.close"));
+    expect(opts.reply_markup.inline_keyboard[8][0].text).toBe(t("inline.button.close"));
     expect(JSON.stringify(opts.reply_markup)).not.toContain("pin_session_dashboard");
   });
 
@@ -203,9 +214,12 @@ describe("bot/commands/settings-command", () => {
       `${t("settings.background_notifications.label")}: ${t("settings.value.on")}`,
     );
     expect(opts.reply_markup.inline_keyboard[6][0].text).toBe(
-      `${t("settings.tts.label")}: ${t("status.tts.off")}`,
+      `${t("settings.connection_notices.label")}: ${t("settings.value.on")}`,
     );
     expect(opts.reply_markup.inline_keyboard[7][0].text).toBe(
+      `${t("settings.tts.label")}: ${t("status.tts.off")}`,
+    );
+    expect(opts.reply_markup.inline_keyboard[8][0].text).toBe(
       `${t("settings.prompt_queue.label")}: ${t("settings.value.off")}`,
     );
   });
@@ -249,6 +263,8 @@ describe("bot/callbacks/settings-callback-handler", () => {
     mocked.setShowAssistantRunFooterMock.mockReset();
     mocked.getShowBackgroundSessionNotificationsMock.mockReset();
     mocked.setShowBackgroundSessionNotificationsMock.mockReset();
+    mocked.getShowConnectionNoticesMock.mockReset();
+    mocked.setShowConnectionNoticesMock.mockReset();
     mocked.getTtsModeMock.mockReset();
     mocked.setTtsModeMock.mockReset();
     mocked.getPromptQueueModeMock.mockReset();
@@ -258,6 +274,7 @@ describe("bot/callbacks/settings-callback-handler", () => {
     mocked.getSendDiffFileAttachmentsMock.mockReturnValue(true);
     mocked.getShowAssistantRunFooterMock.mockReturnValue(true);
     mocked.getShowBackgroundSessionNotificationsMock.mockReturnValue(true);
+    mocked.getShowConnectionNoticesMock.mockReturnValue(true);
     mocked.getPromptQueueModeMock.mockReturnValue("off");
     container.interactionManager.clear("settings_test_reset");
   });
@@ -313,6 +330,9 @@ describe("bot/callbacks/settings-callback-handler", () => {
       `${t("settings.background_notifications.label")}: ${t("settings.value.on")}`,
     );
     expect(defined(opts?.reply_markup?.inline_keyboard[5]?.[0]).text).toBe(
+      `${t("settings.connection_notices.label")}: ${t("settings.value.on")}`,
+    );
+    expect(defined(opts?.reply_markup?.inline_keyboard[6]?.[0]).text).toBe(
       `${t("settings.tts.label")}: ${t("status.tts.off")}`,
     );
   });
@@ -476,6 +496,27 @@ describe("bot/callbacks/settings-callback-handler", () => {
     );
   });
 
+  it("toggles startup and connection notices and returns to settings menu", async () => {
+    mocked.getOutputModeMock.mockReturnValue("full");
+    mocked.getShowThinkingContentMock.mockReturnValue(true);
+    mocked.getShowConnectionNoticesMock.mockReturnValueOnce(true).mockReturnValueOnce(false);
+    mocked.getTtsModeMock.mockReturnValue("off");
+    activateSettingsMenu();
+    const ctx = createCallbackContext(SETTINGS_CONNECTION_NOTICES_CALLBACK);
+
+    const result = await handleSettingsCallback(ctx, createDeps());
+
+    expect(result).toBe(true);
+    expect(mocked.setShowConnectionNoticesMock).toHaveBeenCalledWith(false);
+    expect(ctx.answerCallbackQuery).toHaveBeenCalledWith({ text: t("settings.saved") });
+    const call = defined(vi.mocked(ctx.editMessageText).mock.calls[0]);
+    const [text, opts] = call;
+    expect(text).toBe(t("settings.menu.title"));
+    expect(defined(opts?.reply_markup?.inline_keyboard[6]?.[0]).text).toBe(
+      `${t("settings.connection_notices.label")}: ${t("settings.value.off")}`,
+    );
+  });
+
   it("toggles the prompt queue setting and returns to settings menu", async () => {
     mocked.getOutputModeMock.mockReturnValue("full");
     mocked.getShowThinkingContentMock.mockReturnValue(true);
@@ -492,7 +533,7 @@ describe("bot/callbacks/settings-callback-handler", () => {
     const call = defined(vi.mocked(ctx.editMessageText).mock.calls[0]);
     const [text, opts] = call;
     expect(text).toBe(t("settings.menu.title"));
-    expect(defined(opts?.reply_markup?.inline_keyboard[7]?.[0]).text).toBe(
+    expect(defined(opts?.reply_markup?.inline_keyboard[8]?.[0]).text).toBe(
       `${t("settings.prompt_queue.label")}: ${t("settings.value.on")}`,
     );
   });
@@ -564,7 +605,7 @@ describe("bot/callbacks/settings-callback-handler", () => {
     const call = defined(vi.mocked(ctx.editMessageText).mock.calls[0]);
     const [text, opts] = call;
     expect(text).toBe(t("settings.menu.title"));
-    expect(defined(opts?.reply_markup?.inline_keyboard[6]?.[0]).text).toBe(
+    expect(defined(opts?.reply_markup?.inline_keyboard[7]?.[0]).text).toBe(
       `${t("settings.tts.label")}: ${t("status.tts.all")}`,
     );
   });

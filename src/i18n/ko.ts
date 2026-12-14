@@ -200,6 +200,7 @@ export const ko: I18nDictionary = {
   "settings.assistant_footer.label": "어시스턴트 푸터",
   "assistant.footer.interrupted": "interrupted",
   "settings.background_notifications.label": "다른 세션의 알림",
+  "settings.connection_notices.label": "시작 및 연결 알림",
   "settings.tts.label": "음성 답변",
   "settings.prompt_queue.label": "메시지 대기열",
   "settings.value.on": "켜기",

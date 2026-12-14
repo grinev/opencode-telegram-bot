@@ -199,6 +199,7 @@ export const pl: I18nDictionary = {
   "settings.assistant_footer.label": "Stopka asystenta",
   "assistant.footer.interrupted": "przerwano",
   "settings.background_notifications.label": "Powiadomienia z innych sesji",
+  "settings.connection_notices.label": "Powiadomienia o starcie i połączeniu",
   "settings.tts.label": "Odpowiedzi audio",
   "settings.prompt_queue.label": "Kolejka wiadomości",
   "settings.value.on": "Wł.",

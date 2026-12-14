@@ -195,6 +195,7 @@ export const ja: I18nDictionary = {
   "settings.assistant_footer.label": "アシスタントのフッター",
   "assistant.footer.interrupted": "中断",
   "settings.background_notifications.label": "他のセッションからの通知",
+  "settings.connection_notices.label": "起動と接続の通知",
   "settings.tts.label": "音声での返信",
   "settings.prompt_queue.label": "メッセージキュー",
   "settings.value.on": "オン",

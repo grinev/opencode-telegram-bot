@@ -184,6 +184,7 @@ export const ru: I18nDictionary = {
   "settings.assistant_footer.label": "Футер ответа",
   "assistant.footer.interrupted": "прерван",
   "settings.background_notifications.label": "Уведомления из других сессий",
+  "settings.connection_notices.label": "Уведомления о запуске и подключении",
   "settings.tts.label": "Аудиоответы",
   "settings.prompt_queue.label": "Очередь сообщений",
   "settings.value.on": "Вкл",

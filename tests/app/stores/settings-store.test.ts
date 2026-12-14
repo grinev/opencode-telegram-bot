@@ -18,6 +18,7 @@ import {
   getSessionReplyReadState,
   getShowAssistantRunFooter,
   getShowBackgroundSessionNotifications,
+  getShowConnectionNotices,
   getShowThinkingContent,
   getScheduledTasks,
   getTtsMode,
@@ -35,6 +36,7 @@ import {
   setSessionReplyReadState,
   setShowAssistantRunFooter,
   setShowBackgroundSessionNotifications,
+  setShowConnectionNotices,
   setShowThinkingContent,
 } from "../../../src/app/stores/settings-store.js";
 
@@ -104,6 +106,23 @@ describe("app/stores/settings-store", () => {
     await loadSettings();
 
     expect(getShowBackgroundSessionNotifications()).toBe(true);
+  });
+
+  it("shows startup and connection notices by default", async () => {
+    await loadSettings();
+
+    expect(getShowConnectionNotices()).toBe(true);
+  });
+
+  it("loads the connection notices setting from settings.json", async () => {
+    await writeFile(
+      path.join(tempHome, "settings.json"),
+      JSON.stringify({ showConnectionNotices: false }),
+    );
+
+    await loadSettings();
+
+    expect(getShowConnectionNotices()).toBe(false);
   });
 
   it("loads the background session notifications setting from settings.json", async () => {
@@ -358,6 +377,34 @@ describe("app/stores/settings-store", () => {
     vi.resetModules();
   });
 
+  it("seeds the connection notices setting from INITIAL_SETTINGS_PRESET", async () => {
+    vi.resetModules();
+    vi.stubEnv("INITIAL_SETTINGS_PRESET", '{"showConnectionNotices":false}');
+    vi.stubEnv("OPENCODE_TELEGRAM_HOME", tempHome);
+
+    const store = await import("../../../src/app/stores/settings-store.js");
+    await store.loadSettings();
+
+    expect(store.getShowConnectionNotices()).toBe(false);
+
+    await store.flushSettings();
+    vi.unstubAllEnvs();
+    vi.resetModules();
+  });
+
+  it("throws when the connection notices preset value is not a boolean", async () => {
+    vi.resetModules();
+    vi.stubEnv("INITIAL_SETTINGS_PRESET", '{"showConnectionNotices":"off"}');
+
+    await expect(async () => {
+      const store = await import("../../../src/app/stores/settings-store.js");
+      await store.loadSettings();
+    }).rejects.toThrow(/"showConnectionNotices" must be a boolean/);
+
+    vi.unstubAllEnvs();
+    vi.resetModules();
+  });
+
   it("throws on unknown keys in INITIAL_SETTINGS_PRESET", async () => {
     vi.resetModules();
     vi.stubEnv("INITIAL_SETTINGS_PRESET", '{"unknownKey":true,"compactOutputMode":true}');
@@ -591,6 +638,18 @@ describe("app/stores/settings-store", () => {
     await vi.waitFor(async () => {
       const settings = JSON.parse(await readFile(path.join(tempHome, "settings.json"), "utf-8"));
       expect(settings.showBackgroundSessionNotifications).toBe(false);
+    });
+  });
+
+  it("persists the connection notices setting to settings.json", async () => {
+    await loadSettings();
+
+    setShowConnectionNotices(false);
+
+    expect(getShowConnectionNotices()).toBe(false);
+    await vi.waitFor(async () => {
+      const settings = JSON.parse(await readFile(path.join(tempHome, "settings.json"), "utf-8"));
+      expect(settings.showConnectionNotices).toBe(false);
     });
   });
 
