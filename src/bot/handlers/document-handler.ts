@@ -8,6 +8,7 @@ import {
   isTextMimeType,
   isFileSizeAllowed,
   MAX_FILE_SIZE_BYTES,
+  TelegramFileTooLargeError,
 } from "../../app/services/file-download-service.js";
 import {
   buildLocalFileSection,
@@ -49,6 +50,7 @@ export interface DocumentHandlerDeps extends ProcessPromptDeps {
 // iOS "Send as File" delivers images as application/octet-stream, leaving the
 // filename extension as the only signal of the real image type.
 const GENERIC_MIME_TYPE = "application/octet-stream";
+const MAX_FILE_SIZE_MB = String(MAX_FILE_SIZE_BYTES / (1024 * 1024));
 
 const IMAGE_MIME_TYPES_BY_EXTENSION: Record<string, string> = {
   jpg: "image/jpeg",
@@ -119,15 +121,6 @@ export async function handleDocumentMessage(
    * agent. The file is downloaded as-is: no parsing or conversion happens here.
    */
   const saveAndSubmit = async (downloaded?: { buffer: Buffer }): Promise<void> => {
-    if (doc.file_size && doc.file_size > MAX_FILE_SIZE_BYTES) {
-      const maxSizeMb = String(MAX_FILE_SIZE_BYTES / (1024 * 1024));
-      logger.warn(
-        `[Document] File exceeds the Telegram Bot API download limit: ${filename} (${doc.file_size} bytes)`,
-      );
-      await ctx.reply(t("bot.file_too_large", { maxSizeMb }));
-      return;
-    }
-
     let buffer: Buffer;
     if (downloaded) {
       buffer = downloaded.buffer;
@@ -225,6 +218,14 @@ export async function handleDocumentMessage(
       return;
     }
 
+    if (doc.file_size && doc.file_size > MAX_FILE_SIZE_BYTES) {
+      logger.warn(
+        `[Document] File exceeds the Telegram Bot API download limit: ${filename} (${doc.file_size} bytes)`,
+      );
+      await ctx.reply(t("bot.file_too_large", { maxSizeMb: MAX_FILE_SIZE_MB }));
+      return;
+    }
+
     const DOCUMENT_MIME_TYPES = [
       "application/pdf",
       "application/msword",
@@ -240,15 +241,6 @@ export async function handleDocumentMessage(
     ];
 
     if (DOCUMENT_MIME_TYPES.includes(mimeType)) {
-      if (doc.file_size && doc.file_size > MAX_FILE_SIZE_BYTES) {
-        const maxSizeMb = String(MAX_FILE_SIZE_BYTES / (1024 * 1024));
-        logger.warn(
-          `[Document] File exceeds the Telegram Bot API download limit: ${filename} (${doc.file_size} bytes)`,
-        );
-        await ctx.reply(t("bot.file_too_large", { maxSizeMb }));
-        return;
-      }
-
       const storedModel = getStored();
       const capabilities = await getCapabilities(storedModel.providerID, storedModel.modelID);
 
@@ -318,11 +310,9 @@ export async function handleDocumentMessage(
     );
     await saveAndSubmit();
   } catch (err) {
-    const msg = err instanceof Error ? err.message : String(err);
-    if (/too large|file is too big/i.test(msg)) {
-      const maxSizeMb = String(MAX_FILE_SIZE_BYTES / (1024 * 1024));
-      logger.warn(`[Document] Rejected oversized file: ${msg}`);
-      await ctx.reply(t("bot.file_too_large", { maxSizeMb }));
+    if (err instanceof TelegramFileTooLargeError) {
+      logger.warn(`[Document] Rejected oversized file: ${err.message}`);
+      await ctx.reply(t("bot.file_too_large", { maxSizeMb: MAX_FILE_SIZE_MB }));
       return;
     }
     logger.error("[Document] Error handling document message:", err);

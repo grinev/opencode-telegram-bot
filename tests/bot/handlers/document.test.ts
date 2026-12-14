@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { Context } from "grammy";
+import { GrammyError, type Context } from "grammy";
 
 const flushPendingPromptMock = vi.hoisted(() => vi.fn());
 
@@ -12,7 +12,10 @@ import {
   handleDocumentMessage,
   type DocumentHandlerDeps,
 } from "../../../src/bot/handlers/document-handler.js";
-import { MAX_FILE_SIZE_BYTES } from "../../../src/app/services/file-download-service.js";
+import {
+  downloadTelegramFile,
+  MAX_FILE_SIZE_BYTES,
+} from "../../../src/app/services/file-download-service.js";
 
 vi.mock("../../../src/app/services/document-extractor-service.js", () => ({
   isDocExtractorConfigured: vi.fn(),
@@ -867,6 +870,30 @@ describe("bot/handlers/document", () => {
       expect(replyMock).toHaveBeenCalledWith(t("bot.file_download_error"));
     });
 
+    it("does not mistake a proxy header limit for the attachment size limit", async () => {
+      const { ctx, replyMock } = createDocumentContext({
+        document: {
+          file_id: "small-pdf-id",
+          file_unique_id: "small-pdf-unique",
+          file_name: "small.pdf",
+          mime_type: "application/pdf",
+          file_size: 1024,
+        },
+      });
+      const { deps, processPromptMock } = createDocumentDeps({
+        downloadFile: vi
+          .fn()
+          .mockRejectedValue(
+            new Error("Failed to download file: 431 Request Header Fields Too Large"),
+          ),
+      });
+
+      await handleDocumentMessage(ctx, deps);
+
+      expect(replyMock).toHaveBeenLastCalledWith(t("bot.file_download_error"));
+      expect(processPromptMock).not.toHaveBeenCalled();
+    });
+
     it("shows download error when an unsupported file cannot be downloaded", async () => {
       const { ctx, replyMock } = createDocumentContext({
         document: {
@@ -898,11 +925,13 @@ describe("bot/handlers/document", () => {
           file_size: MAX_FILE_SIZE_BYTES + 1,
         },
       });
-      const { deps, downloadMock, processPromptMock } = createDocumentDeps();
+      const { deps, downloadMock, getCapabilitiesMock, processPromptMock } = createDocumentDeps();
 
       await handleDocumentMessage(ctx, deps);
 
+      expect(replyMock).toHaveBeenCalledTimes(1);
       expect(replyMock).toHaveBeenCalledWith(t("bot.file_too_large", { maxSizeMb: "20" }));
+      expect(getCapabilitiesMock).not.toHaveBeenCalled();
       expect(downloadMock).not.toHaveBeenCalled();
       expect(processPromptMock).not.toHaveBeenCalled();
     });
@@ -916,13 +945,46 @@ describe("bot/handlers/document", () => {
           mime_type: "application/pdf",
         },
       });
+      vi.mocked(ctx.api.getFile).mockRejectedValue(
+        new GrammyError(
+          "Call to 'getFile' failed!",
+          { ok: false, error_code: 400, description: "Bad Request: file is too big" },
+          "getFile",
+          { file_id: "big-pdf-no-size" },
+        ),
+      );
       const { deps, processPromptMock } = createDocumentDeps({
-        downloadFile: vi.fn().mockRejectedValue(new Error("Bad Request: file is too big")),
+        downloadFile: downloadTelegramFile,
       });
 
       await handleDocumentMessage(ctx, deps);
 
-      expect(replyMock).toHaveBeenCalledWith(t("bot.file_too_large", { maxSizeMb: "20" }));
+      expect(replyMock).toHaveBeenLastCalledWith(t("bot.file_too_large", { maxSizeMb: "20" }));
+      expect(processPromptMock).not.toHaveBeenCalled();
+    });
+
+    it("surfaces file_too_large when getFile metadata reports an oversized attachment", async () => {
+      const { ctx, replyMock } = createDocumentContext({
+        document: {
+          file_id: "big-pdf-no-size",
+          file_unique_id: "big-pdf-no-size-unique",
+          file_name: "unknown-size.pdf",
+          mime_type: "application/pdf",
+        },
+      });
+      vi.mocked(ctx.api.getFile).mockResolvedValue({
+        file_id: "big-pdf-no-size",
+        file_unique_id: "big-pdf-no-size-unique",
+        file_path: "documents/unknown-size.pdf",
+        file_size: MAX_FILE_SIZE_BYTES + 1,
+      });
+      const { deps, processPromptMock } = createDocumentDeps({
+        downloadFile: downloadTelegramFile,
+      });
+
+      await handleDocumentMessage(ctx, deps);
+
+      expect(replyMock).toHaveBeenLastCalledWith(t("bot.file_too_large", { maxSizeMb: "20" }));
       expect(processPromptMock).not.toHaveBeenCalled();
     });
   });

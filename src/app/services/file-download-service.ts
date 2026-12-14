@@ -1,5 +1,5 @@
 import nodeFetch, { type RequestInit as NodeFetchRequestInit } from "node-fetch";
-import type { Api } from "grammy";
+import { GrammyError, type Api } from "grammy";
 import { Agent as HttpsAgent } from "https";
 import { config } from "../../config.js";
 import { logger } from "../../utils/logger.js";
@@ -13,6 +13,13 @@ export interface DownloadedFile {
   buffer: Buffer;
   filePath: string;
   mimeType?: string;
+}
+
+export class TelegramFileTooLargeError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "TelegramFileTooLargeError";
+  }
 }
 
 function telegramFileUrlBase(): string {
@@ -77,15 +84,30 @@ function getRetryAfterSeconds(response: Awaited<ReturnType<typeof nodeFetch>>): 
 export async function downloadTelegramFile(api: Api, fileId: string): Promise<DownloadedFile> {
   logger.debug(`[FileDownload] Getting file info for fileId=${fileId}`);
 
-  const file = await api.getFile(fileId);
-
-  if (!file.file_path) {
-    throw new Error("File path not available from Telegram");
+  let file: Awaited<ReturnType<Api["getFile"]>>;
+  try {
+    file = await api.getFile(fileId);
+  } catch (error) {
+    if (
+      error instanceof GrammyError &&
+      error.method === "getFile" &&
+      error.error_code === 400 &&
+      /^(?:Bad Request:\s*)?file (?:is )?too (?:big|large)$/i.test(error.description.trim())
+    ) {
+      throw new TelegramFileTooLargeError(error.description);
+    }
+    throw error;
   }
 
   if (file.file_size && file.file_size > MAX_FILE_SIZE_BYTES) {
     const sizeMb = (file.file_size / (1024 * 1024)).toFixed(2);
-    throw new Error(`File too large: ${sizeMb}MB (max 20MB)`);
+    throw new TelegramFileTooLargeError(
+      `File too large: ${sizeMb}MB (max ${MAX_FILE_SIZE_BYTES / (1024 * 1024)}MB)`,
+    );
+  }
+
+  if (!file.file_path) {
+    throw new Error("File path not available from Telegram");
   }
 
   const fileUrl = buildTelegramFileUrl(file.file_path);
