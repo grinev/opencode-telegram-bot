@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ChildProcess } from "node:child_process";
 import type { Context } from "grammy";
-import { t } from "../../../src/i18n/index.js";
+import { SUPPORTED_LOCALES, t } from "../../../src/i18n/index.js";
 
 const mocked = vi.hoisted(() => ({
   healthMock: vi.fn(),
@@ -11,11 +11,12 @@ const mocked = vi.hoisted(() => ({
   explainFailedHealthCheckMock: vi.fn(),
   notifyReadyMock: vi.fn(),
   notifyUnavailableMock: vi.fn(),
-  editBotTextMock: vi.fn(),
+  editBotTextMock: vi.fn<(options: { text: string }) => Promise<void>>(),
   loggerDebugMock: vi.fn(),
   loggerInfoMock: vi.fn(),
   loggerWarnMock: vi.fn(),
   loggerErrorMock: vi.fn(),
+  serverVersion: "v1" as "v1" | "v2",
   config: {
     opencode: {
       apiUrl: "http://localhost:4096",
@@ -33,7 +34,9 @@ vi.mock("../../../src/opencode/client.js", () => ({
       health: mocked.healthMock,
     },
   },
-  opencodeServerVersion: "v1",
+  get opencodeServerVersion() {
+    return mocked.serverVersion;
+  },
 }));
 
 vi.mock("../../../src/opencode/local-start.js", () => ({
@@ -83,7 +86,7 @@ function createDeps() {
   });
 }
 
-function createChildProcess(pid: number): ChildProcess {
+function createChildProcess(pid?: number): ChildProcess {
   return {
     pid,
     once: vi.fn(),
@@ -106,6 +109,7 @@ describe("bot/commands/opencode-start-command", () => {
     mocked.loggerWarnMock.mockReset();
     mocked.loggerErrorMock.mockReset();
 
+    mocked.serverVersion = "v1";
     mocked.config.opencode.apiUrl = "http://localhost:4096";
     mocked.resolveLocalOpencodeTargetMock.mockReturnValue({ host: "localhost", port: 4096 });
     mocked.resolveUnavailableMock.mockResolvedValue({ kind: "start" });
@@ -210,8 +214,46 @@ describe("bot/commands/opencode-start-command", () => {
     );
     expect(ctx.reply).toHaveBeenCalledTimes(1);
     expect(ctx.reply).toHaveBeenCalledWith(t("opencode_start.error"));
+    expect(mocked.editBotTextMock).not.toHaveBeenCalled();
     expect(mocked.startLocalOpencodeServerMock).not.toHaveBeenCalled();
     expect(mocked.notifyReadyMock).not.toHaveBeenCalled();
+  });
+
+  it.each(
+    SUPPORTED_LOCALES.flatMap((locale) => [
+      { locale, version: "v1" as const, installCommand: "npm install -g opencode-ai" },
+      { locale, version: "v2" as const, installCommand: "npm install -g @opencode/cli" },
+    ]),
+  )(
+    "offers the $version install command in $locale when launch returns no PID",
+    async ({ locale, version, installCommand }) => {
+      const ctx = createContext();
+      vi.stubEnv("BOT_LOCALE", locale);
+      mocked.serverVersion = version;
+      mocked.healthMock.mockRejectedValue(new Error("offline"));
+      mocked.startLocalOpencodeServerMock.mockReturnValue(createChildProcess());
+
+      await opencodeStartCommand(ctx as never, createDeps());
+
+      expect(mocked.editBotTextMock).toHaveBeenCalledTimes(1);
+      const lines = mocked.editBotTextMock.mock.calls[0]?.[0].text.split("\n");
+      expect(lines?.slice(-2)).toEqual(["opencode --version", installCommand]);
+      expect(lines?.filter((line) => line.includes("npm install"))).toEqual([installCommand]);
+    },
+  );
+
+  it("replies with the generic start failure without a hint when launch throws", async () => {
+    const ctx = createContext();
+    mocked.healthMock.mockRejectedValue(new Error("offline"));
+    mocked.startLocalOpencodeServerMock.mockImplementation(() => {
+      throw new Error("launch failed");
+    });
+
+    await opencodeStartCommand(ctx as never, createDeps());
+
+    expect(ctx.reply).toHaveBeenCalledTimes(2);
+    expect(ctx.reply).toHaveBeenLastCalledWith(t("opencode_start.error"));
+    expect(mocked.editBotTextMock).not.toHaveBeenCalled();
   });
 
   it("connects to a registered server on another port and names its address", async () => {
