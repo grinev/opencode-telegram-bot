@@ -5,6 +5,8 @@ import type { ModelInfo } from "../../app/types/model.js";
 import type { ContextInfo } from "./keyboard-types.js";
 import { t } from "../../i18n/index.js";
 import { getDashboardButtonLabel } from "./dashboard-button.js";
+import { formatSessionSummaryButtonLabel } from "./session-summary-button.js";
+import type { SessionStatusCounts } from "../../app/managers/session-counts-manager.js";
 
 /**
  * Format token count for display (e.g., 150000 -> "150K", 1500000 -> "1.5M")
@@ -44,6 +46,7 @@ export function createMainKeyboard(
   variantName?: string,
   queuedPromptLabels: string[] = [],
   goalLabels: string[] = [],
+  sessionCounts?: SessionStatusCounts | null,
 ): Keyboard {
   const keyboard = new Keyboard();
   const agentText = getAgentButtonLabel(currentAgent);
@@ -78,6 +81,9 @@ export function createMainKeyboard(
 
   // Model and variant buttons
   keyboard.text(modelText).text(variantText).row();
+
+  // The session summary is the one-tap entry to the Recent picker.
+  keyboard.text(formatSessionSummaryButtonLabel(sessionCounts)).row();
 
   return keyboard.resized().persistent();
 }

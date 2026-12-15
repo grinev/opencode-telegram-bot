@@ -13,6 +13,7 @@ import {
   DASHBOARD_CLOSE_CALLBACK,
   GOAL_BUTTON_TEXT_PATTERN,
   QUEUED_PROMPT_BUTTON_TEXT_PATTERN,
+  SESSION_SUMMARY_BUTTON_TEXT_PATTERN,
 } from "../message-patterns.js";
 import type { LocalCommandRegistry } from "../../app/services/local-command-registry.js";
 import { isKnownCommand } from "../routers/command-utils.js";
@@ -51,6 +52,11 @@ function allowsBusyInteraction(kind: InteractionKind | undefined): boolean {
 function isQueuedPromptButtonPress(ctx: Context): boolean {
   const text = ctx.message?.text;
   return typeof text === "string" && QUEUED_PROMPT_BUTTON_TEXT_PATTERN.test(text);
+}
+
+function isSessionSummaryButtonPress(ctx: Context): boolean {
+  const text = ctx.message?.text;
+  return typeof text === "string" && SESSION_SUMMARY_BUTTON_TEXT_PATTERN.test(text);
 }
 
 export function isDashboardOpen(ctx: Context): boolean {
@@ -203,6 +209,28 @@ export function resolveInteractionGuardDecision(
       : createAllowDecision(inputType, null);
   }
   const isBusy = foregroundSessionState.isBusy() || attachManager.isBusy();
+  const recentInline =
+    state?.kind === "inline" &&
+    state.metadata.menuKind === "recent";
+  const sessionSummaryPress = isSessionSummaryButtonPress(ctx);
+  const recentCommand = command === "/recent";
+  const recentCallback = ctx.callbackQuery?.data?.startsWith("recent:") === true;
+
+  // The status button and the Recent picker are the one-tap switch path. They
+  // may run while a session is busy, but must not replace an approval or poll.
+  if (sessionSummaryPress || recentCommand || recentCallback) {
+    if (!state || recentInline) {
+      return createAllowDecision(inputType, state, command, isBusy);
+    }
+
+    return createBlockDecision(
+      inputType,
+      state,
+      getExpectedInputBlockReason(state.expectedInput),
+      command,
+      isBusy,
+    );
+  }
 
   const goalLabel = typeof ctx.message?.text === "string" && GOAL_BUTTON_TEXT_PATTERN.test(ctx.message.text);
   if (goalLabel && state) {

@@ -62,12 +62,16 @@ function projectNames(rows: RecentSession[]): string[] {
   return rows.map(({ session }) => names.get(session.directory) ?? getProjectFolderName(session.directory));
 }
 
-export function buildRecentMenu(rows: RecentSession[]): { text: string; keyboard: InlineKeyboard } {
+export function buildRecentMenu(
+  rows: RecentSession[],
+  currentSessionId?: string,
+): { text: string; keyboard: InlineKeyboard } {
   const keyboard = new InlineKeyboard();
   const names = projectLabels(projectNames(rows));
   rows.forEach(({ session, status }, index) => {
     const project = names[index] ?? "";
-    const prefix = `${GLYPHS[status]} [${project}] `;
+    const current = currentSessionId === session.id ? "▶ " : "";
+    const prefix = `${current}${GLYPHS[status]} [${project}] `;
     const available = Math.max(0, 64 - [...prefix].length);
     const displayTitle = formatSessionTitle(session.title);
     const title = [...displayTitle];
