@@ -105,8 +105,9 @@ function mockContext(overrides: Record<string, unknown> = {}) {
     message: undefined,
     chat: { id: 123 },
     answerCallbackQuery: vi.fn().mockResolvedValue(undefined),
-    reply: vi.fn().mockResolvedValue({ message_id: 999 }),
+    reply: vi.fn().mockResolvedValue({ message_id: 999, chat: { id: 123 } }),
     deleteMessage: vi.fn().mockResolvedValue(undefined),
+    api: { editMessageReplyMarkup: vi.fn().mockResolvedValue(true) },
     ...overrides,
   } as unknown as import("grammy").Context;
 }
@@ -453,6 +454,38 @@ describe("bot model selection", () => {
   });
 
   describe("handleModelSearchCallback", () => {
+    it("offers the same Cancel under the first and repeated model search prompts", async () => {
+      const deps = createTestAppContainer();
+      deps.interactionManager.start({
+        kind: "inline",
+        expectedInput: "callback",
+        metadata: { menuKind: "model", messageId: 10 },
+      });
+      const first = mockContext({ callbackQuery: { data: "model:search", message: { message_id: 10 } } });
+      await handleModelSearchCallback(first, deps);
+      const prompt = [
+        t("model.search.prompt"),
+        {
+          reply_markup: expect.objectContaining({
+            inline_keyboard: [[{ text: t("inline.button.cancel"), callback_data: "model:search:cancel" }]],
+          }),
+        },
+      ];
+      expect(first.reply).toHaveBeenCalledWith(...prompt);
+      expect(deps.interactionManager.getSnapshot()?.metadata.messageId).toBe(999);
+
+      mocked.searchModelsMock.mockResolvedValue([]);
+      const input = mockContext({ message: { text: "nothing" } });
+      vi.mocked(input.reply).mockResolvedValueOnce({ message_id: 1000, chat: { id: 123 } } as never);
+      await handleModelSearchTextInput(input, deps);
+      const again = mockContext({
+        callbackQuery: { data: "model:search:again", message: { message_id: 1000 } },
+      });
+      await handleModelSearchResults(again, deps);
+      expect(input.api.editMessageReplyMarkup).toHaveBeenCalledWith(123, 999);
+      expect(again.reply).toHaveBeenCalledWith(...prompt);
+    });
+
     it("returns false when callback data does not match", async () => {
       const ctx = mockContext({
         callbackQuery: { data: "model:openai:gpt-4o" },
@@ -545,11 +578,8 @@ describe("bot model selection", () => {
       });
 
       const result = await handleModelSearchTextInput(ctx, createDeps());
-      const replyCall = defined(vi.mocked(ctx.reply).mock.calls[0]);
-      const replyOptions = replyCall[1] as {
-        reply_markup: { inline_keyboard: Array<Array<{ callback_data?: string }>> };
-      };
-      const callbackData = defined(replyOptions.reply_markup.inline_keyboard[0]?.[0]).callback_data;
+      const options = vi.mocked(ctx.api.editMessageReplyMarkup).mock.calls[0]?.[2];
+      const callbackData = getCallbackData(defined(options?.reply_markup?.inline_keyboard[0]?.[0]));
 
       expect(result).toBe(true);
       expect(callbackData).toBe("model:result:0");
@@ -578,7 +608,7 @@ describe("bot model selection", () => {
       mocked.interactionManagerGetSnapshotMock.mockReturnValue(null);
 
       const ctx = mockContext({
-        callbackQuery: { data: "model:search:cancel" },
+        callbackQuery: { data: "model:result:0" },
       });
 
       const result = await handleModelSearchResults(ctx, createDeps());
@@ -593,7 +623,7 @@ describe("bot model selection", () => {
       });
 
       const ctx = mockContext({
-        callbackQuery: { data: "model:search:cancel" },
+        callbackQuery: { data: "model:result:0" },
       });
 
       const result = await handleModelSearchResults(ctx, createDeps());
@@ -608,7 +638,7 @@ describe("bot model selection", () => {
       });
 
       const ctx = mockContext({
-        callbackQuery: { data: "model:search:cancel" },
+        callbackQuery: { data: "model:result:0" },
       });
 
       const result = await handleModelSearchResults(ctx, createDeps());
@@ -688,7 +718,6 @@ describe("bot model selection", () => {
         expect.objectContaining({ reply_markup: expect.anything() }),
       );
       expect(mocked.interactionManagerTransitionMock).toHaveBeenCalledWith({
-        expectedInput: "callback",
         metadata: {
           flow: "model-search",
           stage: "results",

@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Context } from "grammy";
 import { defined } from "../../helpers/defined.js";
+import { startInteractionForTest } from "../../helpers/interaction.js";
 
 const mocked = vi.hoisted(() => ({
   resetInteractionError: vi.fn(),
@@ -226,6 +227,29 @@ describe("bot/callbacks/callback-router", () => {
     }
   });
 
+  it("routes an old search Cancel around prefix handlers without touching a new interaction", async () => {
+    const container = createTestAppContainer({
+      setTelegramContext: vi.fn(),
+      resetInteractionError: mocked.resetInteractionError,
+    });
+    startInteractionForTest(container.interactionManager, {
+      kind: "rename",
+      expectedInput: "text",
+    });
+    const callback = registerAndGetCallback(container);
+    const ctx = createCallbackContext("model:search:cancel");
+    await callback(ctx);
+
+    expect(ctx.answerCallbackQuery).toHaveBeenCalledExactlyOnceWith({
+      text: "inline.inactive_callback",
+      show_alert: true,
+    });
+    expect(container.interactionManager.getSnapshot()?.kind).toBe("rename");
+    expect(mocked.resetInteractionError).not.toHaveBeenCalled();
+    expect(mocked.handleModelSearchResults).not.toHaveBeenCalled();
+    expect(mocked.handleModelSelect).not.toHaveBeenCalled();
+  });
+
   it("answers unknown callbacks", async () => {
     const callback = registerAndGetCallback();
     const ctx = createCallbackContext();
@@ -297,14 +321,16 @@ describe("bot/callbacks/callback-router", () => {
   });
 });
 
-function registerAndGetCallback() {
+function registerAndGetCallback(
+  container = createTestAppContainer({
+    ensureEventSubscription: vi.fn(),
+    setTelegramContext: vi.fn(),
+    resetInteractionError: mocked.resetInteractionError,
+  }),
+) {
   const bot = { on: vi.fn() };
   registerCallbackRouter(bot as never, {
-    container: createTestAppContainer({
-      ensureEventSubscription: vi.fn(),
-      setTelegramContext: vi.fn(),
-      resetInteractionError: mocked.resetInteractionError,
-    }),
+    container,
   });
   return defined(bot.on.mock.calls[0]?.[1]) as (ctx: Context) => Promise<void>;
 }

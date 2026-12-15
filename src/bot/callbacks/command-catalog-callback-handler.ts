@@ -25,6 +25,12 @@ import { t } from "../../i18n/index.js";
 import { formatSessionTitle } from "../../app/formatters/session-title-formatter.js";
 import { cancelMenu } from "./feedback.js";
 import {
+  getSearchState,
+  isSameSearch,
+  runSearchQuery,
+  showSearchPrompt,
+} from "./search-interaction.js";
+import {
   attachToSession,
   detachAttachedSession,
   markAttachedSessionBusy,
@@ -499,62 +505,24 @@ export async function handleCommandsCallback(
 
 type CommandsSearchDeps = Pick<AppContainer, "interactionManager">;
 
-function commandsSearchState(deps: CommandsSearchDeps): Record<string, unknown> | null {
-  const state = deps.interactionManager.getSnapshot();
-  return state?.kind === "custom" && state.metadata.flow === "commands-search"
-    ? state.metadata
-    : null;
-}
-
-function sameCommandsSearch(deps: CommandsSearchDeps, state: Record<string, unknown>): boolean {
-  const current = commandsSearchState(deps);
-  return !!current && current.token === state.token && current.stage === state.stage;
-}
-
-function startCommandsSearch(deps: CommandsSearchDeps): void {
-  deps.interactionManager.start({
-    kind: "custom",
-    expectedInput: "text",
-    allowedCommands: [],
-    metadata: { flow: "commands-search", stage: "input", token: Symbol("commands-search") },
-  });
-}
-
 export async function handleCommandsSearchTextInput(
   ctx: Context,
   deps: CommandsSearchDeps,
 ): Promise<boolean> {
-  const state = commandsSearchState(deps);
-  if (!state || state.stage !== "input" || ctx.message?.text === undefined) return false;
-  const query = ctx.message.text.slice(0, COMMANDS_SEARCH_QUERY_MAX_LENGTH);
-  if (!query.trim()) return true;
-  try {
-    const project = getCurrentProject();
-    if (!project) throw new Error("Project no longer selected");
-    const commands = filterCommandsForSearch(await loadCommandCatalog(project.worktree), query);
-    if (!sameCommandsSearch(deps, state)) return true;
-    const view = buildCommandsSearchView(commands, query, 0, config.bot.commandsListLimit);
-    const sent = await ctx.reply(view.text, { reply_markup: view.keyboard });
-    if (!sameCommandsSearch(deps, state)) return true;
-    deps.interactionManager.transition({
-      expectedInput: "callback",
-      metadata: {
-        ...state,
-        stage: "results",
-        query,
-        commands,
-        projectDirectory: project.worktree,
-        messageId: sent.message_id,
-      },
-    });
-  } catch (error) {
-    logger.error("[Commands] Error searching commands:", error);
-    if (sameCommandsSearch(deps, state)) {
-      deps.interactionManager.clear("commands_search_error");
-      await ctx.reply(t("commands.fetch_error"));
-    }
-  }
-  return true;
+  return runSearchQuery(
+    ctx,
+    deps,
+    "commands-search",
+    ctx.message?.text?.slice(0, COMMANDS_SEARCH_QUERY_MAX_LENGTH),
+    "commands.fetch_error",
+    async (query) => {
+      const project = getCurrentProject();
+      if (!project) throw new Error("Project no longer selected");
+      const commands = filterCommandsForSearch(await loadCommandCatalog(project.worktree), query);
+      const view = buildCommandsSearchView(commands, query, 0, config.bot.commandsListLimit);
+      return { ...view, metadata: { commands, projectDirectory: project.worktree } };
+    },
+  );
 }
 
 async function handleCommandsSearchCallback(
@@ -582,26 +550,19 @@ async function handleCommandsSearchCallback(
       current.metadata.messageId !== initial?.metadata.messageId
     )
       return true;
-    startCommandsSearch(deps);
-    await ctx.reply(t("commands.search.prompt"));
+    await showSearchPrompt(ctx, deps, "commands-search");
     return true;
   }
-  const state = commandsSearchState(deps);
+  const state = getSearchState(deps, "commands-search");
   if (!state || state.stage !== "results" || state.messageId !== getCallbackMessageId(ctx)) {
     await ctx.answerCallbackQuery({ text: t("inline.inactive_callback"), show_alert: true });
-    return true;
-  }
-  if (data === `${COMMANDS_CALLBACK_SEARCH}:cancel`) {
-    deps.interactionManager.clear("commands_search_cancelled");
-    await cancelMenu(ctx);
     return true;
   }
   if (data === `${COMMANDS_CALLBACK_SEARCH}:again`) {
     await ctx.answerCallbackQuery().catch(() => {});
     await ctx.deleteMessage().catch(() => {});
-    if (!sameCommandsSearch(deps, state)) return true;
-    startCommandsSearch(deps);
-    await ctx.reply(t("commands.search.prompt"));
+    if (!isSameSearch(deps, state)) return true;
+    await showSearchPrompt(ctx, deps, "commands-search");
     return true;
   }
   if (data?.startsWith(`${COMMANDS_CALLBACK_SEARCH}:page:`)) {
@@ -614,7 +575,7 @@ async function handleCommandsSearchCallback(
         await loadCommandCatalog(project.worktree),
         state.query,
       );
-      if (!sameCommandsSearch(deps, state)) {
+      if (!isSameSearch(deps, state)) {
         await ctx.answerCallbackQuery().catch(() => {});
         return true;
       }
@@ -625,7 +586,7 @@ async function handleCommandsSearchCallback(
         config.bot.commandsListLimit,
       );
       await ctx.editMessageText(view.text, { reply_markup: view.keyboard });
-      if (!sameCommandsSearch(deps, state)) {
+      if (!isSameSearch(deps, state)) {
         await ctx.answerCallbackQuery().catch(() => {});
         return true;
       }
@@ -650,11 +611,11 @@ async function handleCommandsSearchCallback(
     }
     try {
       await ctx.answerCallbackQuery();
-      if (!sameCommandsSearch(deps, state)) return true;
+      if (!isSameSearch(deps, state)) return true;
       await ctx.editMessageText(t("commands.confirm", { command: `/${selectedCommand.name}` }), {
         reply_markup: buildCommandsConfirmKeyboard(),
       });
-      if (!sameCommandsSearch(deps, state)) return true;
+      if (!isSameSearch(deps, state)) return true;
       deps.interactionManager.transition({
         expectedInput: "mixed",
         allowedCommands: [...DEFAULT_ALLOWED_INTERACTION_COMMANDS],
@@ -668,7 +629,7 @@ async function handleCommandsSearchCallback(
       });
     } catch (error) {
       logger.error("[Commands] Error selecting search result:", error);
-      if (sameCommandsSearch(deps, state)) {
+      if (isSameSearch(deps, state)) {
         deps.interactionManager.clear("commands_search_select_error");
         await ctx.answerCallbackQuery({ text: t("callback.processing_error") }).catch(() => {});
       } else {

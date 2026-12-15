@@ -1,10 +1,12 @@
 import { projectSearchFallback, type I18nDictionary } from "./en.js";
 
+const cancel = "❌ 取消";
+
 export const zh: I18nDictionary = {
   "assistant.image.unavailable": "图片不可用：{name}",
   "assistant.image.unsupported": "不支持的图片格式：{name}",
   "assistant.image.too_large": "图片超出 Telegram 照片限制：{name}",
-  ...projectSearchFallback,
+  ...projectSearchFallback(cancel),
   "projects.search.prompt": "🔍 请输入项目名称：",
   "projects.search.results": "\"{query}\" 的搜索结果：",
   "projects.search.no_results": "未找到与 \"{query}\" 匹配的项目",
@@ -62,7 +64,7 @@ export const zh: I18nDictionary = {
   "question.blocked.expected_answer": "⚠️ 请使用按钮、自定义回答或取消来回答当前问题。",
   "question.blocked.command_not_allowed": "⚠️ 在当前问答流程完成之前不可用此命令。",
 
-  "inline.button.cancel": "❌ 取消",
+  "inline.button.cancel": cancel,
   "inline.button.close": "❌ 关闭",
   "inline.inactive_callback": "此菜单已失效",
 

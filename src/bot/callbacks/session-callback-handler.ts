@@ -26,7 +26,13 @@ import { safeBackgroundTask } from "../../utils/safe-background-task.js";
 import { config } from "../../config.js";
 import { t } from "../../i18n/index.js";
 import { formatSessionTitle } from "../../app/formatters/session-title-formatter.js";
-import { alert, cancelMenu, failure } from "./feedback.js";
+import { alert, failure } from "./feedback.js";
+import {
+  getSearchState,
+  isSameSearch,
+  runSearchQuery,
+  showSearchPrompt,
+} from "./search-interaction.js";
 import { attachToSession } from "../../app/services/attach-service.js";
 import { renderAssistantFinalPartsSafe } from "../messages/assistant-rendering.js";
 import {
@@ -81,62 +87,25 @@ export type BackgroundSessionOpenDeps = SessionSelectDeps &
 
 type SessionSearchDeps = Pick<AppContainer, "interactionManager">;
 
-function sessionSearchState(deps: SessionSearchDeps) {
-  const state = deps.interactionManager.getSnapshot();
-  return state?.kind === "custom" && state.metadata.flow === "session-search"
-    ? state.metadata
-    : null;
-}
-
-function sameSessionSearch(deps: SessionSearchDeps, state: Record<string, unknown>): boolean {
-  const current = sessionSearchState(deps);
-  return !!current && current.token === state.token && current.stage === state.stage;
-}
-
-function startSessionSearch(deps: SessionSearchDeps): void {
-  deps.interactionManager.start({
-    kind: "custom",
-    expectedInput: "text",
-    allowedCommands: [],
-    metadata: { flow: "session-search", stage: "input", token: Symbol("session-search") },
-  });
-}
-
 export async function handleSessionSearchTextInput(
   ctx: Context,
   deps: SessionSearchDeps,
 ): Promise<boolean> {
-  const state = sessionSearchState(deps);
-  if (!state || state.stage !== "input" || ctx.message?.text === undefined) return false;
   // A session title never comes near this length; the cap keeps the heading sendable.
-  const query = ctx.message.text.slice(0, SESSION_SEARCH_QUERY_MAX_LENGTH);
-  if (!query.trim()) return true;
-  try {
-    const project = getCurrentProject();
-    if (!project) throw new Error("Project no longer selected");
-    const sessions = await searchSessions(project.worktree, query);
-    if (!sameSessionSearch(deps, state)) return true;
-    const view = buildSessionSearchView(sessions, query, 0, config.bot.sessionsListLimit);
-    const sent = await ctx.reply(view.text, { reply_markup: view.keyboard });
-    if (!sameSessionSearch(deps, state)) return true;
-    deps.interactionManager.transition({
-      expectedInput: "callback",
-      metadata: {
-        ...state,
-        stage: "results",
-        query,
-        messageId: sent.message_id,
-        ids: sessions.map((session) => session.id),
-      },
-    });
-  } catch (error) {
-    logger.error("[Sessions] Error searching sessions:", error);
-    if (sameSessionSearch(deps, state)) {
-      deps.interactionManager.clear("session_search_error");
-      await ctx.reply(t("sessions.fetch_error"));
-    }
-  }
-  return true;
+  return runSearchQuery(
+    ctx,
+    deps,
+    "session-search",
+    ctx.message?.text?.slice(0, SESSION_SEARCH_QUERY_MAX_LENGTH),
+    "sessions.fetch_error",
+    async (query) => {
+      const project = getCurrentProject();
+      if (!project) throw new Error("Project no longer selected");
+      const sessions = await searchSessions(project.worktree, query);
+      const view = buildSessionSearchView(sessions, query, 0, config.bot.sessionsListLimit);
+      return { ...view, metadata: { ids: sessions.map((session) => session.id) } };
+    },
+  );
 }
 
 export async function handleSessionSearchCallback(
@@ -157,11 +126,10 @@ export async function handleSessionSearchCallback(
     const current = deps.interactionManager.getSnapshot();
     if (current?.kind !== "inline" || current.metadata.messageId !== initial?.metadata.messageId)
       return true;
-    startSessionSearch(deps);
-    await ctx.reply(t("sessions.search.prompt"));
+    await showSearchPrompt(ctx, deps, "session-search");
     return true;
   }
-  const state = sessionSearchState(deps);
+  const state = getSearchState(deps, "session-search");
   if (
     !state ||
     state.stage !== "results" ||
@@ -172,17 +140,11 @@ export async function handleSessionSearchCallback(
       .catch(() => {});
     return true;
   }
-  if (data === "session:search:cancel") {
-    deps.interactionManager.clear("session_search_cancelled");
-    await cancelMenu(ctx);
-    return true;
-  }
   if (data === "session:search:again") {
     await ctx.answerCallbackQuery().catch(() => {});
     await ctx.deleteMessage().catch(() => {});
-    if (!sameSessionSearch(deps, state)) return true;
-    startSessionSearch(deps);
-    await ctx.reply(t("sessions.search.prompt"));
+    if (!isSameSearch(deps, state)) return true;
+    await showSearchPrompt(ctx, deps, "session-search");
     return true;
   }
   if (data.startsWith("session:search:page:")) {
@@ -192,7 +154,7 @@ export async function handleSessionSearchCallback(
       const project = getCurrentProject();
       if (!project) throw new Error("Project no longer selected");
       const sessions = await searchSessions(project.worktree, state.query);
-      if (!sameSessionSearch(deps, state)) {
+      if (!isSameSearch(deps, state)) {
         await ctx.answerCallbackQuery().catch(() => {});
         return true;
       }
@@ -203,7 +165,7 @@ export async function handleSessionSearchCallback(
         config.bot.sessionsListLimit,
       );
       await ctx.editMessageText(view.text, { reply_markup: view.keyboard });
-      if (!sameSessionSearch(deps, state)) {
+      if (!isSameSearch(deps, state)) {
         await ctx.answerCallbackQuery().catch(() => {});
         return true;
       }
@@ -234,7 +196,7 @@ export async function handleSessionSearchCallback(
         searchState: state,
       });
     } catch (error) {
-      if (!sameSessionSearch(deps, state)) {
+      if (!isSameSearch(deps, state)) {
         await ctx.answerCallbackQuery().catch(() => {});
         return true;
       }
@@ -299,7 +261,7 @@ export async function selectSessionById(
     ? { data: options.resolvedSession, error: undefined }
     : await opencodeClient.session.get({ sessionID: sessionId, directory: currentProject.worktree });
 
-  if (options.searchState && !sameSessionSearch(deps, options.searchState)) {
+  if (options.searchState && !isSameSearch(deps, options.searchState)) {
     await ctx.answerCallbackQuery().catch(() => {});
     return;
   }

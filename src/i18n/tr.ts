@@ -1,10 +1,12 @@
 import { projectSearchFallback, type I18nDictionary } from "./en.js";
 
+const cancel = "❌ İptal";
+
 export const tr: I18nDictionary = {
   "assistant.image.unavailable": "Görsel kullanılamıyor: {name}",
   "assistant.image.unsupported": "Desteklenmeyen görsel biçimi: {name}",
   "assistant.image.too_large": "Görsel Telegram fotoğraf sınırlarını aşıyor: {name}",
-  ...projectSearchFallback,
+  ...projectSearchFallback(cancel),
   "projects.search.prompt": "🔍 Proje adını girin:",
   "projects.search.results": "\"{query}\" için arama sonuçları:",
   "projects.search.no_results": "\"{query}\" için proje bulunamadı",
@@ -67,7 +69,7 @@ export const tr: I18nDictionary = {
   "question.blocked.command_not_allowed":
     "⚠️ Geçerli soru akışı tamamlanana kadar bu komut kullanılamaz.",
 
-  "inline.button.cancel": "❌ İptal",
+  "inline.button.cancel": cancel,
   "inline.button.close": "❌ Kapat",
   "inline.inactive_callback": "Bu menü etkin değil",
 

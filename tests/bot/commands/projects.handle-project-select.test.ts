@@ -6,6 +6,7 @@ import {
   handleProjectSearchTextInput,
   handleProjectSelect,
 } from "../../../src/bot/callbacks/project-callback-handler.js";
+import { handleSearchCancel } from "../../../src/bot/callbacks/search-interaction.js";
 import { createTestAppContainer } from "../../helpers/app-container.js";
 import type { AppContainer } from "../../../src/app/bootstrap/app-container.js";
 
@@ -31,7 +32,7 @@ function createCallbackContext(data: string): Context {
     callbackQuery: { data } as Context["callbackQuery"],
     answerCallbackQuery: vi.fn().mockResolvedValue(undefined),
     editMessageText: vi.fn().mockResolvedValue(undefined),
-    reply: vi.fn().mockResolvedValue(undefined),
+    reply: vi.fn().mockResolvedValue({ message_id: 78, chat: { id: 1 } }),
   } as unknown as Context;
 }
 
@@ -132,17 +133,18 @@ describe("bot/commands/projects handleProjectSelect", () => {
     });
     const ctx = {
       message: { text: "  " },
-      reply: vi.fn().mockResolvedValue({ message_id: 77 }),
+      reply: vi.fn().mockResolvedValue({ message_id: 77, chat: { id: 1 } }),
+      api: { editMessageReplyMarkup: vi.fn().mockResolvedValue(true) },
     } as unknown as Context;
     expect(await handleProjectSearchTextInput(ctx, createDeps())).toBe(true);
     expect(mocked.getProjectsMock).not.toHaveBeenCalled();
     Object.assign(ctx.message!, { text: " APP " });
     mocked.getProjectsMock.mockResolvedValue([{ id: "1", worktree: "/test/app" }]);
     await handleProjectSearchTextInput(ctx, createDeps());
-    expect(ctx.reply).toHaveBeenCalledWith(
-      t("projects.search.results", { query: " APP " }),
-      expect.anything(),
-    );
+    expect(ctx.reply).toHaveBeenCalledWith(t("projects.search.results", { query: " APP " }));
+    expect(ctx.api.editMessageReplyMarkup).toHaveBeenCalledWith(1, 77, {
+      reply_markup: expect.anything(),
+    });
     expect(container.interactionManager.getSnapshot()?.expectedInput).toBe("callback");
     expect(container.interactionManager.getSnapshot()?.metadata.ids).toEqual(["1"]);
   });
@@ -170,7 +172,7 @@ describe("bot/commands/projects handleProjectSelect", () => {
 
   it("rejects stale search callbacks without disturbing another interaction", async () => {
     const ctx = createCallbackContext("projects:search:cancel");
-    await handleProjectSearchCallback(ctx, createDeps());
+    await handleSearchCancel(ctx, createDeps());
     expect(ctx.answerCallbackQuery).toHaveBeenCalledWith({
       text: t("inline.inactive_callback"),
       show_alert: true,
@@ -207,7 +209,15 @@ describe("bot/commands/projects handleProjectSelect", () => {
     Object.assign(ctx, { deleteMessage: vi.fn().mockResolvedValue(undefined) });
     await handleProjectSearchCallback(ctx, createDeps());
     expect(container.interactionManager.getSnapshot()?.allowedCommands).toEqual([]);
-    expect(ctx.reply).toHaveBeenCalledWith(t("projects.search.prompt"));
+    const prompt = [
+      t("projects.search.prompt"),
+      {
+        reply_markup: expect.objectContaining({
+          inline_keyboard: [[{ text: t("projects.search.cancel"), callback_data: "projects:search:cancel" }]],
+        }),
+      },
+    ];
+    expect(ctx.reply).toHaveBeenNthCalledWith(1, ...prompt);
     container.interactionManager.transition({
       expectedInput: "callback",
       metadata: { flow: "project-search", stage: "results", messageId: 77 },
@@ -217,6 +227,7 @@ describe("bot/commands/projects handleProjectSelect", () => {
       message: { message_id: 77 },
     });
     await handleProjectSearchCallback(ctx, createDeps());
+    expect(ctx.reply).toHaveBeenNthCalledWith(2, ...prompt);
     expect(container.interactionManager.getSnapshot()?.expectedInput).toBe("text");
   });
 
@@ -240,19 +251,21 @@ describe("bot/commands/projects handleProjectSelect", () => {
     expect(container.interactionManager.getSnapshot()?.metadata.ids).toEqual(["new"]);
   });
 
-  it("cancels search results and deletes the message", async () => {
+  it("cancels search results while busy without stopping the run", async () => {
     container.interactionManager.start({
       kind: "custom",
       expectedInput: "callback",
-      metadata: { flow: "project-search", stage: "results", messageId: 77 },
+      metadata: { flow: "project-search", stage: "results", messageId: 77, chatId: 1 },
     });
+    container.foregroundSessionState.markBusy("session-1", "/repo");
     const ctx = createCallbackContext("projects:search:cancel");
-    Object.assign(ctx.callbackQuery!, { message: { message_id: 77 } });
+    Object.assign(ctx.callbackQuery!, { message: { message_id: 77, chat: { id: 1 } } });
     Object.assign(ctx, { deleteMessage: vi.fn().mockResolvedValue(undefined) });
-    await handleProjectSearchCallback(ctx, createDeps());
+    await handleSearchCancel(ctx, createDeps());
     expect(container.interactionManager.getSnapshot()).toBeNull();
     expect(ctx.answerCallbackQuery).toHaveBeenCalledWith({ text: t("common.cancelled") });
     expect(ctx.deleteMessage).toHaveBeenCalled();
+    expect(container.foregroundSessionState.isBusy()).toBe(true);
   });
 
   it("blocks result callbacks while busy without clearing search", async () => {
@@ -262,7 +275,7 @@ describe("bot/commands/projects handleProjectSelect", () => {
       metadata: { flow: "project-search", stage: "results", messageId: 77 },
     });
     container.foregroundSessionState.markBusy("session-1", "/repo");
-    const ctx = createCallbackContext("projects:search:cancel");
+    const ctx = createCallbackContext("projects:search:again");
     await handleProjectSearchCallback(ctx, createDeps());
     expect(ctx.answerCallbackQuery).toHaveBeenCalledWith({ text: t("bot.session_busy") });
     expect(container.interactionManager.getSnapshot()?.metadata.flow).toBe("project-search");

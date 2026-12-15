@@ -162,13 +162,14 @@ function createSessionMessage(
 function createCommandContext(): Context {
   return {
     chat: { id: 111 },
-    reply: vi.fn().mockResolvedValue({ message_id: 456 }),
+    reply: vi.fn().mockResolvedValue({ message_id: 456, chat: { id: 111 } }),
     answerCallbackQuery: vi.fn().mockResolvedValue(undefined),
     deleteMessage: vi.fn().mockResolvedValue(undefined),
     api: {
       sendMessage: vi.fn().mockResolvedValue({ message_id: 999 }),
       deleteMessage: vi.fn().mockResolvedValue(true),
       editMessageText: vi.fn().mockResolvedValue(true),
+      editMessageReplyMarkup: vi.fn().mockResolvedValue(true),
     },
   } as unknown as Context;
 }
@@ -186,7 +187,7 @@ function createCallbackContext(data: string, messageId: number): Context {
     deleteMessage: vi.fn().mockResolvedValue(undefined),
     editMessageText: vi.fn().mockResolvedValue(undefined),
     editMessageReplyMarkup: vi.fn().mockResolvedValue(undefined),
-    reply: vi.fn().mockResolvedValue(undefined),
+    reply: vi.fn().mockResolvedValue({ message_id: 457, chat: { id: 111 } }),
     api: {
       sendMessage: vi.fn().mockResolvedValue({ message_id: 888 }),
       sendRichMessage: vi
@@ -316,22 +317,32 @@ describe("bot/commands/sessions", () => {
     const search = createCallbackContext("session:search", 456);
     await handleSessionSearchCallback(search, createDeps());
     expect(search.deleteMessage).toHaveBeenCalled();
+    const prompt = [
+      t("sessions.search.prompt"),
+      {
+        reply_markup: expect.objectContaining({
+          inline_keyboard: [[{ text: t("sessions.search.cancel"), callback_data: "session:search:cancel" }]],
+        }),
+      },
+    ];
+    expect(search.reply).toHaveBeenCalledWith(...prompt);
     const text = {
       ...createCommandContext(),
       message: { text: " SESSION " },
     } as unknown as Context;
     await handleSessionSearchTextInput(text, createDeps());
     expect(mocked.sessionListMock).toHaveBeenCalledWith({ directory: "/repo", roots: true });
-    expect(text.reply).toHaveBeenCalledWith(
-      t("sessions.search.results", { query: " SESSION " }),
-      expect.anything(),
-    );
+    expect(text.reply).toHaveBeenCalledWith(t("sessions.search.results", { query: " SESSION " }));
+    expect(text.api.editMessageReplyMarkup).toHaveBeenCalledWith(111, 457);
     const page = createCallbackContext("session:search:page:1", 456);
     await handleSessionSearchCallback(page, createDeps());
     expect(page.editMessageText).toHaveBeenCalledWith(
       t("sessions.search.results_page", { query: " SESSION ", page: 2 }),
       expect.anything(),
     );
+    const again = createCallbackContext("session:search:again", 456);
+    await handleSessionSearchCallback(again, createDeps());
+    expect(again.reply).toHaveBeenCalledWith(...prompt);
   });
 
   it("marks the attached session in the list without moving it to the first row", async () => {
@@ -361,10 +372,8 @@ describe("bot/commands/sessions", () => {
 
     const ctx = { ...createCommandContext(), message: { text: "Session" } } as unknown as Context;
     await handleSessionSearchTextInput(ctx, createDeps());
-    const options = (ctx.reply as ReturnType<typeof vi.fn>).mock.calls[0]?.[1] as {
-      reply_markup: { inline_keyboard: Array<Array<{ text: string; callback_data?: string }>> };
-    };
-    expect(options.reply_markup.inline_keyboard[0]?.[0]?.text).not.toContain(
+    const options = vi.mocked(ctx.api.editMessageReplyMarkup).mock.calls[0]?.[2];
+    expect(options?.reply_markup?.inline_keyboard[0]?.[0]?.text).not.toContain(
       t("sessions.current_marker"),
     );
 
@@ -395,12 +404,13 @@ describe("bot/commands/sessions", () => {
 
     const text = { ...createCommandContext(), message: { text: "Session" } } as unknown as Context;
     await handleSessionSearchTextInput(text, createDeps());
-    const options = (text.reply as ReturnType<typeof vi.fn>).mock.calls[0]?.[1] as {
-      reply_markup: { inline_keyboard: Array<Array<{ callback_data?: string }>> };
-    };
-    const resultButton = options.reply_markup.inline_keyboard[1]?.[0];
+    const options = vi.mocked(text.api.editMessageReplyMarkup).mock.calls[0]?.[2];
+    const resultButton = options?.reply_markup?.inline_keyboard[1]?.[0];
 
-    const ctx = createCallbackContext(defined(resultButton?.callback_data), 456);
+    const ctx = createCallbackContext(
+      defined(resultButton && "callback_data" in resultButton ? resultButton.callback_data : undefined),
+      456,
+    );
     await handleSessionSearchCallback(ctx, createDeps());
 
     expect(mocked.sessionGetMock).toHaveBeenCalledWith({
@@ -450,9 +460,7 @@ describe("bot/commands/sessions", () => {
     await handleSessionSearchTextInput(ctx, createDeps());
 
     const capped = "x".repeat(100);
-    expect(ctx.reply).toHaveBeenCalledWith(t("sessions.search.no_results", { query: capped }), {
-      reply_markup: expect.anything(),
-    });
+    expect(ctx.reply).toHaveBeenCalledWith(t("sessions.search.no_results", { query: capped }));
     const state = container.interactionManager.getSnapshot();
     expect(state?.metadata.query).toBe(capped);
   });

@@ -211,6 +211,44 @@ describe("bot/rich-message-routing", () => {
     expect(mocked.queuePromptForMerging).not.toHaveBeenCalled();
   });
 
+  it.each([
+    ["input", false],
+    ["results", false],
+    ["input", true],
+    ["results", true],
+  ] as const)(
+    "does not forward a command entity with a nonzero offset during search %s (compaction: %s)",
+    async (stage, compacting) => {
+      if (compacting) {
+        const session = { id: "ses-1", title: "Session", directory: "/repo" };
+        mocked.getCurrentSession.mockReturnValue(session);
+        container.manualCompaction.reserve(session);
+      }
+      container.interactionManager.start({
+        kind: "custom",
+        expectedInput: stage === "input" ? "text" : "callback",
+        allowedCommands: [],
+        metadata: { flow: "model-search", stage, token: Symbol("search") },
+      });
+      const { bot } = createRoutingBot();
+      await bot.handleUpdate({
+        update_id: 1,
+        message: {
+          message_id: 10,
+          date: 1,
+          chat: { id: config.telegram.allowedUserId, type: "private", first_name: "User" },
+          from: { id: config.telegram.allowedUserId, is_bot: false, first_name: "User" },
+          text: "\u00a0/abort",
+          entities: [{ type: "bot_command", offset: 1, length: 6 }],
+        },
+      });
+
+      expect(mocked.handleModelSearchTextInput).not.toHaveBeenCalled();
+      expect(mocked.queuePromptForMerging).not.toHaveBeenCalled();
+      expect(container.interactionManager.getSnapshot()?.metadata.stage).toBe(stage);
+    },
+  );
+
   it("answers an unknown slash-prefixed rich message", async () => {
     const { bot, replies } = createRoutingBot();
 

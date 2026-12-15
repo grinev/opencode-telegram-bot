@@ -18,6 +18,7 @@ import {
 import { logger } from "../../utils/logger.js";
 import { t } from "../../i18n/index.js";
 import { getIncomingPrompt } from "../handlers/rich-message-handler.js";
+import { bindSearchText } from "../callbacks/search-interaction.js";
 import type { LocalCommandRegistry } from "../../app/services/local-command-registry.js";
 
 export interface InteractionGuardDeps extends InteractionGuardDecisionDeps, RunControlDeps {
@@ -134,6 +135,7 @@ export async function interactionGuardMiddleware(
 ): Promise<void> {
   const compaction = resolveCompactionInput(ctx, deps);
   if (compaction === "allow") {
+    bindSearchText(ctx, deps.interactionManager.getSnapshot());
     await next();
     return;
   }
@@ -154,6 +156,9 @@ export async function interactionGuardMiddleware(
   }
 
   if (decision.allow) {
+    if (decision.inputType === "text" || decision.inputType === "command") {
+      bindSearchText(ctx, decision.state);
+    }
     await next();
     return;
   }

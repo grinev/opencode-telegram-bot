@@ -187,6 +187,7 @@ Interaction routing rules:
 - Agent questions and permission requests are shown one after another: one arriving while another holds the slot waits, and waiting requests appear in the order they arrived; a new question from the session whose poll is on screen replaces it, one from another session (a parallel subagent) waits; `/abort`, `/detach` and `/opencode_stop` drop everything waiting
 - While an interaction is active, unrelated input is blocked with a contextual hint
 - Allowed utility commands during active interactions: `/help`, `/status`, `/abort`, `/detach`, `/opencode_stop`. An idle search can restrict other utility commands, but not `/abort`, which ends the search
+- In `/projects`, `/sessions`, `/commands`, `/skills` and the model picker, Cancel under a search prompt (including Search again) or the results closes only that search, even during a lookup or a running OpenCode turn. It does not go back to the list or interrupt OpenCode; `/abort` remains a separate action. The button below the query prompt is removed once results or a load-error notice appear
 - Unknown slash commands return an explicit fallback message
 - Interaction flows do not expire automatically and wait for explicit completion (`answer`, `cancel`, `/abort`, `/detach`, reset/cleanup)
 

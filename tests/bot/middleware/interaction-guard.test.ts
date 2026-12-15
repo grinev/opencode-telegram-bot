@@ -210,7 +210,6 @@ describe("interactionGuardMiddleware", () => {
       `${catalog}:search:page:1`,
       `${catalog}:search:result:0`,
       `${catalog}:search:again`,
-      `${catalog}:search:cancel`,
     ])("blocks %s during a run and keeps the search waiting", async (input) => {
       startSearch(input === "query" ? "input" : "results");
       deps.foregroundSessionState.markBusy("session-1", "repo");
@@ -224,6 +223,20 @@ describe("interactionGuardMiddleware", () => {
       } else {
         expect(ctx.answerCallbackQuery).toHaveBeenCalledWith({ text: t("bot.session_busy") });
       }
+      expect(deps.interactionManager.getSnapshot()).toEqual(before);
+    });
+
+    it.each(["input", "results"] as const)("passes only search Cancel during a run in %s", async (stage) => {
+      startSearch(stage);
+      deps.foregroundSessionState.markBusy("session-1", "repo");
+      const before = deps.interactionManager.getSnapshot();
+      const cancel = createCallbackContext(`${catalog}:search:cancel`);
+      const next = vi.fn();
+
+      await interactionGuardMiddleware(cancel, next, deps);
+
+      expect(next).toHaveBeenCalledTimes(1);
+      expect(cancel.answerCallbackQuery).not.toHaveBeenCalled();
       expect(deps.interactionManager.getSnapshot()).toEqual(before);
     });
 
