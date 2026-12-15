@@ -218,9 +218,14 @@ export const tr: I18nDictionary = {
   "projects.selected":
     "✅ Proje seçildi: {project}\n\n📋 Oturum sıfırlandı. Bu proje için /sessions veya /new kullanın.",
   "projects.select_error": "🔴 Proje seçilemedi.",
+  "projects.folder_filtered":
+    "Bu klasör, proje klasörü ayarları nedeniyle kullanılamıyor. /projects ile başka bir proje seçin.",
+  "config.project_folder_invalid_path":
+    "{variable} içinde geçersiz yol: {path}. Mutlak bir yol veya ~ ile başlayan bir yol kullanın.",
 
   "sessions.project_not_selected": "🏗 Proje seçilmedi.\n\nÖnce /projects ile bir proje seçin.",
   "sessions.empty": "📭 Oturum bulunamadı.\n\n/new ile yeni bir oturum oluşturun.",
+  "sessions.empty_filtered": "📭 Oturum bulunamadı.\n\n/projects ile başka bir proje seçin.",
   "sessions.select": "Bir oturum seçin:",
   "sessions.select_page": "Bir oturum seçin (sayfa {page}):",
   "sessions.fetch_error":
@@ -754,6 +759,8 @@ export const tr: I18nDictionary = {
   "open.next_page": "Sonraki ➡️",
   "open.select_current": "✅ Bu klasörü seç",
   "open.select_root": "📂 Göz atmak için bir kök dizin seçin:",
+  "open.no_allowed_roots":
+    "/open için kullanılabilir klasör yok. .env dosyasındaki dahil etme ve hariç tutma listelerini kontrol edin.",
   "open.access_denied": "⛔ Erişim reddedildi: yol izin verilen kök dizinlerin dışında",
   "open.scan_error": "🔴 Dizine göz atılamıyor: {error}",
   "open.open_error": "🔴 Dizin tarayıcısı açılamadı.",

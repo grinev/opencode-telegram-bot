@@ -15,6 +15,7 @@ import {
   filterCommandsForSearch,
 } from "../../../src/bot/menus/command-catalog-menu.js";
 import { t } from "../../../src/i18n/index.js";
+import { config } from "../../../src/config.js";
 import { defined } from "../../helpers/defined.js";
 import { logger } from "../../../src/utils/logger.js";
 import { createTestAppContainer } from "../../helpers/app-container.js";
@@ -195,6 +196,7 @@ function getScheduledBackgroundTask(): {
 let container: AppContainer;
 
 beforeEach(() => {
+  config.projectFolders.exclude = [];
   container = createTestAppContainer();
 });
 
@@ -356,6 +358,29 @@ describe("bot/commands/commands", () => {
       model: "openai/gpt-5",
       variant: "default",
     });
+  });
+
+  it.each([false, true])("blocks a catalog command that would create a session in a filtered folder (typed arguments: %s)", async (typed) => {
+    config.projectFolders.exclude = ["D:/Projects"];
+    mocked.currentSession = null;
+    container.interactionManager.start({
+      kind: "custom",
+      expectedInput: "mixed",
+      metadata: {
+        flow: "commands",
+        stage: "confirm",
+        messageId: 400,
+        projectDirectory: "D:\\Projects\\Repo",
+        commandName: "poem",
+      },
+    });
+    const ctx = typed ? createTextContext("about spring") : createCallbackContext("commands:execute", 400);
+    if (typed) await handleCommandTextArguments(ctx, createDeps());
+    else await handleCommandsCallback(ctx, createDeps());
+
+    expect(ctx.reply).toHaveBeenCalledExactlyOnceWith(t("projects.folder_filtered"));
+    expect(mocked.sessionCreateMock).not.toHaveBeenCalled();
+    expect(mocked.attachToSessionMock).not.toHaveBeenCalled();
   });
 
   it("names a session it had to create as a new session while OpenCode has not named it", async () => {

@@ -1,5 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { selectSessionById, type SessionSelectDeps } from "../../../src/bot/callbacks/session-callback-handler.js";
+import {
+  selectSessionById,
+  type BackgroundSessionOpenDeps,
+  type SessionSelectDeps,
+} from "../../../src/bot/callbacks/session-callback-handler.js";
 
 const mocked = vi.hoisted(() => ({
   getSession: vi.fn(),
@@ -85,16 +89,18 @@ function context() {
   };
 }
 
-function deps(): SessionSelectDeps {
+function deps(): BackgroundSessionOpenDeps {
   return {
     bot: {} as SessionSelectDeps["bot"],
     attachManager: {} as SessionSelectDeps["attachManager"],
     ensureEventSubscription: vi.fn(),
     foregroundSessionState: {} as SessionSelectDeps["foregroundSessionState"],
+    goalManager: {} as BackgroundSessionOpenDeps["goalManager"],
     interactionManager: {} as SessionSelectDeps["interactionManager"],
     permissionManager: {} as SessionSelectDeps["permissionManager"],
     questionManager: {} as SessionSelectDeps["questionManager"],
     resetInteractions: vi.fn(),
+    resetAggregator: vi.fn(),
     sessionMetricsManager: {
       refreshContextLimit: vi.fn(),
     } as unknown as SessionSelectDeps["sessionMetricsManager"],

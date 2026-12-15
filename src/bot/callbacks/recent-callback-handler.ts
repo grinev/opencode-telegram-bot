@@ -3,6 +3,7 @@ import type { AppContainer } from "../../app/bootstrap/app-container.js";
 import { opencodeClient } from "../../opencode/client.js";
 import { getCurrentProject } from "../../app/stores/settings-store.js";
 import { switchToProject } from "../../app/services/project-switch-service.js";
+import { isProjectFolderAllowed } from "../../app/services/project-folder-filter.js";
 import { isForegroundBusy } from "../../app/services/run-control-service.js";
 import { t } from "../../i18n/index.js";
 import { logger } from "../../utils/logger.js";
@@ -11,7 +12,7 @@ import { RECENT_CALLBACK_PREFIX } from "../menus/recent-selection-menu.js";
 import { replyBusyBlocked } from "../messages/busy-blocked-renderer.js";
 import { createProjectSwitchPresentation } from "../services/project-switch-presentation.js";
 import { selectSessionById, type SessionSelectDeps } from "./session-callback-handler.js";
-import { failure } from "./feedback.js";
+import { alert, failure } from "./feedback.js";
 
 type RecentSelectDeps = SessionSelectDeps & Pick<AppContainer, "resetAggregator" | "goalManager">;
 
@@ -39,8 +40,16 @@ export async function handleRecentSelect(ctx: Context, deps: RecentSelectDeps): 
   const previousProject = getCurrentProject();
   try {
     const { data: session, error } = await opencodeClient.session.get({ sessionID: sessionId, directory });
-    if (error || !session || session.directory !== directory || session.parentID) {
+    if (error || session?.id !== sessionId || session.parentID) {
       await ctx.answerCallbackQuery({ text: t("inline.inactive_callback"), show_alert: true });
+      return true;
+    }
+    if (!isProjectFolderAllowed(session.directory)) {
+      await alert(ctx, "projects.folder_filtered");
+      return true;
+    }
+    if (session.directory !== directory) {
+      await alert(ctx, "inline.inactive_callback");
       return true;
     }
     if (getCurrentProject()?.worktree !== directory) {
@@ -52,7 +61,7 @@ export async function handleRecentSelect(ctx: Context, deps: RecentSelectDeps): 
     }
     await selectSessionById(ctx, deps, sessionId, {
       source: "menu", deleteCallbackMessage: true, removeCallbackReplyMarkup: false,
-      postSelectAction: "preview",
+      postSelectAction: "preview", resolvedSession: session,
     });
   } catch (error) {
     deps.resetInteractions("recent_select_error");

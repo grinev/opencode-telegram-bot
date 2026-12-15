@@ -10,7 +10,9 @@ import {
   type MessagesCallbackDeps,
 } from "../../../src/bot/callbacks/message-history-callback-handler.js";
 import { t } from "../../../src/i18n/index.js";
+import { config } from "../../../src/config.js";
 import { defined } from "../../helpers/defined.js";
+import { deferred } from "../../helpers/deferred.js";
 import { createTestAppContainer } from "../../helpers/app-container.js";
 import type { AppContainer } from "../../../src/app/bootstrap/app-container.js";
 
@@ -73,6 +75,7 @@ vi.mock("../../../src/app/services/session-cache-service.js", () => ({
 }));
 
 vi.mock("../../../src/opencode/client.js", () => ({
+  opencodeServerVersion: "v2",
   opencodeClient: {
     session: {
       messages: mocked.sessionMessagesMock,
@@ -126,6 +129,7 @@ function makeUserMessage(id: string, text: string, created: number) {
 let container: AppContainer;
 
 beforeEach(() => {
+  config.projectFolders.exclude = [];
   container = createTestAppContainer();
   testDeps = {
     ...container,
@@ -613,6 +617,92 @@ describe("bot/commands/messages", () => {
       t("messages.fork_success", { text: "test prompt" }),
     );
     expect(container.interactionManager.getSnapshot()).toBeNull();
+  });
+
+  it("refuses a history fork from a followed session in a filtered folder", async () => {
+    config.projectFolders.exclude = ["D:/Projects"];
+    container.interactionManager.start({
+      kind: "custom",
+      expectedInput: "callback",
+      metadata: {
+        flow: "messages",
+        stage: "detail",
+        messageId: 600,
+        projectDirectory: "D:\\Projects\\Repo",
+        sessionId: "session-1",
+        messages: [{ id: "msg-1", text: "test prompt", created: 1000 }],
+        page: 0,
+        selectedIndex: 0,
+      },
+    });
+    const ctx = createCallbackContext("messages:fork", 600);
+    await handleMessagesCallback(ctx, testDeps);
+
+    expect(ctx.answerCallbackQuery).toHaveBeenCalledWith({ text: t("projects.folder_filtered"), show_alert: true });
+    expect(mocked.sessionForkMock).not.toHaveBeenCalled();
+    expect(mocked.setCurrentSessionMock).not.toHaveBeenCalled();
+  });
+
+  it("refuses to fork a V2 session OpenCode moved under an excluded folder", async () => {
+    config.projectFolders.exclude = ["D:/Projects/private"];
+    mocked.sessionGetMock.mockResolvedValue({
+      data: { id: "session-1", directory: "D:\\Projects\\private\\repo" },
+    });
+    container.interactionManager.start({
+      kind: "custom",
+      expectedInput: "callback",
+      metadata: {
+        flow: "messages",
+        stage: "detail",
+        messageId: 600,
+        projectDirectory: "D:\\Projects\\Repo",
+        sessionId: "session-1",
+        messages: [{ id: "msg-1", text: "test prompt", created: 1000 }],
+        page: 0,
+        selectedIndex: 0,
+      },
+    });
+    const ctx = createCallbackContext("messages:fork", 600);
+    await handleMessagesCallback(ctx, testDeps);
+
+    expect(mocked.sessionGetMock).toHaveBeenCalledExactlyOnceWith({ sessionID: "session-1" });
+    expect(ctx.answerCallbackQuery).toHaveBeenCalledWith({ text: t("projects.folder_filtered"), show_alert: true });
+    expect(mocked.sessionForkMock).not.toHaveBeenCalled();
+    expect(mocked.attachToSessionMock).not.toHaveBeenCalled();
+  });
+
+  it("submits a checked V2 fork before Telegram can delay delivery across a location change", async () => {
+    config.projectFolders.exclude = ["D:/Projects/private"];
+    const originalDirectory = "D:\\Projects\\Repo";
+    let sourceDirectory = originalDirectory;
+    mocked.sessionGetMock.mockImplementation(async () => ({
+      data: { id: "session-1", directory: sourceDirectory },
+    }));
+    const forkedIn = vi.fn();
+    mocked.sessionForkMock.mockImplementation(async () => {
+      forkedIn(sourceDirectory);
+      return { data: { id: "session-2", title: "Forked", directory: sourceDirectory } };
+    });
+    container.interactionManager.start({
+      kind: "custom",
+      expectedInput: "callback",
+      metadata: {
+        flow: "messages", stage: "detail", messageId: 600, projectDirectory: originalDirectory,
+        sessionId: "session-1", messages: [{ id: "msg-1", text: "prompt", created: 1000 }],
+        page: 0, selectedIndex: 0,
+      },
+    });
+    const ctx = createCallbackContext("messages:fork", 600);
+    const answer = deferred<true>();
+    vi.mocked(ctx.answerCallbackQuery).mockImplementation(() => {
+      sourceDirectory = "D:\\Projects\\private\\repo";
+      return answer.promise;
+    });
+    const handling = handleMessagesCallback(ctx, testDeps);
+    await vi.waitFor(() => expect(ctx.answerCallbackQuery).toHaveBeenCalledOnce());
+    expect(forkedIn).toHaveBeenCalledExactlyOnceWith(originalDirectory);
+    answer.resolve(true);
+    await handling;
   });
 
   it("pulls the forked session settings before attaching and syncs the keyboard state", async () => {

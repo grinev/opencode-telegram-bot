@@ -17,19 +17,32 @@ import type { ProjectInfo } from "../../app/types/project.js";
 import { getCurrentProject, getCurrentSession } from "../../app/stores/settings-store.js";
 import { switchToProject } from "../../app/services/project-switch-service.js";
 import { normalizePathKey } from "../../app/services/worktree-service.js";
+import {
+  hasProjectFolderFilter,
+  isProjectFolderAllowed,
+} from "../../app/services/project-folder-filter.js";
+import { loadSessionPage, searchSessions } from "../../app/services/session-list-service.js";
+import {
+  isFilteredGlobalProjectGroup,
+  isGlobalRootSession,
+} from "../../app/services/global-project-sessions-service.js";
 import { createProjectSwitchPresentation } from "../services/project-switch-presentation.js";
 import { appendInlineMenuCancelButton, ensureActiveInlineMenu } from "../menus/inline-menu.js";
+import { readInlineRowIndex } from "../menus/inline-row-revision.js";
 import { isForegroundBusy } from "../../app/services/run-control-service.js";
 import { replyBusyBlocked } from "../messages/busy-blocked-renderer.js";
 import { logger } from "../../utils/logger.js";
 import { safeBackgroundTask } from "../../utils/safe-background-task.js";
+import { serverProjectFolderKey } from "../../utils/project-folder-paths.js";
 import { config } from "../../config.js";
 import { t } from "../../i18n/index.js";
 import { formatSessionTitle } from "../../app/formatters/session-title-formatter.js";
 import { alert, failure } from "./feedback.js";
 import {
   getSearchState,
+  isPublishingSearchPage,
   isSameSearch,
+  refreshSearchPage,
   runSearchQuery,
   showSearchPrompt,
 } from "./search-interaction.js";
@@ -60,8 +73,7 @@ import {
   parseSessionPageCallback,
   SESSION_CALLBACK_PREFIX,
   SESSION_SEARCH_QUERY_MAX_LENGTH,
-  loadSessionPage,
-  searchSessions,
+  bindSessionDirectories,
   buildSessionSearchView,
 } from "../menus/session-selection-menu.js";
 
@@ -98,19 +110,28 @@ export async function handleSessionSearchTextInput(
     "session-search",
     ctx.message?.text?.slice(0, SESSION_SEARCH_QUERY_MAX_LENGTH),
     "sessions.fetch_error",
-    async (query) => {
-      const project = getCurrentProject();
-      if (!project) throw new Error("Project no longer selected");
-      const sessions = await searchSessions(project.worktree, query);
-      const view = buildSessionSearchView(sessions, query, 0, config.bot.sessionsListLimit);
-      return { ...view, metadata: { ids: sessions.map((session) => session.id) } };
-    },
+    (query, isCurrent) => loadSessionSearchView(query, 0, isCurrent),
   );
+}
+
+async function loadSessionSearchView(query: string, page: number, isCurrent: () => boolean) {
+  const project = getCurrentProject();
+  if (!project) throw new Error("Project no longer selected");
+  const sessions = await searchSessions(project, query, isCurrent);
+  const view = buildSessionSearchView(sessions, query, page, config.bot.sessionsListLimit);
+  return {
+    ...view,
+    metadata: {
+      ids: sessions.map((session) => session.id),
+      sessionDirectories: bindSessionDirectories(sessions),
+      rowRevision: view.rowRevision,
+    },
+  };
 }
 
 export async function handleSessionSearchCallback(
   ctx: Context,
-  deps: SessionSelectDeps,
+  deps: BackgroundSessionOpenDeps,
 ): Promise<boolean> {
   const data = ctx.callbackQuery?.data;
   if (!data || (data !== "session:search" && !data.startsWith("session:search:"))) return false;
@@ -150,41 +171,21 @@ export async function handleSessionSearchCallback(
   if (data.startsWith("session:search:page:")) {
     const raw = data.slice("session:search:page:".length);
     if (!/^\d+$/.test(raw) || typeof state.query !== "string") return true;
-    try {
-      const project = getCurrentProject();
-      if (!project) throw new Error("Project no longer selected");
-      const sessions = await searchSessions(project.worktree, state.query);
-      if (!isSameSearch(deps, state)) {
-        await ctx.answerCallbackQuery().catch(() => {});
-        return true;
-      }
-      const view = buildSessionSearchView(
-        sessions,
-        state.query,
-        Number(raw),
-        config.bot.sessionsListLimit,
-      );
-      await ctx.editMessageText(view.text, { reply_markup: view.keyboard });
-      if (!isSameSearch(deps, state)) {
-        await ctx.answerCallbackQuery().catch(() => {});
-        return true;
-      }
-      deps.interactionManager.transition({
-        expectedInput: "callback",
-        metadata: { ...state, ids: sessions.map((session) => session.id) },
-      });
-      await ctx.answerCallbackQuery();
-    } catch (error) {
-      logger.error("[Sessions] Error loading search page:", error);
-      await ctx.answerCallbackQuery({ text: t("sessions.page_load_error_callback") });
-    }
+    const query = state.query;
+    await refreshSearchPage(ctx, deps, state, "sessions.page_load_error_callback", (isCurrent) =>
+      loadSessionSearchView(query, Number(raw), isCurrent),
+    );
     return true;
   }
   if (data.startsWith("session:search:result:")) {
-    const raw = data.slice("session:search:result:".length);
-    const id = /^\d+$/.test(raw) && Array.isArray(state.ids) ? state.ids[Number(raw)] : undefined;
+    if (isPublishingSearchPage(state)) {
+      await ctx.answerCallbackQuery().catch(() => {});
+      return true;
+    }
+    const index = readInlineRowIndex(data.slice("session:search:result:".length), state.rowRevision);
+    const id = index !== undefined && Array.isArray(state.ids) ? state.ids[index] : undefined;
     if (typeof id !== "string") {
-      await failure(ctx, "sessions.select_error");
+      await alert(ctx, "inline.inactive_callback");
       return true;
     }
     try {
@@ -245,11 +246,11 @@ async function removeCallbackReplyMarkup(ctx: Context): Promise<void> {
 
 export async function selectSessionById(
   ctx: Context,
-  deps: SessionSelectDeps,
+  deps: BackgroundSessionOpenDeps,
   sessionId: string,
   options: SelectSessionByIdOptions,
 ): Promise<void> {
-  const currentProject = getCurrentProject();
+  let currentProject = getCurrentProject();
 
   if (!currentProject) {
     deps.resetInteractions("session_select_project_missing");
@@ -257,9 +258,21 @@ export async function selectSessionById(
     return;
   }
 
+  const fromGroup = !options.resolvedSession && isFilteredGlobalProjectGroup(currentProject);
+  let lookupDirectory = currentProject.worktree;
+  if (fromGroup) {
+    const metadata = options.searchState ?? deps.interactionManager.getSnapshot()?.metadata;
+    const dirs = metadata?.sessionDirectories;
+    const directory: unknown = dirs instanceof Map ? dirs.get(sessionId) : undefined;
+    if (typeof directory !== "string") {
+      await alert(ctx, "inline.inactive_callback");
+      return;
+    }
+    lookupDirectory = directory;
+  }
   const { data: session, error } = options.resolvedSession
     ? { data: options.resolvedSession, error: undefined }
-    : await opencodeClient.session.get({ sessionID: sessionId, directory: currentProject.worktree });
+    : await opencodeClient.session.get({ sessionID: sessionId, directory: lookupDirectory });
 
   if (options.searchState && !isSameSearch(deps, options.searchState)) {
     await ctx.answerCallbackQuery().catch(() => {});
@@ -269,13 +282,33 @@ export async function selectSessionById(
   if (error || !session) {
     throw error || new Error("Failed to get session details");
   }
+  if (!isProjectFolderAllowed(session.directory)) {
+    await alert(ctx, "projects.folder_filtered");
+    return;
+  }
+  if (fromGroup && (session.id !== sessionId || !isGlobalRootSession(session))) {
+    await alert(ctx, "inline.inactive_callback");
+    return;
+  }
   if (
     options.source === "background_notification" &&
     (session.id !== sessionId ||
       !session.directory?.trim() ||
-      normalizePathKey(session.directory) !== normalizePathKey(currentProject.worktree))
+      !isSameNoticeFolder(session.directory, currentProject.worktree))
   ) {
     throw new Error(`Session ${sessionId} no longer belongs to ${currentProject.worktree}`);
+  }
+
+  if (
+    options.source === "menu" &&
+    hasProjectFolderFilter() &&
+    session.directory !== currentProject.worktree
+  ) {
+    currentProject = projectOfSession(session);
+    await switchToProject(ctx, currentProject, "session_folder_switched", {
+      ...deps,
+      presentation: createProjectSwitchPresentation(deps),
+    });
   }
 
   logger.info(
@@ -420,6 +453,11 @@ function rejectBlockedBackgroundOpen(ctx: Context, deps: SessionSelectDeps): Pro
 const BACKGROUND_PROJECT_SWITCH_REASON = "background_session_project_switched";
 const BACKGROUND_OPEN_ROLLBACK_REASON = "background_session_open_rollback";
 
+function isSameNoticeFolder(left: string, right: string): boolean {
+  const key = hasProjectFolderFilter() ? serverProjectFolderKey : normalizePathKey;
+  return key(left) === key(right);
+}
+
 /** What the selection looked like before a notification moved it to another project. */
 interface BackgroundOpenRollback {
   project: ProjectInfo | undefined;
@@ -506,6 +544,10 @@ export async function handleBackgroundSessionOpen(
       await lookupBlock;
       return true;
     }
+    if (!isProjectFolderAllowed(notified.directory)) {
+      await alert(ctx, "projects.folder_filtered");
+      return true;
+    }
     const previousProject = getCurrentProject();
     rollback = {
       project: previousProject,
@@ -515,7 +557,7 @@ export async function handleBackgroundSessionOpen(
     };
     if (
       !previousProject ||
-      normalizePathKey(notified.directory) !== normalizePathKey(previousProject.worktree)
+      !isSameNoticeFolder(notified.directory, previousProject.worktree)
     ) {
       await switchToProject(ctx, projectOfSession(notified), BACKGROUND_PROJECT_SWITCH_REASON, {
         ...deps,
@@ -550,7 +592,10 @@ export async function handleBackgroundSessionOpen(
   return true;
 }
 
-export async function handleSessionSelect(ctx: Context, deps: SessionSelectDeps): Promise<boolean> {
+export async function handleSessionSelect(
+  ctx: Context,
+  deps: BackgroundSessionOpenDeps,
+): Promise<boolean> {
   const callbackQuery = ctx.callbackQuery;
   if (!callbackQuery?.data || !callbackQuery.data.startsWith(SESSION_CALLBACK_PREFIX)) {
     return false;
@@ -581,7 +626,7 @@ export async function handleSessionSelect(ctx: Context, deps: SessionSelectDeps)
     if (page !== null) {
       try {
         const pageSize = config.bot.sessionsListLimit;
-        const pageData = await loadSessionPage(currentProject.worktree, page, pageSize);
+        const pageData = await loadSessionPage(currentProject, page, pageSize);
         if (pageData.sessions.length === 0) {
           await ctx.answerCallbackQuery({ text: t("sessions.page_empty_callback") });
           return true;
@@ -593,6 +638,14 @@ export async function handleSessionSelect(ctx: Context, deps: SessionSelectDeps)
         await ctx.editMessageText(text, {
           reply_markup: keyboard,
         });
+        const active = deps.interactionManager.getSnapshot();
+        if (
+          active?.kind === "inline" && active.metadata.messageId === callbackQuery.message?.message_id
+        ) {
+          deps.interactionManager.transition({
+            metadata: { ...active.metadata, sessionDirectories: bindSessionDirectories(pageData.sessions) },
+          });
+        }
       } catch (error) {
         logger.error("[Sessions] Error loading sessions page:", error);
         await ctx.answerCallbackQuery({ text: t("sessions.page_load_error_callback") });

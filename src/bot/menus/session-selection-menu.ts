@@ -1,36 +1,16 @@
 import { InlineKeyboard } from "grammy";
-import { opencodeClient } from "../../opencode/client.js";
 import { getDateLocale, t } from "../../i18n/index.js";
 import { formatSessionTitle } from "../../app/formatters/session-title-formatter.js";
-import { logger } from "../../utils/logger.js";
-import {
-  collectFromPresentFolders,
-  findMissingFolders,
-} from "../../app/services/folder-presence-service.js";
+import type { SessionListItem, SessionPage } from "../../app/services/session-list-service.js";
 import { getCurrentSession } from "../../app/stores/settings-store.js";
 import type { BackgroundSessionNotificationKind } from "../../app/managers/background-session-manager.js";
+import { newInlineRowRevision } from "./inline-row-revision.js";
 
 export const SESSION_CALLBACK_PREFIX = "session:";
 /** A session title never approaches this; the cap keeps a typed query sendable. */
 export const SESSION_SEARCH_QUERY_MAX_LENGTH = 100;
 const SESSION_PAGE_CALLBACK_PREFIX = "session:page:";
 const BACKGROUND_SESSION_CALLBACK_PREFIX = "background-session:";
-const SESSION_FETCH_EXTRA_COUNT = 1;
-
-export type SessionListItem = {
-  id: string;
-  title: string;
-  directory: string;
-  time: {
-    created: number;
-  };
-};
-
-export type SessionPage = {
-  sessions: SessionListItem[];
-  hasNext: boolean;
-  page: number;
-};
 
 export type BackgroundSessionOpenKind = BackgroundSessionNotificationKind;
 
@@ -126,65 +106,21 @@ function formatSessionsSelectText(page: number): string {
   return t("sessions.select_page", { page: page + 1 });
 }
 
-export async function loadSessionPage(
-  directory: string,
-  page: number,
-  pageSize: number,
-): Promise<SessionPage> {
-  const startIndex = page * pageSize;
-  const endExclusive = startIndex + pageSize;
-
-  // Sessions whose folder is gone are left out before the list is split into pages.
-  const sessions = await collectFromPresentFolders(
-    async (limit) => {
-      const { data, error } = await opencodeClient.session.list({ directory, limit, roots: true });
-      if (error || !data) {
-        throw error || new Error("No data received from server");
-      }
-      return data;
-    },
-    (session) => session.directory,
-    endExclusive + SESSION_FETCH_EXTRA_COUNT,
-  );
-
-  const hasNext = sessions.length > endExclusive;
-  const pagedSessions = sessions.slice(startIndex, endExclusive);
-
-  logger.debug(
-    `[Sessions] Loaded page=${page + 1}, startIndex=${startIndex}, endExclusive=${endExclusive}, pageSize=${pageSize}, items=${pagedSessions.length}, hasNext=${hasNext}`,
-  );
-
-  return {
-    sessions: pagedSessions as SessionListItem[],
-    hasNext,
-    page,
-  };
-}
-
-export async function searchSessions(directory: string, query: string): Promise<SessionListItem[]> {
-  const { data, error } = await opencodeClient.session.list({ directory, roots: true });
-  if (error || !data) throw error || new Error("No data received from server");
-  const missing = await findMissingFolders(data.map((session) => session.directory));
-  const needle = query.trim().toLowerCase();
-  return data.filter(
-    (session) =>
-      !missing.has(session.directory) &&
-      (formatSessionTitle(session.title).toLowerCase().includes(needle) ||
-        session.id.toLowerCase().includes(needle)),
-  ) as SessionListItem[];
+export function bindSessionDirectories(sessions: SessionListItem[]): Map<string, string> {
+  return new Map(sessions.map(({ id, directory }) => [id, directory]));
 }
 
 function buildSessionsKeyboard(
   pageData: SessionPage,
   pageSize: number,
-  search = false,
+  searchRevision?: string,
 ): InlineKeyboard {
   const keyboard = new InlineKeyboard();
   const localeForDate = getDateLocale();
   const pageStartIndex = pageData.page * pageSize;
   const currentId = getCurrentSession()?.id;
 
-  if (!search) keyboard.text(t("sessions.search.button"), "session:search").row();
+  if (!searchRevision) keyboard.text(t("sessions.search.button"), "session:search").row();
 
   pageData.sessions.forEach((session, index) => {
     const date = new Date(session.time.created).toLocaleDateString(localeForDate);
@@ -193,8 +129,8 @@ function buildSessionsKeyboard(
     keyboard
       .text(
         label,
-        search
-          ? `session:search:result:${pageStartIndex + index}`
+        searchRevision
+          ? `session:search:result:${searchRevision}:${pageStartIndex + index}`
           : `${SESSION_CALLBACK_PREFIX}${session.id}`,
       )
       .row();
@@ -203,7 +139,7 @@ function buildSessionsKeyboard(
   if (pageData.page > 0) {
     keyboard.text(
       t("sessions.button.prev_page"),
-      search
+      searchRevision
         ? `session:search:page:${pageData.page - 1}`
         : buildSessionPageCallback(pageData.page - 1),
     );
@@ -212,7 +148,7 @@ function buildSessionsKeyboard(
   if (pageData.hasNext) {
     keyboard.text(
       t("sessions.button.next_page"),
-      search
+      searchRevision
         ? `session:search:page:${pageData.page + 1}`
         : buildSessionPageCallback(pageData.page + 1),
     );
@@ -232,6 +168,7 @@ export function buildSessionSearchView(
   pageSize: number,
 ) {
   const start = page * pageSize;
+  const rowRevision = newInlineRowRevision();
   const keyboard = buildSessionsKeyboard(
     {
       sessions: sessions.slice(start, start + pageSize),
@@ -239,7 +176,7 @@ export function buildSessionSearchView(
       hasNext: sessions.length > start + pageSize,
     },
     pageSize,
-    true,
+    rowRevision,
   );
   keyboard
     .text(t("sessions.search.again"), "session:search:again")
@@ -250,7 +187,7 @@ export function buildSessionSearchView(
       : page === 0
         ? t("sessions.search.results", { query })
         : t("sessions.search.results_page", { query, page: page + 1 });
-  return { text, keyboard };
+  return { text, keyboard, rowRevision };
 }
 
 export function buildSessionSelectionMenuView(

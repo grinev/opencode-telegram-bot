@@ -2,7 +2,7 @@ import type { Bot, Context } from "grammy";
 import type { AppContainer } from "../../app/bootstrap/app-container.js";
 import { config } from "../../config.js";
 import type { InteractionState } from "../../app/types/interaction.js";
-import { opencodeClient } from "../../opencode/client.js";
+import { opencodeClient, opencodeServerVersion } from "../../opencode/client.js";
 import { getCurrentSession, setCurrentSession } from "../../app/services/session-service.js";
 import { applySessionSettings } from "../../app/services/session-settings-service.js";
 import { getStoredAgent } from "../../app/services/agent-selection-service.js";
@@ -10,12 +10,16 @@ import { getStoredModel } from "../../app/services/model-selection-service.js";
 import type { SessionInfo } from "../../app/types/session.js";
 import { attachToSession } from "../../app/services/attach-service.js";
 import { ingestSessionInfoForCache } from "../../app/services/session-cache-service.js";
+import {
+  hasProjectFolderFilter,
+  isProjectFolderAllowed,
+} from "../../app/services/project-folder-filter.js";
 import { loadLatestAssistantResponse } from "../../app/services/message-history-service.js";
 import type { UserMessageItem } from "../../app/services/message-history-service.js";
 import { isForegroundBusy } from "../../app/services/run-control-service.js";
 import { t } from "../../i18n/index.js";
 import { logger } from "../../utils/logger.js";
-import { cancelMenu } from "./feedback.js";
+import { alert, cancelMenu, failure } from "./feedback.js";
 import { safeBackgroundTask } from "../../utils/safe-background-task.js";
 import { renderAssistantFinalPartsSafe } from "../messages/assistant-rendering.js";
 import {
@@ -285,14 +289,44 @@ export async function handleMessagesCallback(
         return true;
       }
 
-      await ctx.answerCallbackQuery();
+      if (!isProjectFolderAllowed(metadata.projectDirectory)) {
+        await alert(ctx, "projects.folder_filtered");
+        return true;
+      }
+      const confirmSourceFolder = hasProjectFolderFilter() && opencodeServerVersion === "v2";
+      if (confirmSourceFolder) {
+        // V2 forks at the source session's location, regardless of the menu's directory.
+        try {
+          const { data: source, error } = await opencodeClient.session.get({
+            sessionID: metadata.sessionId,
+          });
+          if (error || source?.id !== metadata.sessionId) {
+            throw error || new Error("No source session returned by OpenCode");
+          }
+          if (!isProjectFolderAllowed(source.directory)) {
+            await alert(ctx, "projects.folder_filtered");
+            return true;
+          }
+        } catch (error) {
+          logger.error(`[Messages] Could not confirm folder for fork of ${metadata.sessionId}:`, error);
+          await failure(ctx, "messages.fork_error");
+          return true;
+        }
+      }
+
+      if (!confirmSourceFolder) await ctx.answerCallbackQuery();
 
       try {
-        const { data: forkedSession, error: forkError } = await opencodeClient.session.fork({
+        // Submit without waiting on Telegram after confirming the V2 source location.
+        const request = opencodeClient.session.fork({
           sessionID: metadata.sessionId,
           messageID: selectedMessage.id,
           directory: metadata.projectDirectory,
         });
+        const [{ data: forkedSession, error: forkError }] = await Promise.all([
+          request,
+          confirmSourceFolder ? ctx.answerCallbackQuery().catch(() => {}) : undefined,
+        ]);
 
         if (forkError || !forkedSession) {
           throw forkError || new Error("No session data received from fork");

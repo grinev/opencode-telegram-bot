@@ -3,24 +3,29 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const { projectListMock, fileListMock, cachedSessionProjectsMock, configMock } = vi.hoisted(() => ({
+const { projectListMock, fileListMock, cachedSessionProjectsMock, configMock, globalListMock, listProjectRootsMock, server } = vi.hoisted(() => ({
   projectListMock: vi.fn(),
   fileListMock: vi.fn(),
   cachedSessionProjectsMock: vi.fn(),
+  globalListMock: vi.fn(),
+  listProjectRootsMock: vi.fn(),
+  server: { version: "v2" },
   configMock: {
     bot: {
       excludedProjectPaths: [] as string[],
     },
+    projectFolders: { include: [] as string[], exclude: [] as string[] },
   },
 }));
 
 vi.mock("../../../src/opencode/client.js", () => ({
-  opencodeServerVersion: "v2",
-  opencodeV2Client: { file: { list: fileListMock } },
+  get opencodeServerVersion() { return server.version; },
+  opencodeV2Client: { file: { list: fileListMock }, session: { listProjectRoots: listProjectRootsMock } },
   opencodeClient: {
     project: {
       list: projectListMock,
     },
+    experimental: { session: { list: globalListMock } },
   },
 }));
 
@@ -46,6 +51,10 @@ describe("project/manager", () => {
     projectListMock.mockReset();
     cachedSessionProjectsMock.mockReset();
     configMock.bot.excludedProjectPaths = [];
+    configMock.projectFolders = { include: [], exclude: [] };
+    server.version = "v2";
+    globalListMock.mockReset();
+    listProjectRootsMock.mockReset();
   });
 
   afterEach(async () => {
@@ -105,6 +114,55 @@ describe("project/manager", () => {
     const projects = await getListedProjects();
 
     expect(projects.map((project) => project.id)).toEqual(["global", "p1"]);
+  });
+
+  it("admits a global group only when a visible root session in it is found", async () => {
+    configMock.projectFolders = { include: ["/srv"], exclude: ["/srv/private"] };
+    projectListMock.mockResolvedValue({
+      data: [
+        { id: "global", worktree: "/" },
+        { id: "live", worktree: "/srv/live" },
+        { id: "hidden", worktree: "/srv/private" },
+        { id: "other", worktree: "/srv-other" },
+      ],
+    });
+    cachedSessionProjectsMock.mockResolvedValue([]);
+    fileListMock.mockResolvedValue({ data: [] });
+    listProjectRootsMock.mockResolvedValueOnce({
+      data: { sessions: [
+        { id: "excluded", projectID: "global", directory: "/srv/private/sub" },
+        { id: "child", projectID: "global", directory: "/srv/live", parentID: "excluded" },
+        { id: "git", projectID: "live", directory: "/srv/live" },
+      ] },
+    });
+    expect((await getListedProjects()).map(({ id }) => id)).toEqual(["live"]);
+
+    listProjectRootsMock.mockReset()
+      .mockResolvedValueOnce({ data: { sessions: [
+        { id: "excluded", projectID: "global", directory: "/srv/private/sub" },
+      ], next: "global-next" } })
+      .mockResolvedValueOnce({ data: { sessions: [
+        { id: "included", projectID: "global", directory: "/srv/live/session-dir" },
+      ] } });
+    expect((await getListedProjects()).map(({ id }) => id)).toEqual(["global", "live"]);
+    expect(listProjectRootsMock).toHaveBeenNthCalledWith(2, { project: "global", cursor: "global-next" });
+    expect((await getProjects()).map(({ id }) => id)).toEqual(["global", "live", "hidden", "other"]);
+  });
+
+  it("looks beyond the first batch of unrelated V1 sessions to admit the global group", async () => {
+    server.version = "v1";
+    configMock.projectFolders.include = ["/srv"];
+    projectListMock.mockResolvedValue({ data: [{ id: "global", worktree: "/" }] });
+    cachedSessionProjectsMock.mockResolvedValue([]);
+    const unrelated = Array.from({ length: 50 }, (_, index) => ({
+      id: `git-${index}`, projectID: "git", directory: "/srv",
+    }));
+    globalListMock.mockResolvedValueOnce({ data: unrelated }).mockResolvedValueOnce({
+      data: [...unrelated, { id: "candidate", projectID: "global", directory: "/srv/non-git" }],
+    });
+    expect((await getListedProjects()).map(({ id }) => id)).toEqual(["global"]);
+    expect(globalListMock.mock.calls).toEqual([[{ roots: true, limit: 50 }], [{ roots: true, limit: 100 }]]);
+    expect(listProjectRootsMock).not.toHaveBeenCalled();
   });
 
   it("throws when API returns error", async () => {

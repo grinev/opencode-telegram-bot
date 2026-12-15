@@ -4,6 +4,8 @@ import { createTestAppContainer } from "../../helpers/app-container.js";
 import { recentCommand } from "../../../src/bot/commands/recent-command.js";
 import { handleRecentSelect } from "../../../src/bot/callbacks/recent-callback-handler.js";
 import { startInteractionForTest } from "../../helpers/interaction.js";
+import { config } from "../../../src/config.js";
+import { t } from "../../../src/i18n/index.js";
 
 const mocked = vi.hoisted(() => ({
   rows: vi.fn(), get: vi.fn(), switch: vi.fn(), select: vi.fn(),
@@ -27,6 +29,7 @@ function context(data?: string): Context {
 
 describe("/recent and picker", () => {
   beforeEach(() => {
+    config.projectFolders.exclude = [];
     mocked.rows.mockReset(); mocked.get.mockReset();
     mocked.switch.mockReset(); mocked.select.mockReset();
     mocked.currentProject = null;
@@ -67,6 +70,21 @@ describe("/recent and picker", () => {
     mocked.get.mockResolvedValue({ data: null, error: new Error("gone") });
     const ctx = context("recent:0");
     await handleRecentSelect(ctx, { ...deps, bot: {} } as never);
+    expect(mocked.switch).not.toHaveBeenCalled();
+    expect(mocked.select).not.toHaveBeenCalled();
+  });
+
+  it("explains newly filtered folders from still-active recent rows even if the session moved", async () => {
+    config.projectFolders.exclude = ["/filtered"];
+    const deps = createTestAppContainer();
+    startInteractionForTest(deps.interactionManager, {
+      kind: "inline", expectedInput: "callback",
+      metadata: { menuKind: "recent", messageId: 20, sessionIds: ["s1"], directories: ["/before"] },
+    });
+    mocked.get.mockResolvedValue({ data: { id: "s1", directory: "/filtered/moved" } });
+    const ctx = context("recent:0");
+    await handleRecentSelect(ctx, { ...deps, bot: {} } as never);
+    expect(ctx.answerCallbackQuery).toHaveBeenCalledWith({ text: t("projects.folder_filtered"), show_alert: true });
     expect(mocked.switch).not.toHaveBeenCalled();
     expect(mocked.select).not.toHaveBeenCalled();
   });

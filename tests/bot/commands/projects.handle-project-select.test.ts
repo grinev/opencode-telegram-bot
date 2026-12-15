@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Context } from "grammy";
 import { t } from "../../../src/i18n/index.js";
+import { config } from "../../../src/config.js";
 import {
   handleProjectSearchCallback,
   handleProjectSearchTextInput,
@@ -9,16 +10,30 @@ import {
 import { handleSearchCancel } from "../../../src/bot/callbacks/search-interaction.js";
 import { createTestAppContainer } from "../../helpers/app-container.js";
 import type { AppContainer } from "../../../src/app/bootstrap/app-container.js";
+import { deferred } from "../../helpers/deferred.js";
+import { interactionGuardMiddleware } from "../../../src/bot/middleware/interaction-guard.js";
+import * as runControl from "../../../src/app/services/run-control-service.js";
 
 const mocked = vi.hoisted(() => ({
   getProjectsMock: vi.fn(),
   ensureActiveInlineMenuMock: vi.fn(),
   clearAllInteractionStateMock: vi.fn(),
+  loadEligibleGlobalSessions: vi.fn(),
+  switchToProject: vi.fn(),
 }));
 
 vi.mock("../../../src/app/services/project-service.js", () => ({
   getProjects: mocked.getProjectsMock,
   getListedProjects: mocked.getProjectsMock,
+}));
+
+vi.mock("../../../src/app/services/global-project-sessions-service.js", async (original) => ({
+  ...await original<typeof import("../../../src/app/services/global-project-sessions-service.js")>(),
+  loadEligibleGlobalSessions: mocked.loadEligibleGlobalSessions,
+}));
+
+vi.mock("../../../src/app/services/project-switch-service.js", () => ({
+  switchToProject: mocked.switchToProject,
 }));
 
 vi.mock("../../../src/bot/menus/inline-menu.js", () => ({
@@ -32,6 +47,7 @@ function createCallbackContext(data: string): Context {
     callbackQuery: { data } as Context["callbackQuery"],
     answerCallbackQuery: vi.fn().mockResolvedValue(undefined),
     editMessageText: vi.fn().mockResolvedValue(undefined),
+    deleteMessage: vi.fn().mockResolvedValue(undefined),
     reply: vi.fn().mockResolvedValue({ message_id: 78, chat: { id: 1 } }),
   } as unknown as Context;
 }
@@ -51,6 +67,8 @@ beforeEach(() => {
 
 describe("bot/commands/projects handleProjectSelect", () => {
   beforeEach(() => {
+    config.projectFolders.include = [];
+    config.projectFolders.exclude = [];
     mocked.getProjectsMock.mockReset();
     mocked.ensureActiveInlineMenuMock.mockReset();
     mocked.clearAllInteractionStateMock.mockReset();
@@ -247,8 +265,204 @@ describe("bot/commands/projects handleProjectSelect", () => {
     const ctx = createCallbackContext("projects:search:page:1");
     Object.assign(ctx.callbackQuery!, { message: { message_id: 77 } });
     await handleProjectSearchCallback(ctx, createDeps());
-    expect(ctx.editMessageText).toHaveBeenCalled();
-    expect(container.interactionManager.getSnapshot()?.metadata.ids).toEqual(["new"]);
+    await vi.waitFor(() => {
+      expect(ctx.editMessageText).toHaveBeenCalled();
+      expect(container.interactionManager.getSnapshot()?.metadata.ids).toEqual(["new"]);
+    });
+  });
+
+  it("rejects a project row queued from the keyboard replaced by a page refresh", async () => {
+    container.interactionManager.start({
+      kind: "custom",
+      expectedInput: "callback",
+      metadata: {
+        flow: "project-search", stage: "results", query: "app", messageId: 77,
+        ids: ["old"], rowRevision: "old-page",
+      },
+    });
+    mocked.getProjectsMock.mockResolvedValue([{ id: "new", worktree: "/repo/app" }]);
+    const page = createCallbackContext("projects:search:page:0");
+    Object.assign(page.callbackQuery!, { message: { message_id: 77 } });
+    await handleProjectSearchCallback(page, createDeps());
+    await vi.waitFor(() => expect(container.interactionManager.getSnapshot()?.metadata.ids).toEqual(["new"]));
+
+    const old = createCallbackContext("projects:search:result:old-page:0");
+    Object.assign(old.callbackQuery!, { message: { message_id: 77 } });
+    await handleProjectSearchCallback(old, createDeps());
+    expect(old.answerCallbackQuery).toHaveBeenCalledWith({ text: t("inline.inactive_callback"), show_alert: true });
+    expect(mocked.getProjectsMock).toHaveBeenCalledOnce();
+    expect(mocked.clearAllInteractionStateMock).not.toHaveBeenCalled();
+  });
+
+  it("lets Cancel win while selecting a global search result checks eligible sessions", async () => {
+    config.projectFolders.include = ["/repo"];
+    container.interactionManager.start({
+      kind: "custom",
+      expectedInput: "callback",
+      metadata: {
+        flow: "project-search", stage: "results", messageId: 77, chatId: 1,
+        ids: ["global"], rowRevision: "current",
+      },
+    });
+    mocked.getProjectsMock.mockResolvedValue([{ id: "global", worktree: "/" }]);
+    const lookup = deferred<unknown[]>();
+    mocked.loadEligibleGlobalSessions.mockReturnValueOnce(lookup.promise);
+    const select = createCallbackContext("projects:search:result:current:0");
+    Object.assign(select.callbackQuery!, { message: { message_id: 77, chat: { id: 1 } } });
+    await handleProjectSearchCallback(select, createDeps());
+    await vi.waitFor(() => expect(mocked.loadEligibleGlobalSessions).toHaveBeenCalled());
+
+    const cancel = createCallbackContext("projects:search:cancel");
+    Object.assign(cancel.callbackQuery!, { message: { message_id: 77, chat: { id: 1 } } });
+    await handleSearchCancel(cancel, createDeps());
+    expect(container.interactionManager.getSnapshot()).toBeNull();
+    lookup.resolve([{ id: "eligible" }]);
+    await vi.waitFor(() => expect(select.answerCallbackQuery).toHaveBeenCalledWith());
+    expect(mocked.clearAllInteractionStateMock).not.toHaveBeenCalled();
+    expect(select.reply).not.toHaveBeenCalled();
+    expect(mocked.switchToProject).not.toHaveBeenCalled();
+  });
+
+  it("serializes /new behind a search selection that has committed but has not finished updating the keyboard", async () => {
+    container.interactionManager.start({
+      kind: "custom",
+      expectedInput: "callback",
+      metadata: {
+        flow: "project-search", stage: "results", messageId: 77, chatId: 1,
+        ids: ["project"], rowRevision: "current",
+      },
+    });
+    mocked.getProjectsMock.mockResolvedValue([{ id: "project", worktree: "/repo" }]);
+    const refresh = deferred<void>();
+    mocked.switchToProject.mockImplementationOnce(async () => {
+      container.interactionManager.clear("project_switched");
+      await refresh.promise;
+      return { keyboard: [] };
+    });
+    const select = createCallbackContext("projects:search:result:current:0");
+    Object.assign(select.callbackQuery!, { message: { message_id: 77, chat: { id: 1 } } });
+    await handleProjectSearchCallback(select, createDeps());
+    await vi.waitFor(() => expect(mocked.switchToProject).toHaveBeenCalledOnce());
+    expect(container.interactionManager.getSnapshot()).toBeNull();
+
+    const next = vi.fn(async () => {
+      expect(select.reply).toHaveBeenCalledWith(
+        t("projects.selected", { project: "/repo" }), expect.anything(),
+      );
+    });
+    const command = interactionGuardMiddleware({ message: { text: "/new" } } as Context, next, createDeps());
+    expect(next).not.toHaveBeenCalled();
+    refresh.resolve();
+    await command;
+    expect(next).toHaveBeenCalledOnce();
+  });
+
+  it("holds /new if a search selection commits while its busy reconciliation is in flight", async () => {
+    container.interactionManager.start({
+      kind: "custom",
+      expectedInput: "callback",
+      metadata: {
+        flow: "project-search", stage: "results", messageId: 77, chatId: 1,
+        ids: ["project"], rowRevision: "current",
+      },
+    });
+    const lookup = deferred<Array<{ id: string; worktree: string }>>();
+    mocked.getProjectsMock.mockReturnValueOnce(lookup.promise);
+    const refresh = deferred<void>();
+    mocked.switchToProject.mockImplementationOnce(async () => {
+      container.interactionManager.clear("project_switched");
+      await refresh.promise;
+      return { keyboard: [] };
+    });
+    const select = createCallbackContext("projects:search:result:current:0");
+    Object.assign(select.callbackQuery!, { message: { message_id: 77, chat: { id: 1 } } });
+    await handleProjectSearchCallback(select, createDeps());
+
+    container.foregroundSessionState.markBusy("finishing", "/previous");
+    const reconcile = deferred<void>();
+    const reconcileStatus = vi.spyOn(runControl, "reconcileForegroundBusyState").mockReturnValueOnce(reconcile.promise);
+    const next = vi.fn(async () => {
+      expect(select.reply).toHaveBeenCalledWith(
+        t("projects.selected", { project: "/repo" }), expect.anything(),
+      );
+    });
+    const command = interactionGuardMiddleware({ message: { text: "/new" } } as Context, next, createDeps());
+    expect(reconcileStatus).toHaveBeenCalledOnce();
+    container.foregroundSessionState.markIdle("finishing");
+    lookup.resolve([{ id: "project", worktree: "/repo" }]);
+    await vi.waitFor(() => expect(mocked.switchToProject).toHaveBeenCalledOnce());
+
+    reconcile.resolve();
+    await Promise.resolve();
+    expect(next).not.toHaveBeenCalled();
+    refresh.resolve();
+    await command;
+    expect(next).toHaveBeenCalledOnce();
+  });
+
+  it.each([[0, false], [1, true]] as const)(
+    "cancels a project search page (%i) during lookup (late error: %s)",
+    async (pageNumber, fail) => {
+      container.interactionManager.start({
+        kind: "custom",
+        expectedInput: "callback",
+        metadata: { flow: "project-search", stage: "results", token: Symbol(), query: "app", messageId: 77, chatId: 1 },
+      });
+      const lookup = deferred<void>();
+      mocked.getProjectsMock.mockImplementation(async () => {
+        await lookup.promise;
+        if (fail) throw new Error("offline");
+        return [{ id: "new", worktree: "/repo/app" }];
+      });
+      const page = createCallbackContext(`projects:search:page:${pageNumber}`);
+      Object.assign(page.callbackQuery!, { message: { message_id: 77, chat: { id: 1 } } });
+      await handleProjectSearchCallback(page, createDeps());
+      expect(mocked.getProjectsMock).toHaveBeenCalled();
+
+      const cancel = createCallbackContext("projects:search:cancel");
+      Object.assign(cancel.callbackQuery!, { message: { message_id: 77, chat: { id: 1 } } });
+      await handleSearchCancel(cancel, createDeps());
+      expect(cancel.deleteMessage).toHaveBeenCalled();
+      expect(container.interactionManager.getSnapshot()).toBeNull();
+      lookup.resolve();
+      await vi.waitFor(() => expect(page.answerCallbackQuery).toHaveBeenCalledWith());
+      expect(page.editMessageText).not.toHaveBeenCalled();
+      expect(page.answerCallbackQuery).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  it("does not publish an error from a superseded project search page", async () => {
+    container.interactionManager.start({
+      kind: "custom",
+      expectedInput: "callback",
+      metadata: { flow: "project-search", stage: "results", token: Symbol(), query: "app", messageId: 77, chatId: 1 },
+    });
+    const lookup = deferred<void>();
+    mocked.getProjectsMock.mockImplementationOnce(async () => {
+      await lookup.promise;
+      throw new Error("offline");
+    }).mockResolvedValueOnce([{ id: "new", worktree: "/repo/app" }]);
+    const older = createCallbackContext("projects:search:page:1");
+    const newer = createCallbackContext("projects:search:page:0");
+    for (const ctx of [older, newer]) {
+      Object.assign(ctx.callbackQuery!, { message: { message_id: 77 } });
+      await handleProjectSearchCallback(ctx, createDeps());
+    }
+    await vi.waitFor(() => expect(container.interactionManager.getSnapshot()?.metadata.ids).toEqual(["new"]));
+    lookup.resolve();
+    await vi.waitFor(() => expect(older.answerCallbackQuery).toHaveBeenCalledWith());
+    expect(older.answerCallbackQuery).toHaveBeenCalledTimes(1);
+    expect(older.editMessageText).not.toHaveBeenCalled();
+  });
+
+  it("rejects a project button that names a folder now filtered out", async () => {
+    config.projectFolders.exclude = ["/repo"];
+    mocked.getProjectsMock.mockResolvedValue([{ id: "abc", worktree: "/repo/app" }]);
+    const ctx = createCallbackContext("project:abc");
+    await handleProjectSelect(ctx, createDeps());
+    expect(ctx.answerCallbackQuery).toHaveBeenCalledWith({ text: t("projects.folder_filtered"), show_alert: true });
+    expect(mocked.clearAllInteractionStateMock).not.toHaveBeenCalled();
+    expect(ctx.reply).not.toHaveBeenCalled();
   });
 
   it("cancels search results while busy without stopping the run", async () => {
@@ -285,21 +499,23 @@ describe("bot/commands/projects handleProjectSelect", () => {
     container.interactionManager.start({
       kind: "custom",
       expectedInput: "callback",
-      metadata: { flow: "project-search", stage: "results", messageId: 77, ids: ["gone"] },
+      metadata: { flow: "project-search", stage: "results", messageId: 77, ids: ["gone"], rowRevision: "current" },
     });
-    const ctx = createCallbackContext("projects:search:result:0");
+    const ctx = createCallbackContext("projects:search:result:current:0");
     Object.assign(ctx.callbackQuery!, { message: { message_id: 77 } });
     mocked.getProjectsMock.mockResolvedValue([]);
     await handleProjectSearchCallback(ctx, createDeps());
-    expect(mocked.clearAllInteractionStateMock).toHaveBeenCalledWith("project_select_error");
-    expect(ctx.answerCallbackQuery).toHaveBeenCalledWith({ text: t("projects.select_error") });
+    await vi.waitFor(() => {
+      expect(mocked.clearAllInteractionStateMock).toHaveBeenCalledWith("project_select_error");
+      expect(ctx.answerCallbackQuery).toHaveBeenCalledWith({ text: t("projects.select_error") });
+    });
   });
 
   it("does not reset a replacement interaction when selecting a result", async () => {
     container.interactionManager.start({
       kind: "custom",
       expectedInput: "callback",
-      metadata: { flow: "project-search", stage: "results", messageId: 77, ids: ["gone"] },
+      metadata: { flow: "project-search", stage: "results", messageId: 77, ids: ["gone"], rowRevision: "current" },
     });
     mocked.getProjectsMock.mockImplementation(async () => {
       container.interactionManager.start({
@@ -309,11 +525,11 @@ describe("bot/commands/projects handleProjectSelect", () => {
       });
       return [];
     });
-    const ctx = createCallbackContext("projects:search:result:0");
+    const ctx = createCallbackContext("projects:search:result:current:0");
     Object.assign(ctx.callbackQuery!, { message: { message_id: 77 } });
     await handleProjectSearchCallback(ctx, createDeps());
     expect(container.interactionManager.getSnapshot()?.metadata.flow).toBe("replacement");
     expect(mocked.clearAllInteractionStateMock).not.toHaveBeenCalled();
-    expect(ctx.answerCallbackQuery).toHaveBeenCalledWith();
+    await vi.waitFor(() => expect(ctx.answerCallbackQuery).toHaveBeenCalledWith());
   });
 });

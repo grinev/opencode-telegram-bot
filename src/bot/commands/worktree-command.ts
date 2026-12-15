@@ -61,12 +61,13 @@ export async function worktreeCommand(
       return;
     }
 
-    const { text, keyboard } = buildWorktreeMenuView(worktrees, 0);
+    const { text, keyboard, worktreePaths, rowRevision } = buildWorktreeMenuView(worktrees, 0);
 
     await replyWithInlineMenu(ctx, {
       menuKind: "worktree",
       text,
       keyboard,
+      metadata: { worktreePaths, rowRevision },
     }, deps);
   } catch (error) {
     logger.error("[Bot] Error loading worktrees:", error);

@@ -288,8 +288,10 @@ Configuration can be provided through process environment variables or an `.env`
 | `SESSIONS_LIST_LIMIT`                      | Sessions per page in `/sessions` and maximum sessions in `/recent`                                                    |    No    | `10`                     |
 | `MESSAGES_LIST_LIMIT`                      | User messages per page in `/messages`                                                                                 |    No    | `10`                     |
 | `PROJECTS_LIST_LIMIT`                      | Projects per page in `/projects`                                                                                      |    No    | `10`                     |
-| `PROJECTS_EXCLUDED_PATHS`                  | Comma-separated absolute paths matched exactly: hide projects from `/projects` and sessions in those directories from `/recent` and background notices |    No    | *(none)*                 |
-| `OPEN_BROWSER_ROOTS`                       | Comma-separated paths `/open` is allowed to browse (supports `~`)                                                     |    No    | `~` (home directory)     |
+| `PROJECT_FOLDERS_INCLUDE`                 | Comma-separated folder trees to include; also the starting roots for `/open`                                         |    No    | *(unrestricted)*        |
+| `PROJECT_FOLDERS_EXCLUDE`                 | Comma-separated folder trees to exclude; exclusions win over inclusions                                              |    No    | *(none)*                |
+| `PROJECTS_EXCLUDED_PATHS`                  | Deprecated: exact exclusions for `/projects`, `/recent` and background notices when `PROJECT_FOLDERS_EXCLUDE` is absent |    No    | *(none)*                |
+| `OPEN_BROWSER_ROOTS`                       | Deprecated: comma-separated starting roots for `/open` only when `PROJECT_FOLDERS_INCLUDE` is empty or absent        |    No    | `~` (home directory)     |
 | `COMMANDS_LIST_LIMIT`                      | Items per page in `/commands` and `/skills`                                                                           |    No    | `10`                     |
 | `MODELS_LIST_LIMIT`                        | Providers and provider models per page in the model picker                                                            |    No    | `10`                     |
 | `TASK_LIMIT`                               | Maximum number of scheduled tasks that can exist at once                                                              |    No    | `10`                     |
@@ -324,6 +326,14 @@ Configuration can be provided through process environment variables or an `.env`
 | `BOT_HEALTH_PORT`                          | Port of the internal health endpoint (`/health`, `/health/live`, `/health/ready`) on `127.0.0.1`; `0` disables it      |    No    | off; `3100` in Docker    |
 
 > **Keep your `.env` file private.** It contains your bot token. Never commit it to version control.
+
+#### Project folder filters
+
+The inclusion and exclusion lists apply to `/open`, `/projects`, `/sessions`, `/recent`, `/worktree` and background-session notices. Each entry matches the folder itself and its descendants. Use absolute paths or `~` for the bot process's home; relative entries stop startup. When the bot and OpenCode see different filesystems (including Docker or a remote server), use absolute paths as seen by OpenCode. The desktop `/open` browser still scans the bot's local filesystem.
+
+With an inclusion list, `/open` starts at those folders; otherwise it starts at `OPEN_BROWSER_ROOTS` or the bot's home. Excluded roots are not replaced with fallbacks. The fallback roots do not restrict other commands or notices. Existing selections and live replies, questions and permissions in a followed session continue normally, but opening an ineligible folder again or creating a session there is blocked. Scheduled runs and their own replies are unaffected.
+
+No migration is required for an existing `.env`. Leave `PROJECT_FOLDERS_EXCLUDE` unset to retain the old exact-match exclusions. Move entries from `PROJECTS_EXCLUDED_PATHS` to `PROJECT_FOLDERS_EXCLUDE` only if you also want to exclude their descendants on all covered surfaces; `PROJECT_FOLDERS_EXCLUDE=` explicitly turns off the legacy exclusions. Move `OPEN_BROWSER_ROOTS` entries to `PROJECT_FOLDERS_INCLUDE` only if you want those roots to restrict all covered surfaces, not just `/open`.
 
 Logs are written to `./logs` when running from sources and to the runtime config directory `logs/` folder in `installed` mode. Log rotation depends on runtime mode: `sources` creates one file per bot launch, while `installed` appends to one file per day. Old log files are removed according to `LOG_RETENTION`.
 

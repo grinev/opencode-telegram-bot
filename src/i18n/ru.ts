@@ -212,10 +212,15 @@ export const ru: I18nDictionary = {
   "projects.selected":
     "✅ Проект выбран: {project}\n\n📋 Сессия сброшена. Используйте /sessions или /new для работы с этим проектом.",
   "projects.select_error": "🔴 Ошибка при выборе проекта.",
+  "projects.folder_filtered":
+    "Папка недоступна по настройкам папок проектов. Выберите другой проект через /projects.",
+  "config.project_folder_invalid_path":
+    "Недопустимый путь в {variable}: {path}. Укажите абсолютный путь или путь, начинающийся с ~.",
 
   "sessions.project_not_selected":
     "🏗 Проект не выбран.\n\nСначала выберите проект командой /projects.",
   "sessions.empty": "📭 Сессий нет.\n\nСоздайте новую сессию командой /new.",
+  "sessions.empty_filtered": "📭 Сессий нет.\n\nВыберите другой проект через /projects.",
   "sessions.select": "Выберите сессию:",
   "sessions.current_marker": "(текущая)",
   "sessions.search.button": "🔍 Поиск",
@@ -765,6 +770,8 @@ export const ru: I18nDictionary = {
   "open.next_page": "Далее ➡️",
   "open.select_current": "✅ Выбрать эту папку",
   "open.select_root": "📂 Выберите корневой каталог для просмотра:",
+  "open.no_allowed_roots":
+    "Нет папок, доступных для /open. Проверьте списки включения и исключения в .env.",
   "open.access_denied": "⛔ Доступ запрещён: путь за пределами разрешённых каталогов",
   "open.scan_error": "🔴 Не удалось открыть каталог: {error}",
   "open.open_error": "🔴 Не удалось открыть обозреватель каталогов.",

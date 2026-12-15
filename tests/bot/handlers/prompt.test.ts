@@ -10,6 +10,7 @@ import {
 import { promptAttachment } from "../../../src/app/managers/prompt-attachment-manager.js";
 import { createIncomingPrompt } from "../../../src/app/types/prompt.js";
 import { t } from "../../../src/i18n/index.js";
+import { config } from "../../../src/config.js";
 import { logger } from "../../../src/utils/logger.js";
 import type { AppContainer } from "../../../src/app/bootstrap/app-container.js";
 import { createTestAppContainer } from "../../helpers/app-container.js";
@@ -187,6 +188,7 @@ beforeEach(() => {
 
 describe("bot/handlers/prompt", () => {
   beforeEach(() => {
+    config.projectFolders.exclude = [];
     container.attachManager.attach("session-1", "D:\\Projects\\Repo");
     mocked.currentProject = { id: "project-1", worktree: "D:\\Projects\\Repo" };
     mocked.currentSession = {
@@ -225,6 +227,27 @@ describe("bot/handlers/prompt", () => {
     mocked.editMessageReplyMarkupMock.mockReset();
     mocked.editMessageReplyMarkupMock.mockResolvedValue(undefined);
     mocked.getMissingFolderNoticeMock.mockReset().mockResolvedValue(null);
+  });
+
+  it.each([false, true])("blocks implicit session creation in a filtered folder (skills: %s)", async (skill) => {
+    config.projectFolders.exclude = ["D:/Projects"];
+    mocked.currentSession = null;
+    const ctx = createContext();
+    expect(await processIncomingPrompt(ctx, createIncomingPrompt("Review"), createDeps(), {
+      skipProjectFolderCheck: skill,
+    })).toBe(false);
+    expect(ctx.reply).toHaveBeenCalledExactlyOnceWith(t("projects.folder_filtered"));
+    expect(mocked.sessionCreateMock).not.toHaveBeenCalled();
+    expect(mocked.attachToSessionMock).not.toHaveBeenCalled();
+  });
+
+  it("continues sending to an already followed session in a filtered folder", async () => {
+    config.projectFolders.exclude = ["D:/Projects"];
+    const ctx = createContext();
+    expect(await processUserPrompt(ctx, "Review", createDeps())).toBe(true);
+    expect(mocked.safeBackgroundTaskMock).toHaveBeenCalled();
+    expect(mocked.sessionCreateMock).not.toHaveBeenCalled();
+    expect(ctx.reply).not.toHaveBeenCalledWith(t("projects.folder_filtered"));
   });
 
   describe("project folder gone", () => {

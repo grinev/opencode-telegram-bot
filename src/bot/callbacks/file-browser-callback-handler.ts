@@ -1,6 +1,7 @@
 import { InlineKeyboard, type Context } from "grammy";
 import type { AppContainer } from "../../app/bootstrap/app-container.js";
 import {
+  getBrowserRoots,
   getProjectRoot,
   isPathWithinDirectory,
   isWithinAllowedRoot,
@@ -8,14 +9,19 @@ import {
   pathToDisplayPath,
 } from "../../app/services/file-browser-service.js";
 import {
+  getIncludedProjectFolders,
+  isProjectFolderAllowed,
+} from "../../app/services/project-folder-filter.js";
+import {
   isForegroundBusy,
   type ForegroundBusyDeps,
 } from "../../app/services/run-control-service.js";
 import { t } from "../../i18n/index.js";
-import { alert, failure } from "./feedback.js";
+import { alert, failure, notify } from "./feedback.js";
 import { getProjectByWorktree } from "../../app/services/project-service.js";
 import { upsertSessionDirectory } from "../../app/services/session-cache-service.js";
 import { logger } from "../../utils/logger.js";
+import { isLocalProjectFolderPath, normalizeLocalBrowserPath } from "../../utils/project-folder-paths.js";
 import { replyBusyBlocked } from "../messages/busy-blocked-renderer.js";
 import {
   ensureActiveInlineMenu,
@@ -120,8 +126,9 @@ export async function handleOpenCallback(
 
     const navPath = decodeOpenPathFromCallback(OPEN_CALLBACK_NAV_PREFIX, data);
     if (navPath !== null) {
-      if (!isWithinAllowedRoot(navPath)) {
-        await alert(ctx, "open.access_denied");
+      const refusal = getOpenPathRefusal(navPath);
+      if (refusal) {
+        await alert(ctx, refusal);
         return true;
       }
       await navigateOpenTo(ctx, navPath);
@@ -130,8 +137,9 @@ export async function handleOpenCallback(
 
     const pageInfo = decodeOpenPaginationCallback(data);
     if (pageInfo !== null) {
-      if (!isWithinAllowedRoot(pageInfo.path)) {
-        await alert(ctx, "open.access_denied");
+      const refusal = getOpenPathRefusal(pageInfo.path);
+      if (refusal) {
+        await alert(ctx, refusal);
         return true;
       }
       await navigateOpenTo(ctx, pageInfo.path, pageInfo.page);
@@ -140,11 +148,13 @@ export async function handleOpenCallback(
 
     const selectPath = decodeOpenPathFromCallback(OPEN_CALLBACK_SELECT_PREFIX, data);
     if (selectPath !== null) {
-      if (!isWithinAllowedRoot(selectPath)) {
-        await alert(ctx, "open.access_denied");
+      const directory = normalizeLocalBrowserPath(selectPath);
+      const refusal = getOpenPathRefusal(directory);
+      if (refusal || (getIncludedProjectFolders().length > 0 && !isLocalProjectFolderPath(directory))) {
+        await alert(ctx, refusal ?? "open.access_denied");
         return true;
       }
-      await selectDirectory(ctx, selectPath, deps);
+      await selectDirectory(ctx, directory, deps);
       return true;
     }
 
@@ -156,7 +166,22 @@ export async function handleOpenCallback(
   }
 }
 
+function getOpenPathRefusal(directory: string) {
+  const localPath = normalizeLocalBrowserPath(directory);
+  if (!isProjectFolderAllowed(localPath)) return "projects.folder_filtered";
+  return isWithinAllowedRoot(localPath) ? undefined : "open.access_denied";
+}
+
 async function showOpenRoots(ctx: Context): Promise<void> {
+  const roots = getBrowserRoots();
+  if (roots.length === 0) {
+    await alert(ctx, "open.no_allowed_roots");
+    return;
+  }
+  if (roots.length === 1 && roots[0]) {
+    await navigateOpenTo(ctx, roots[0]);
+    return;
+  }
   await ctx.answerCallbackQuery();
   await ctx.editMessageText(t("open.select_root"), { reply_markup: buildOpenRootsKeyboard() });
 }
@@ -165,7 +190,8 @@ async function navigateOpenTo(ctx: Context, dirPath: string, page: number = 0): 
   const view = await renderOpenBrowseView(dirPath, page);
 
   if ("error" in view) {
-    await ctx.answerCallbackQuery({ text: view.error });
+    logger.debug(`[Open] Scan failed for ${dirPath}: ${view.error}`);
+    await notify(ctx, "open.scan_error", { error: pathToDisplayPath(dirPath) });
     return;
   }
 

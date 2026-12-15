@@ -2,7 +2,11 @@ import { getShowBackgroundSessionNotifications } from "../../app/stores/settings
 import { config } from "../../config.js";
 import { opencodeClient } from "../../opencode/client.js";
 import { formatSessionTitle } from "../../app/formatters/session-title-formatter.js";
-import { createProjectPathExclusionMatcher } from "../../app/services/project-path-exclusions.js";
+import {
+  getLegacyProjectFolderExclusion,
+  hasProjectFolderFilter,
+  isProjectFolderAllowed,
+} from "../../app/services/project-folder-filter.js";
 import { fetchSessionTitle } from "../../app/services/session-service.js";
 import { wasSessionReplyShown } from "../../app/services/session-reply-read-service.js";
 import { loadRecentSessionDirectories } from "../../app/services/recent-sessions-service.js";
@@ -112,21 +116,25 @@ export function createBackgroundNoticeDelivery(
     const destination = policy.getDestination(notification.sessionId);
     if (!destination) return;
 
-    const isExcluded = createProjectPathExclusionMatcher(config.bot.excludedProjectPaths);
+    const isExcluded = getLegacyProjectFolderExclusion();
+    const requiresOwnFolder = hasProjectFolderFilter();
     let directory = notification.sessionDirectory;
-    if (directory?.trim() && isExcluded?.(directory)) return;
+    if (!requiresOwnFolder && directory?.trim() && isExcluded?.(directory)) return;
 
     let confirmedTitle: string | undefined;
-    if (!compaction || (isExcluded && !directory?.trim())) {
+    if (requiresOwnFolder || !compaction || (isExcluded && !directory?.trim())) {
       const session = await resolveNoticeSession(notification);
       if (!canNotify()) return;
       // Absence of a parent is evidence only on a full session record, not in SSE metadata.
       if (!compaction && (!session || session.parentID)) return;
+      if (requiresOwnFolder && (!session || !isProjectFolderAllowed(session.directory))) return;
       if (session?.directory?.trim()) directory = session.directory;
       confirmedTitle = session?.title ?? (compaction ? undefined : (notification.sessionTitle ?? ""));
     }
     if (isExcluded && (!directory?.trim() || isExcluded(directory))) return;
-    if (compaction && !isExcluded && !directory?.trim()) directory = notification.directoryHint;
+    if (compaction && !requiresOwnFolder && !isExcluded && !directory?.trim()) {
+      directory = notification.directoryHint;
+    }
     const text = await formatBackgroundSessionNotification(notification, directory, confirmedTitle);
     if (!canNotify() || !text) return;
     await delivery.sendText(destination, text, {

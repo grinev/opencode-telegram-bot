@@ -223,10 +223,16 @@ export const ja: I18nDictionary = {
   "projects.selected":
     "✅ プロジェクトを選択しました：{project}\n\n📋 セッションをリセットしました。このプロジェクトでは /sessions または /new を使ってください。",
   "projects.select_error": "🔴 プロジェクトを選択できませんでした。",
+  "projects.folder_filtered":
+    "プロジェクトフォルダーの設定により、このフォルダーは使用できません。/projects で別のプロジェクトを選択してください。",
+  "config.project_folder_invalid_path":
+    "{variable} のパスが無効です: {path}。絶対パスまたは ~ で始まるパスを指定してください。",
 
   "sessions.project_not_selected":
     "🏗 プロジェクトが選択されていません。\n\nまず /projects でプロジェクトを選択してください。",
   "sessions.empty": "📭 セッションが見つかりません。\n\n/new で新しいセッションを作成してください。",
+  "sessions.empty_filtered":
+    "📭 セッションが見つかりません。\n\n/projects で別のプロジェクトを選択してください。",
   "sessions.select": "セッションを選択してください：",
   "sessions.current_marker": "（現在）",
   "sessions.search.button": "🔍 検索",
@@ -822,6 +828,8 @@ export const ja: I18nDictionary = {
   "open.next_page": "次へ ➡️",
   "open.select_current": "✅ このフォルダーを選択",
   "open.select_root": "📂 参照するルートディレクトリを選択してください：",
+  "open.no_allowed_roots":
+    "/open で利用できるフォルダーがありません。.env の対象リストと除外リストを確認してください。",
   "open.access_denied": "⛔ アクセスが拒否されました：許可されたルートの外のパスです",
   "open.scan_error": "🔴 ディレクトリを参照できません：{error}",
   "open.open_error": "🔴 ディレクトリブラウザを開けませんでした。",

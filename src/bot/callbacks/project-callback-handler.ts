@@ -1,6 +1,11 @@
 import type { Context } from "grammy";
 import type { AppContainer } from "../../app/bootstrap/app-container.js";
 import { getListedProjects, getProjects } from "../../app/services/project-service.js";
+import { isProjectFolderAllowed } from "../../app/services/project-folder-filter.js";
+import {
+  isFilteredGlobalProjectGroup,
+  loadEligibleGlobalSessions,
+} from "../../app/services/global-project-sessions-service.js";
 import {
   isForegroundBusy,
   type ForegroundBusyDeps,
@@ -11,10 +16,13 @@ import {
 } from "../../app/services/project-switch-service.js";
 import { t } from "../../i18n/index.js";
 import { logger } from "../../utils/logger.js";
+import { safeBackgroundTask } from "../../utils/safe-background-task.js";
 import { alert, failure } from "./feedback.js";
 import {
   getSearchState,
+  isPublishingSearchPage,
   isSameSearch,
+  refreshSearchPage,
   runSearchQuery,
   showSearchPrompt,
 } from "./search-interaction.js";
@@ -34,6 +42,8 @@ import {
   PROJECT_SEARCH_AGAIN,
 } from "../menus/project-selection-menu.js";
 import { replyBusyBlocked } from "../messages/busy-blocked-renderer.js";
+import { readInlineRowIndex } from "../menus/inline-row-revision.js";
+import { commitProjectSearchSwitch } from "../services/project-search-switch.js";
 import {
   createProjectSwitchPresentation,
   type ProjectSwitchPresentationDeps,
@@ -105,9 +115,13 @@ async function selectProject(
   projectId: string,
   search?: Record<string, unknown>,
 ): Promise<boolean> {
+  const isCurrent = () =>
+    !search ||
+    (isSameSearch(deps, search) &&
+      getSearchState(deps, "project-search")?.rowRevision === search.rowRevision);
   try {
     const projects = await getProjects();
-    if (search && !isSameSearch(deps, search)) {
+    if (!isCurrent()) {
       await ctx.answerCallbackQuery().catch(() => {});
       return true;
     }
@@ -117,23 +131,37 @@ async function selectProject(
       throw new Error(`Project with id ${projectId} not found`);
     }
 
+    const allowed = isFilteredGlobalProjectGroup(selectedProject)
+      ? (await loadEligibleGlobalSessions(1, isCurrent)).length > 0
+      : isProjectFolderAllowed(selectedProject.worktree);
+    if (!isCurrent()) {
+      await ctx.answerCallbackQuery().catch(() => {});
+      return true;
+    }
+    if (!allowed) {
+      await alert(ctx, "projects.folder_filtered");
+      return true;
+    }
+    if (search && isForegroundBusy(deps)) {
+      await replyBusyBlocked(ctx);
+      return true;
+    }
+
     const projectName = selectedProject.name || selectedProject.worktree;
-
-    logger.info(`[Bot] Project selected: ${projectName} (id: ${projectId})`);
-
-    const keyboard = await switchToProject(ctx, selectedProject, "project_switched", {
-      ...deps,
-      presentation: createProjectSwitchPresentation(deps),
-    });
-
-    await ctx.answerCallbackQuery();
-    await ctx.reply(t("projects.selected", { project: projectName }), {
-      reply_markup: keyboard,
-    });
-
-    await ctx.deleteMessage();
+    const commit = async () => {
+      logger.info(`[Bot] Project selected: ${projectName} (id: ${projectId})`);
+      const keyboard = await switchToProject(ctx, selectedProject, "project_switched", {
+        ...deps,
+        presentation: createProjectSwitchPresentation(deps),
+      });
+      await ctx.answerCallbackQuery();
+      await ctx.reply(t("projects.selected", { project: projectName }), { reply_markup: keyboard });
+      await ctx.deleteMessage();
+    };
+    if (search) await commitProjectSearchSwitch(deps.interactionManager, commit);
+    else await commit();
   } catch (error) {
-    if (search && !isSameSearch(deps, search)) {
+    if (!isCurrent()) {
       await ctx.answerCallbackQuery().catch(() => {});
       return true;
     }
@@ -155,12 +183,17 @@ export async function handleProjectSearchTextInput(
     "project-search",
     ctx.message?.text,
     "projects.fetch_error",
-    async (query) => {
-      const projects = await filterProjectsForSearch(await getListedProjects(), query);
-      const view = await buildProjectSearchView(projects, query, 0);
-      return { ...view, metadata: { ids: projects.map((p) => p.id) } };
-    },
+    (query, isCurrent) => loadProjectSearchView(query, 0, isCurrent),
   );
+}
+
+async function loadProjectSearchView(query: string, page: number, isCurrent: () => boolean) {
+  const projects = await filterProjectsForSearch(await getListedProjects(isCurrent), query);
+  const view = await buildProjectSearchView(projects, query, page);
+  return {
+    ...view,
+    metadata: { ids: projects.map((project) => project.id), rowRevision: view.rowRevision },
+  };
 }
 
 export async function handleProjectSearchCallback(
@@ -206,37 +239,28 @@ export async function handleProjectSearchCallback(
   if (data.startsWith(PROJECT_SEARCH_PAGE_PREFIX)) {
     const raw = data.slice(PROJECT_SEARCH_PAGE_PREFIX.length);
     if (!/^\d+$/.test(raw) || typeof state.query !== "string") return true;
-    try {
-      const projects = await filterProjectsForSearch(await getListedProjects(), state.query);
-      const view = await buildProjectSearchView(projects, state.query, Number(raw));
-      if (!isSameSearch(deps, state)) {
-        await ctx.answerCallbackQuery().catch(() => {});
-        return true;
-      }
-      await ctx.editMessageText(view.text, { reply_markup: view.keyboard });
-      if (!isSameSearch(deps, state)) {
-        await ctx.answerCallbackQuery().catch(() => {});
-        return true;
-      }
-      deps.interactionManager.transition({
-        expectedInput: "callback",
-        metadata: { ...state, ids: projects.map((p) => p.id) },
-      });
-      await ctx.answerCallbackQuery();
-    } catch (error) {
-      logger.error("[Projects] Error switching search page:", error);
-      await ctx.answerCallbackQuery({ text: t("projects.page_load_error") });
-    }
+    const query = state.query;
+    await refreshSearchPage(ctx, deps, state, "projects.page_load_error", (isCurrent) =>
+      loadProjectSearchView(query, Number(raw), isCurrent),
+    );
     return true;
   }
   if (data.startsWith(PROJECT_SEARCH_RESULT_PREFIX)) {
-    const raw = data.slice(PROJECT_SEARCH_RESULT_PREFIX.length);
-    const id = /^\d+$/.test(raw) && Array.isArray(state.ids) ? state.ids[Number(raw)] : undefined;
-    if (typeof id !== "string") {
-      await failure(ctx, "projects.select_error");
+    if (isPublishingSearchPage(state)) {
+      await ctx.answerCallbackQuery().catch(() => {});
       return true;
     }
-    return selectProject(ctx, deps, id, state);
+    const index = readInlineRowIndex(data.slice(PROJECT_SEARCH_RESULT_PREFIX.length), state.rowRevision);
+    const id = index !== undefined && Array.isArray(state.ids) ? state.ids[index] : undefined;
+    if (typeof id !== "string") {
+      await alert(ctx, "inline.inactive_callback");
+      return true;
+    }
+    safeBackgroundTask({
+      taskName: "search.select.project",
+      task: () => selectProject(ctx, deps, id, state),
+    });
+    return true;
   }
   return true;
 }

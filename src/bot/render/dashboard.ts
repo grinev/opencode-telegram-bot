@@ -2,6 +2,7 @@ import { win32 } from "node:path";
 import type { SessionMetrics } from "../../app/managers/session-metrics-manager.js";
 import type { ProjectInfo } from "../../app/types/project.js";
 import type { SessionInfo } from "../../app/types/session.js";
+import { isProjectFolderAllowed } from "../../app/services/project-folder-filter.js";
 import { t } from "../../i18n/index.js";
 import { formatContextLine, formatCostLine } from "../pinned/pinned-message-format.js";
 import { TELEGRAM_TEXT_MESSAGE_LIMIT } from "./limits.js";
@@ -69,7 +70,9 @@ export function renderDashboard({
   }
   const details: string[] = [];
   if (!session) {
-    details.push(t("dashboard.card.no_session"));
+    details.push(
+      t(isProjectFolderAllowed(project.worktree) ? "dashboard.card.no_session" : "projects.folder_filtered"),
+    );
   }
   if (metrics?.tokensUsed != null) {
     details.push(formatContextLine(metrics.tokensUsed, metrics.tokensLimit));

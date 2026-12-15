@@ -31,6 +31,10 @@ export async function openCommand(
     clearOpenPathIndex();
 
     const roots = getBrowserRoots();
+    if (roots.length === 0) {
+      await ctx.reply(t("open.no_allowed_roots"));
+      return;
+    }
     let text: string;
     let keyboard;
 

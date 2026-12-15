@@ -6,6 +6,7 @@ import { isContainerRuntime } from "../../runtime/container.js";
 import { logger } from "../../utils/logger.js";
 import { checkFolderPresence, findMissingFolders } from "./folder-presence-service.js";
 import { getProjects } from "./project-service.js";
+import { isProjectFolderAllowed } from "./project-folder-filter.js";
 
 const GIT_HEADS_PREFIX = "refs/heads/";
 const GIT_WORKTREES_MARKER = `${path.sep}.git${path.sep}worktrees${path.sep}`;
@@ -241,10 +242,11 @@ export async function getGitWorktreeContext(worktree: string): Promise<GitWorktr
 export async function listPresentWorktrees(
   worktrees: GitWorktreeEntry[],
 ): Promise<ListedWorktree[]> {
-  const missing = await findMissingFolders(worktrees.map((entry) => entry.path));
-  return worktrees
+  const candidates = worktrees
     .map((entry, gitIndex) => ({ entry, gitIndex }))
-    .filter(({ entry }) => !missing.has(entry.path));
+    .filter(({ entry }) => isProjectFolderAllowed(entry.path));
+  const missing = await findMissingFolders(candidates.map(({ entry }) => entry.path));
+  return candidates.filter(({ entry }) => !missing.has(entry.path));
 }
 
 /**

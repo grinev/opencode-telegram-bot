@@ -225,10 +225,15 @@ export const es: I18nDictionary = {
   "projects.selected":
     "✅ Proyecto seleccionado: {project}\n\n📋 La sesión se reinició. Usa /sessions o /new para este proyecto.",
   "projects.select_error": "🔴 No se pudo seleccionar el proyecto.",
+  "projects.folder_filtered":
+    "Esta carpeta no está disponible según la configuración de carpetas. Elige otro proyecto en /projects.",
+  "config.project_folder_invalid_path":
+    "Ruta no válida en {variable}: {path}. Usa una ruta absoluta o una que empiece por ~.",
 
   "sessions.project_not_selected":
     "🏗 No hay un proyecto seleccionado.\n\nPrimero selecciona un proyecto con /projects.",
   "sessions.empty": "📭 No se encontraron sesiones.\n\nCrea una sesión nueva con /new.",
+  "sessions.empty_filtered": "📭 No se encontraron sesiones.\n\nElige otro proyecto en /projects.",
   "sessions.select": "Selecciona una sesión:",
   "sessions.select_page": "Selecciona una sesión (página {page}):",
   "sessions.fetch_error":
@@ -778,6 +783,8 @@ export const es: I18nDictionary = {
   "open.next_page": "Siguiente ➡️",
   "open.select_current": "✅ Seleccionar esta carpeta",
   "open.select_root": "📂 Selecciona un directorio raíz para explorar:",
+  "open.no_allowed_roots":
+    "No hay carpetas disponibles para /open. Revisa las listas de inclusión y exclusión en .env.",
   "open.access_denied": "⛔ Acceso denegado: la ruta está fuera de los directorios permitidos",
   "open.scan_error": "🔴 No se puede explorar el directorio: {error}",
   "open.open_error": "🔴 No se pudo abrir el explorador de directorios.",

@@ -1,6 +1,7 @@
 import type { Context } from "grammy";
 import type { AppContainer } from "../../app/bootstrap/app-container.js";
 import { getProjectByWorktree } from "../../app/services/project-service.js";
+import { isProjectFolderAllowed } from "../../app/services/project-folder-filter.js";
 import {
   isForegroundBusy,
   type ForegroundBusyDeps,
@@ -25,10 +26,10 @@ import {
 } from "../menus/inline-menu.js";
 import {
   buildWorktreeMenuView,
-  parseWorktreeIndexCallback,
   parseWorktreePageCallback,
   WORKTREE_CALLBACK_PREFIX,
 } from "../menus/worktree-selection-menu.js";
+import { readInlineRowIndex } from "../menus/inline-row-revision.js";
 import { replyBusyBlocked } from "../messages/busy-blocked-renderer.js";
 import {
   createProjectSwitchPresentation,
@@ -66,8 +67,6 @@ export async function handleWorktreeCallback(
   }
 
   const page = parseWorktreePageCallback(callbackQuery.data);
-  const index = parseWorktreeIndexCallback(callbackQuery.data);
-
   const isActiveMenu = await ensureActiveInlineMenu(ctx, "worktree", deps);
   if (!isActiveMenu) {
     return true;
@@ -95,20 +94,34 @@ export async function handleWorktreeCallback(
         return true;
       }
 
-      const { text, keyboard } = buildWorktreeMenuView(worktrees, page);
+      const { text, keyboard, worktreePaths, rowRevision } = buildWorktreeMenuView(worktrees, page);
       await ctx.answerCallbackQuery();
       await ctx.editMessageText(text, {
         reply_markup: appendInlineMenuCancelButton(keyboard, "worktree"),
       });
+      const active = deps.interactionManager.getSnapshot();
+      if (active?.kind === "inline" && active.metadata.messageId === callbackQuery.message?.message_id) {
+        deps.interactionManager.transition({ metadata: { ...active.metadata, worktreePaths, rowRevision } });
+      }
       return true;
     }
 
-    if (index === null) {
-      await ctx.answerCallbackQuery({ text: t("callback.processing_error") });
+    const metadata = deps.interactionManager.getSnapshot()?.metadata;
+    const index = readInlineRowIndex(
+      callbackQuery.data.slice(WORKTREE_CALLBACK_PREFIX.length), metadata?.rowRevision,
+    );
+    const paths = metadata?.worktreePaths;
+    const listedPath: unknown = index !== undefined && paths instanceof Map ? paths.get(index) : undefined;
+    if (typeof listedPath !== "string") {
+      await alert(ctx, "inline.inactive_callback");
       return true;
     }
 
-    const selectedWorktree = context.worktrees[index];
+    if (!isProjectFolderAllowed(listedPath)) {
+      await alert(ctx, "projects.folder_filtered");
+      return true;
+    }
+    const selectedWorktree = context.worktrees.find((entry) => entry.path === listedPath);
     if (!selectedWorktree) {
       await alert(ctx, "worktree.selection_missing_callback");
       return true;

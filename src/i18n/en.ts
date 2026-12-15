@@ -213,10 +213,15 @@ export const en = {
   "projects.selected":
     "✅ Project selected: {project}\n\n📋 Session was reset. Use /sessions or /new for this project.",
   "projects.select_error": "🔴 Failed to select project.",
+  "projects.folder_filtered":
+    "This folder is unavailable under the project folder settings. Choose another project in /projects.",
+  "config.project_folder_invalid_path":
+    "Invalid path in {variable}: {path}. Use an absolute path or a path starting with ~.",
 
   "sessions.project_not_selected":
     "🏗 Project is not selected.\n\nFirst select a project with /projects.",
   "sessions.empty": "📭 No sessions found.\n\nCreate a new session with /new.",
+  "sessions.empty_filtered": "📭 No sessions found.\n\nChoose another project in /projects.",
   "sessions.select": "Select a session:",
   "sessions.current_marker": "(current)",
   "sessions.search.button": "🔍 Search",
@@ -804,6 +809,8 @@ export const en = {
   "open.next_page": "Next ➡️",
   "open.select_current": "✅ Select this folder",
   "open.select_root": "📂 Select a root directory to browse:",
+  "open.no_allowed_roots":
+    "No folders are available for /open. Check the inclusion and exclusion lists in .env.",
   "open.access_denied": "⛔ Access denied: path is outside allowed roots",
   "open.scan_error": "🔴 Cannot browse directory: {error}",
   "open.open_error": "🔴 Failed to open directory browser.",

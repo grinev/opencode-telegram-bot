@@ -226,10 +226,15 @@ export const fr: I18nDictionary = {
   "projects.selected":
     "✅ Projet sélectionné : {project}\n\n📋 La session a été réinitialisée. Utilisez /sessions ou /new pour ce projet.",
   "projects.select_error": "🔴 Impossible de sélectionner le projet.",
+  "projects.folder_filtered":
+    "Ce dossier est indisponible selon les paramètres des dossiers de projet. Choisissez un autre projet via /projects.",
+  "config.project_folder_invalid_path":
+    "Chemin non valide dans {variable} : {path}. Utilisez un chemin absolu ou un chemin commençant par ~.",
 
   "sessions.project_not_selected":
     "🏗 Aucun projet n'est sélectionné.\n\nSélectionnez d'abord un projet avec /projects.",
   "sessions.empty": "📭 Aucune session trouvée.\n\nCréez une nouvelle session avec /new.",
+  "sessions.empty_filtered": "📭 Aucune session trouvée.\n\nChoisissez un autre projet via /projects.",
   "sessions.select": "Sélectionnez une session :",
   "sessions.select_page": "Sélectionnez une session (page {page}) :",
   "sessions.fetch_error":
@@ -780,6 +785,8 @@ export const fr: I18nDictionary = {
   "open.next_page": "Suivant ➡️",
   "open.select_current": "✅ Sélectionner ce dossier",
   "open.select_root": "📂 Sélectionnez un répertoire racine à parcourir :",
+  "open.no_allowed_roots":
+    "Aucun dossier n’est disponible pour /open. Vérifiez les listes d’inclusion et d’exclusion dans .env.",
   "open.access_denied": "⛔ Accès refusé : le chemin est en dehors des répertoires autorisés",
   "open.scan_error": "🔴 Impossible de parcourir le répertoire : {error}",
   "open.open_error": "🔴 Impossible d'ouvrir l'explorateur de répertoires.",

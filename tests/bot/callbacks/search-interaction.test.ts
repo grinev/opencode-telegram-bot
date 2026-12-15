@@ -48,6 +48,23 @@ function cancelContext(messageId: number, chatId = chat.id) {
 }
 
 describe("search cancellation and message ownership", () => {
+  it("deletes only the results on Cancel and leaves the old prompt as inactive history", async () => {
+    const { deps, reply, api, start, search } = fixture();
+    await start();
+    reply.mockResolvedValueOnce({ message_id: 11, chat });
+    await search();
+    const cancel = cancelContext(11);
+    await handleSearchCancel(cancel as never, deps);
+
+    expect(cancel.deleteMessage).toHaveBeenCalledOnce();
+    expect(cancel.answerCallbackQuery).toHaveBeenCalledWith({ text: t("common.cancelled") });
+    expect(api.deleteMessage).not.toHaveBeenCalled();
+    expect(api.editMessageReplyMarkup).toHaveBeenLastCalledWith(chat.id, 10);
+    expect(reply).toHaveBeenCalledTimes(2);
+    expect(deps.interactionManager.getSnapshot()).toBeNull();
+    await expect(search()).resolves.toBe(false);
+  });
+
   it("keeps the query cancellable while bare results are in flight, then deletes the late results", async () => {
     const { deps, reply, api, start, search } = fixture();
     await start();

@@ -1,5 +1,6 @@
 import path from "node:path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { config } from "../../../src/config.js";
 
 const mocked = vi.hoisted(() => ({
   execFileMock: vi.fn(),
@@ -37,17 +38,26 @@ import {
   getCurrentFolderWorktreeContext,
   getGitWorktreeContext,
   getGitWorktreeDisplayContext,
+  listPresentWorktrees,
   resolveGitDir,
 } from "../../../src/app/services/worktree-service.js";
 
 describe("app/services/worktree-service", () => {
   beforeEach(() => {
+    config.projectFolders.include = [];
     mocked.execFileMock.mockReset();
     mocked.statMock.mockReset();
     mocked.readFileMock.mockReset();
     mocked.getProjectsMock.mockReset();
     mocked.checkFolderPresenceMock.mockReset();
     mocked.isContainer = false;
+  });
+
+  it("lists an eligible sibling of a filtered main folder using its original Git index", async () => {
+    config.projectFolders.include = ["/repo-feature"];
+    const main = { path: "/repo", branch: "main", isMain: true, isCurrent: true };
+    const sibling = { path: "/repo-feature", branch: "feature", isMain: false, isCurrent: false };
+    expect(await listPresentWorktrees([main, sibling])).toEqual([{ entry: sibling, gitIndex: 1 }]);
   });
 
   describe("a gone worktree", () => {

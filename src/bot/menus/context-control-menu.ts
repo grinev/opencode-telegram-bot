@@ -1,5 +1,10 @@
 import { Context, InlineKeyboard } from "grammy";
 import { getCurrentSession } from "../../app/services/session-service.js";
+import {
+  hasProjectFolderFilter,
+  isProjectFolderAllowed,
+} from "../../app/services/project-folder-filter.js";
+import { getCurrentProject } from "../../app/stores/settings-store.js";
 import { loadLatestAssistantMetrics, type AssistantMessageMetrics } from "../../app/services/message-history-service.js";
 import type { AppContainer } from "../../app/bootstrap/app-container.js";
 import { formatTokenCount } from "../pinned/pinned-message-format.js";
@@ -50,6 +55,13 @@ export function buildCompactConfirmationMenu(): InlineKeyboard {
   return keyboard;
 }
 
+export function getNoSessionContextHint() {
+  const project = hasProjectFolderFilter() ? getCurrentProject() : undefined;
+  return project && !isProjectFolderAllowed(project.worktree)
+    ? "projects.folder_filtered"
+    : "context.no_active_session";
+}
+
 /**
  * Handle context button press (text message from Reply Keyboard)
  * Shows context details with an inline compact action
@@ -64,7 +76,7 @@ export async function handleContextButtonPress(
   const session = getCurrentSession();
 
   if (!session) {
-    await ctx.reply(t("context.no_active_session"));
+    await ctx.reply(t(getNoSessionContextHint()));
     return;
   }
 

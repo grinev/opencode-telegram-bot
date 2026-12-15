@@ -7,6 +7,7 @@ import {
 } from "../../app/services/command-catalog-service.js";
 import { getCurrentProject } from "../../app/stores/settings-store.js";
 import { isForegroundBusy } from "../../app/services/run-control-service.js";
+import { isProjectFolderAllowed } from "../../app/services/project-folder-filter.js";
 import { replyBusyBlocked } from "../messages/busy-blocked-renderer.js";
 import {
   clearSession,
@@ -277,6 +278,14 @@ export async function executeCommand(
   params: ExecuteCommandParams,
 ): Promise<void> {
   if (!ctx.chat) {
+    return;
+  }
+
+  if (
+    !isProjectFolderAllowed(params.projectDirectory) &&
+    getCurrentSession()?.directory !== params.projectDirectory
+  ) {
+    await ctx.reply(t("projects.folder_filtered"));
     return;
   }
 

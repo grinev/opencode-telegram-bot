@@ -34,6 +34,7 @@ import {
 } from "../../app/managers/prompt-attachment-manager.js";
 import { resolvePendingAttachment } from "../../app/services/prompt-attachment-service.js";
 import { getMissingFolderNotice } from "../../app/services/missing-folder-notice-service.js";
+import { isProjectFolderAllowed } from "../../app/services/project-folder-filter.js";
 import {
   downloadTelegramFile,
   toDataUri,
@@ -226,6 +227,10 @@ export async function processUserPrompt(
   }
 
   if (!currentSession) {
+    if (!isProjectFolderAllowed(currentProject.worktree)) {
+      await ctx.reply(t("projects.folder_filtered"));
+      return false;
+    }
     await ctx.reply(t("bot.creating_session"));
 
     const { data: session, error } = await opencodeClient.session.create({
