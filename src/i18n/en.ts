@@ -829,7 +829,7 @@ export const en = {
   "local_command.timeout": "The command timed out.",
 } as const;
 
-export const projectSearchFallback = {
+export const projectSearchFallback = (cancel: string) => ({
   "sessions.current_marker": en["sessions.current_marker"],
   "sessions.search.button": en["sessions.search.button"],
   "sessions.search.prompt": en["sessions.search.prompt"],
@@ -837,14 +837,14 @@ export const projectSearchFallback = {
   "sessions.search.results_page": en["sessions.search.results_page"],
   "sessions.search.no_results": en["sessions.search.no_results"],
   "sessions.search.again": en["sessions.search.again"],
-  "sessions.search.cancel": en["sessions.search.cancel"],
+  "sessions.search.cancel": cancel,
   "projects.search.button": en["projects.search.button"],
   "projects.search.prompt": en["projects.search.prompt"],
   "projects.search.results": en["projects.search.results"],
   "projects.search.no_results": en["projects.search.no_results"],
   "projects.search.again": en["projects.search.again"],
-  "projects.search.cancel": en["projects.search.cancel"],
-};
+  "projects.search.cancel": cancel,
+});
 
 export type I18nKey = keyof typeof en;
 export type I18nDictionary = Record<I18nKey, string>;

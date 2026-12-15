@@ -3,16 +3,20 @@ import { config } from "../../config.js";
 import type { AppContainer } from "../../app/bootstrap/app-container.js";
 import { t } from "../../i18n/index.js";
 import { logger } from "../../utils/logger.js";
+import { safeBackgroundTask } from "../../utils/safe-background-task.js";
 import { handleTaskTextInput } from "../commands/task-command.js";
 import { handleGoalButton, handleGoalTextInput } from "../commands/goal-command.js";
-import {
-  handleModelSearchTextInput,
-} from "../callbacks/model-selection-callback-handler.js";
+import { handleModelSearchTextInput } from "../callbacks/model-selection-callback-handler.js";
 import { handleQuestionTextAnswer } from "../callbacks/question-callback-handler.js";
 import { handleProjectSearchTextInput } from "../callbacks/project-callback-handler.js";
 import { handleSessionSearchTextInput } from "../callbacks/session-callback-handler.js";
 import { handleCommandsSearchTextInput } from "../callbacks/command-catalog-callback-handler.js";
 import { handleSkillsSearchTextInput } from "../callbacks/skills-catalog-callback-handler.js";
+import {
+  getSearchTextOwner,
+  isSameSearch,
+  type SearchFlow,
+} from "../callbacks/search-interaction.js";
 import { handleRenameTextAnswer } from "../callbacks/rename-callback-handler.js";
 import { handleDashboardOpen } from "../dashboard/dashboard-card.js";
 import { handleContextButtonPress } from "../menus/context-control-menu.js";
@@ -50,6 +54,16 @@ interface MessageRouterDeps {
   container: AppContainer;
   mediaGroups?: MediaGroupAttachmentHandler;
 }
+
+type SearchTextHandler = (ctx: Context, deps: AppContainer) => Promise<boolean>;
+
+const SEARCH_TEXT_HANDLERS: Record<SearchFlow, SearchTextHandler> = {
+  "model-search": handleModelSearchTextInput,
+  "project-search": handleProjectSearchTextInput,
+  "session-search": handleSessionSearchTextInput,
+  "commands-search": handleCommandsSearchTextInput,
+  "skills-search": handleSkillsSearchTextInput,
+};
 
 async function blockMenuWhileInteractionActive(
   ctx: Context,
@@ -228,7 +242,19 @@ export function registerMessageRouter(bot: Bot<Context>, deps: MessageRouterDeps
 
     container.setTelegramContext(bot, ctx.chat.id);
 
-    if (text.startsWith("/")) {
+    const search = getSearchTextOwner(ctx);
+    if (text.startsWith("/") || (search && text.trimStart().startsWith("/"))) {
+      return;
+    }
+
+    if (search) {
+      if (search.stage === "input" && !search.lookupPending && isSameSearch(container, search)) {
+        // Let polling accept Cancel while the catalog is being read.
+        safeBackgroundTask({
+          taskName: "Search query",
+          task: () => SEARCH_TEXT_HANDLERS[search.flow](ctx, container),
+        });
+      }
       return;
     }
 
@@ -241,27 +267,6 @@ export function registerMessageRouter(bot: Bot<Context>, deps: MessageRouterDeps
 
     const handledTask = await handleTaskTextInput(ctx, container);
     if (handledTask) {
-      return;
-    }
-
-    const handledModelSearchText = await handleModelSearchTextInput(ctx, container);
-    if (handledModelSearchText) {
-      return;
-    }
-
-    if (await handleProjectSearchTextInput(ctx, container)) {
-      return;
-    }
-
-    if (await handleSessionSearchTextInput(ctx, container)) {
-      return;
-    }
-
-    if (await handleCommandsSearchTextInput(ctx, container)) {
-      return;
-    }
-
-    if (await handleSkillsSearchTextInput(ctx, container)) {
       return;
     }
 

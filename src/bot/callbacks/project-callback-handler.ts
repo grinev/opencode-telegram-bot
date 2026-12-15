@@ -11,7 +11,13 @@ import {
 } from "../../app/services/project-switch-service.js";
 import { t } from "../../i18n/index.js";
 import { logger } from "../../utils/logger.js";
-import { alert, cancelMenu, failure } from "./feedback.js";
+import { alert, failure } from "./feedback.js";
+import {
+  getSearchState,
+  isSameSearch,
+  runSearchQuery,
+  showSearchPrompt,
+} from "./search-interaction.js";
 import {
   appendInlineMenuCancelButton,
   ensureActiveInlineMenu,
@@ -26,7 +32,6 @@ import {
   PROJECT_SEARCH_PAGE_PREFIX,
   PROJECT_SEARCH_RESULT_PREFIX,
   PROJECT_SEARCH_AGAIN,
-  PROJECT_SEARCH_CANCEL,
 } from "../menus/project-selection-menu.js";
 import { replyBusyBlocked } from "../messages/busy-blocked-renderer.js";
 import {
@@ -140,59 +145,22 @@ async function selectProject(
   return true;
 }
 
-function searchState(deps: ProjectSelectDeps) {
-  const state = deps.interactionManager.getSnapshot();
-  return state?.kind === "custom" && state.metadata.flow === "project-search"
-    ? state.metadata
-    : null;
-}
-
-function startSearch(deps: ProjectSelectDeps): void {
-  deps.interactionManager.start({
-    kind: "custom",
-    expectedInput: "text",
-    allowedCommands: [],
-    metadata: { flow: "project-search", stage: "input", token: Symbol("project-search") },
-  });
-}
-
-function isSameSearch(deps: ProjectSelectDeps, state: Record<string, unknown>): boolean {
-  const active = searchState(deps);
-  return !!active && active.stage === state.stage && active.token === state.token;
-}
-
 export async function handleProjectSearchTextInput(
   ctx: Context,
   deps: ProjectSelectDeps,
 ): Promise<boolean> {
-  const state = searchState(deps);
-  if (!state || state.stage !== "input" || ctx.message?.text === undefined) return false;
-  const query = ctx.message.text;
-  if (!query.trim()) return true;
-  try {
-    const projects = await filterProjectsForSearch(await getListedProjects(), query);
-    const view = await buildProjectSearchView(projects, query, 0);
-    if (!isSameSearch(deps, state)) return true;
-    const sent = await ctx.reply(view.text, { reply_markup: view.keyboard });
-    if (!isSameSearch(deps, state)) return true;
-    deps.interactionManager.transition({
-      expectedInput: "callback",
-      metadata: {
-        ...state,
-        stage: "results",
-        query,
-        messageId: sent.message_id,
-        ids: projects.map((p) => p.id),
-      },
-    });
-  } catch (error) {
-    logger.error("[Projects] Error searching projects:", error);
-    if (isSameSearch(deps, state)) {
-      deps.interactionManager.clear("project_search_error");
-      await ctx.reply(t("projects.fetch_error"));
-    }
-  }
-  return true;
+  return runSearchQuery(
+    ctx,
+    deps,
+    "project-search",
+    ctx.message?.text,
+    "projects.fetch_error",
+    async (query) => {
+      const projects = await filterProjectsForSearch(await getListedProjects(), query);
+      const view = await buildProjectSearchView(projects, query, 0);
+      return { ...view, metadata: { ids: projects.map((p) => p.id) } };
+    },
+  );
 }
 
 export async function handleProjectSearchCallback(
@@ -214,11 +182,10 @@ export async function handleProjectSearchCallback(
     const current = deps.interactionManager.getSnapshot();
     if (current?.kind !== "inline" || current.metadata.messageId !== initial?.metadata.messageId)
       return true;
-    startSearch(deps);
-    await ctx.reply(t("projects.search.prompt"));
+    await showSearchPrompt(ctx, deps, "project-search");
     return true;
   }
-  const state = searchState(deps);
+  const state = getSearchState(deps, "project-search");
   if (
     !state ||
     state.stage !== "results" ||
@@ -229,17 +196,11 @@ export async function handleProjectSearchCallback(
       .catch(() => {});
     return true;
   }
-  if (data === PROJECT_SEARCH_CANCEL) {
-    deps.interactionManager.clear("project_search_cancelled");
-    await cancelMenu(ctx);
-    return true;
-  }
   if (data === PROJECT_SEARCH_AGAIN) {
     await ctx.answerCallbackQuery().catch(() => {});
     await ctx.deleteMessage().catch(() => {});
     if (!isSameSearch(deps, state)) return true;
-    startSearch(deps);
-    await ctx.reply(t("projects.search.prompt"));
+    await showSearchPrompt(ctx, deps, "project-search");
     return true;
   }
   if (data.startsWith(PROJECT_SEARCH_PAGE_PREFIX)) {

@@ -1,4 +1,4 @@
-import { projectSearchFallback, type I18nDictionary } from "./en.js";
+import type { I18nDictionary } from "./en.js";
 
 /**
  * Polish localization for OpenCode Telegram Bot.
@@ -11,7 +11,6 @@ export const pl: I18nDictionary = {
   "assistant.image.unavailable": "Obraz niedostępny: {name}",
   "assistant.image.unsupported": "Nieobsługiwany format obrazu: {name}",
   "assistant.image.too_large": "Obraz przekracza limity zdjęć w Telegramie: {name}",
-  ...projectSearchFallback,
   "sessions.current_marker": "(bieżąca)",
   "sessions.search.button": "🔍 Szukaj",
   "sessions.search.prompt": "🔍 Podaj tytuł lub id sesji:",

@@ -15,7 +15,13 @@ import { formatModelForDisplay } from "../../app/types/model.js";
 import type { FavoriteModel, ModelInfo, ProviderInfo } from "../../app/types/model.js";
 import { logger } from "../../utils/logger.js";
 import { t } from "../../i18n/index.js";
-import { cancelMenu, failure, switched } from "./feedback.js";
+import { failure, switched } from "./feedback.js";
+import {
+  getSearchState,
+  isSameSearch,
+  runSearchQuery,
+  showSearchPrompt,
+} from "./search-interaction.js";
 import { createMainKeyboard } from "../keyboards/main-reply-keyboard.js";
 import {
   appendInlineMenuCancelButton,
@@ -42,13 +48,7 @@ import {
 
 const MODEL_SEARCH_RESULT_CALLBACK_PREFIX = "model:result:";
 
-interface ModelSearchMetadata {
-  flow: string;
-  stage: string;
-  messageId?: number | undefined;
-  query: string;
-  models: ModelInfo[];
-}
+type ModelSearchMetadata = NonNullable<ReturnType<typeof parseModelSearchMetadata>>;
 
 interface ModelListMetadata {
   favorites: ModelInfo[];
@@ -87,24 +87,15 @@ function parseModelItems(value: unknown): ModelInfo[] {
   });
 }
 
-function parseModelSearchMetadata(deps: ModelSelectionDeps): ModelSearchMetadata | null {
-  const state = deps.interactionManager.getSnapshot();
-  if (!state || state.kind !== "custom") {
-    return null;
-  }
-
-  const flow = state.metadata.flow;
-  const stage = state.metadata.stage;
-
-  if (flow !== "model-search" || typeof stage !== "string") {
-    return null;
-  }
-
-  const messageId =
-    typeof state.metadata.messageId === "number" ? state.metadata.messageId : undefined;
-  const query = typeof state.metadata.query === "string" ? state.metadata.query : "";
-
-  return { flow, stage, messageId, query, models: parseModelItems(state.metadata.models) };
+function parseModelSearchMetadata(deps: ModelSelectionDeps) {
+  const state = getSearchState(deps, "model-search");
+  if (state?.stage !== "results") return null;
+  return {
+    ...state,
+    messageId: typeof state.messageId === "number" ? state.messageId : undefined,
+    query: typeof state.query === "string" ? state.query : "",
+    models: parseModelItems(state.models),
+  };
 }
 
 function parseModelListMetadata(deps: ModelSelectionDeps): ModelListMetadata | null {
@@ -368,26 +359,8 @@ function buildModelSearchResultsView(
   return { text, keyboard };
 }
 
-function transitionToModelSearchResults(
-  deps: ModelSelectionDeps,
-  query: string,
-  messageId: number | undefined,
-  results: FavoriteModel[],
-): void {
-  deps.interactionManager.transition({
-    expectedInput: "callback",
-    metadata: {
-      flow: "model-search",
-      stage: "results",
-      messageId,
-      query,
-      models: results.map((model) => ({
-        providerID: model.providerID,
-        modelID: model.modelID,
-        variant: "default",
-      })),
-    },
-  });
+function toSearchModels(results: FavoriteModel[]): ModelInfo[] {
+  return results.map(({ providerID, modelID }) => ({ providerID, modelID, variant: "default" }));
 }
 
 async function showModelSearchResultsAgain(
@@ -399,8 +372,11 @@ async function showModelSearchResultsAgain(
   const view = buildModelSearchResultsView(meta.query, results);
 
   await ctx.answerCallbackQuery().catch(() => {});
+  if (!isSameSearch(deps, meta)) return;
   await ctx.editMessageText(view.text, { reply_markup: view.keyboard });
-  transitionToModelSearchResults(deps, meta.query, meta.messageId, results);
+  if (isSameSearch(deps, meta)) {
+    deps.interactionManager.transition({ metadata: { ...meta, models: toSearchModels(results) } });
+  }
 }
 
 // A model can leave OpenCode after the menu showing it was drawn. When the list cannot be
@@ -653,23 +629,17 @@ export async function handleModelSearchCallback(
     return true;
   }
 
+  const initial = deps.interactionManager.getSnapshot();
   await ctx.answerCallbackQuery().catch(() => {});
   await ctx.deleteMessage().catch(() => {});
-
-  // Start a new interaction for search text input
-  // deps.interactionManager.start() clears any existing interaction automatically
-  deps.interactionManager.start({
-    kind: "custom",
-    expectedInput: "text",
-    metadata: {
-      flow: "model-search",
-      stage: "input",
-    },
-  });
-
-  await ctx.reply(t("model.search.prompt"));
-
-  logger.debug("[ModelHandler] Model search prompt shown");
+  const current = deps.interactionManager.getSnapshot();
+  if (
+    current?.kind === "inline" &&
+    current.metadata.menuKind === "model" &&
+    current.metadata.messageId === initial?.metadata.messageId
+  ) {
+    await showSearchPrompt(ctx, deps, "model-search");
+  }
   return true;
 }
 
@@ -681,44 +651,25 @@ export async function handleModelSearchTextInput(
   ctx: Context,
   deps: ModelSelectionDeps,
 ): Promise<boolean> {
-  const meta = parseModelSearchMetadata(deps);
-  if (!meta || meta.stage !== "input") {
-    return false;
-  }
-
-  const text = ctx.message?.text;
-  if (text === undefined) {
-    return false;
-  }
-
-  if (!text.trim()) {
-    return true;
-  }
-
-  logger.debug(`[ModelHandler] Model search query: "${text}"`);
-
-  try {
-    const results = await searchModels(text);
-    const view = buildModelSearchResultsView(text, results);
-
-    const sent = await ctx.reply(view.text, { reply_markup: view.keyboard });
-
-    // Transition to results stage (callback-only)
-    transitionToModelSearchResults(deps, text, sent.message_id, results);
-
-    return true;
-  } catch (err) {
-    logger.error("[ModelHandler] Model search error:", err);
-    await ctx.reply(t("model.search.error"));
-    deps.interactionManager.clear("model_search_error");
-    return true;
-  }
+  return runSearchQuery(
+    ctx,
+    deps,
+    "model-search",
+    ctx.message?.text,
+    "model.search.error",
+    async (query) => {
+      const results = await searchModels(query);
+      return {
+        ...buildModelSearchResultsView(query, results),
+        metadata: { models: toSearchModels(results) },
+      };
+    },
+  );
 }
 
 /**
  * Handle callbacks from the search results menu:
- * - model:search:cancel — clears interaction, deletes message
- * - model:search:again — delegates to handleModelSearchCallback
+ * - model:search:again — opens a fresh query prompt
  * - model:provider:model — selects the model from search results
  */
 export async function handleModelSearchResults(
@@ -731,7 +682,7 @@ export async function handleModelSearchResults(
   }
 
   const meta = parseModelSearchMetadata(deps);
-  if (!meta || meta.stage !== "results") {
+  if (!meta) {
     return false;
   }
 
@@ -744,30 +695,10 @@ export async function handleModelSearchResults(
     return true;
   }
 
-  // Cancel
-  if (data === MODEL_SEARCH_CANCEL_CALLBACK) {
-    deps.interactionManager.clear("model_search_cancelled");
-    await cancelMenu(ctx);
-    return true;
-  }
-
-  // Search again — inline implementation
   if (data === MODEL_SEARCH_AGAIN_CALLBACK) {
     await ctx.answerCallbackQuery().catch(() => {});
     await ctx.deleteMessage().catch(() => {});
-
-    deps.interactionManager.start({
-      kind: "custom",
-      expectedInput: "text",
-      metadata: {
-        flow: "model-search",
-        stage: "input",
-      },
-    });
-
-    await ctx.reply(t("model.search.prompt"));
-
-    logger.debug("[ModelHandler] Model search prompt shown (search again)");
+    if (isSameSearch(deps, meta)) await showSearchPrompt(ctx, deps, "model-search");
     return true;
   }
 
@@ -779,7 +710,12 @@ export async function handleModelSearchResults(
       return true;
     }
 
-    if (!(await isModelStillOffered(modelInfo))) {
+    const offered = await isModelStillOffered(modelInfo);
+    if (!isSameSearch(deps, meta)) {
+      await ctx.answerCallbackQuery().catch(() => {});
+      return true;
+    }
+    if (!offered) {
       await redrawAfterStaleModelTap(ctx, () => showModelSearchResultsAgain(ctx, deps, meta));
       return true;
     }
@@ -802,7 +738,12 @@ export async function handleModelSearchResults(
       return true;
     }
 
-    if (!(await isModelStillOffered(modelInfo))) {
+    const offered = await isModelStillOffered(modelInfo);
+    if (!isSameSearch(deps, meta)) {
+      await ctx.answerCallbackQuery().catch(() => {});
+      return true;
+    }
+    if (!offered) {
       await redrawAfterStaleModelTap(ctx, () => showModelSearchResultsAgain(ctx, deps, meta));
       return true;
     }

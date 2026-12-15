@@ -30,6 +30,9 @@ import { defined } from "../../helpers/defined.js";
 import { createTestAppContainer } from "../../helpers/app-container.js";
 import { createIncomingPrompt } from "../../../src/app/types/prompt.js";
 import { setIncomingPrompt } from "../../../src/bot/handlers/rich-message-handler.js";
+import { handleSearchCancel } from "../../../src/bot/callbacks/search-interaction.js";
+import { interactionGuardMiddleware } from "../../../src/bot/middleware/interaction-guard.js";
+import { deferred } from "../../helpers/deferred.js";
 import * as settingsStore from "../../../src/app/stores/settings-store.js";
 
 describe("bot/routers/message-router", () => {
@@ -91,23 +94,25 @@ describe("bot/routers/message-router", () => {
       const ctx = {
         chat: { id: 42 },
         message: { text },
-        reply: vi.fn().mockResolvedValue({ message_id: 900 }),
+        reply: vi.fn().mockResolvedValue({ message_id: 900, chat: { id: 42 } }),
+        api: { editMessageReplyMarkup: vi.fn().mockResolvedValue(true) },
       };
       setIncomingPrompt(ctx as never, createIncomingPrompt(text));
       try {
-        await handler(ctx);
+        await interactionGuardMiddleware(ctx as never, () => handler(ctx), container);
         if (text.startsWith("/")) {
           expect(loadCommandCatalogMock).not.toHaveBeenCalled();
           expect(loadSkillsCatalogMock).not.toHaveBeenCalled();
-          expect(ctx.reply).not.toHaveBeenCalled();
+          expect(ctx.reply).toHaveBeenCalledExactlyOnceWith(t("interaction.blocked.command_not_allowed"));
           expect(container.interactionManager.getSnapshot()?.metadata.stage).toBe("input");
         } else {
           expect(loadCatalogMock).toHaveBeenCalledWith("repo");
-          expect(ctx.reply).toHaveBeenCalledWith(
-            t(catalog === "skills" ? "skills.search.results" : "commands.search.results", { query: text }),
-            expect.anything(),
-          );
-          expect(container.interactionManager.getSnapshot()?.metadata.stage).toBe("results");
+          await vi.waitFor(() => {
+            expect(ctx.reply).toHaveBeenCalledWith(
+              t(catalog === "skills" ? "skills.search.results" : "commands.search.results", { query: text }),
+            );
+            expect(container.interactionManager.getSnapshot()?.metadata.stage).toBe("results");
+          });
         }
         expect(queuePromptForMergingMock).not.toHaveBeenCalled();
       } finally {
@@ -115,6 +120,130 @@ describe("bot/routers/message-router", () => {
       }
     },
   );
+
+  it.each(["success", "failure"])("routes Cancel and normal text before a pending lookup ends in %s", async (outcome) => {
+    const bot = { on: vi.fn(), hears: vi.fn() };
+    const container = createTestAppContainer({ setTelegramContext: vi.fn() });
+    const lookup = deferred<void>();
+    loadCommandCatalogMock.mockReset().mockImplementation(async () => {
+      await lookup.promise;
+      if (outcome === "failure") throw new Error("offline");
+      return [{ name: "command" }];
+    });
+    queuePromptForMergingMock.mockReset();
+    const project = vi.spyOn(settingsStore, "getCurrentProject").mockReturnValue({
+      id: "project-1",
+      worktree: "repo",
+    });
+    container.interactionManager.start({
+      kind: "custom",
+      expectedInput: "text",
+      metadata: {
+        flow: "commands-search",
+        stage: "input",
+        token: Symbol("search"),
+        chatId: 42,
+        messageId: 10,
+      },
+    });
+    registerMessageRouter(bot as never, { container });
+    const handler = defined(bot.on.mock.calls.filter(([event]) => event === "message:text").at(-1)?.[1]) as (
+      ctx: unknown,
+    ) => Promise<void>;
+    function textContext(text: string) {
+      const ctx = { chat: { id: 42 }, message: { text }, reply: vi.fn() };
+      setIncomingPrompt(ctx as never, createIncomingPrompt(text));
+      return ctx;
+    }
+
+    const first = textContext("command");
+    const duplicate = textContext("another query");
+    try {
+      await interactionGuardMiddleware(first as never, () => handler(first), container);
+      await interactionGuardMiddleware(duplicate as never, () => handler(duplicate), container);
+      expect(loadCommandCatalogMock).toHaveBeenCalledExactlyOnceWith("repo");
+      expect(queuePromptForMergingMock).not.toHaveBeenCalled();
+
+      const cancel = {
+        callbackQuery: {
+          data: "commands:search:cancel",
+          message: { message_id: 10, chat: { id: 42 } },
+        },
+        answerCallbackQuery: vi.fn().mockResolvedValue(true),
+        deleteMessage: vi.fn().mockResolvedValue(true),
+      };
+      await handleSearchCancel(cancel as never, container);
+      expect(cancel.answerCallbackQuery).toHaveBeenCalledWith({ text: t("common.cancelled") });
+      expect(cancel.deleteMessage).toHaveBeenCalledOnce();
+      const next = textContext("ordinary prompt");
+      await interactionGuardMiddleware(next as never, () => handler(next), container);
+      expect(queuePromptForMergingMock).toHaveBeenCalledOnce();
+      expect(queuePromptForMergingMock.mock.calls[0]?.[0]).toBe(next);
+
+      lookup.resolve();
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      expect(first.reply).not.toHaveBeenCalled();
+      expect(duplicate.reply).not.toHaveBeenCalled();
+      expect(container.interactionManager.getSnapshot()).toBeNull();
+    } finally {
+      lookup.resolve();
+      project.mockRestore();
+    }
+  });
+
+  it("does not forward a query admitted during lookup if results take over before routing", async () => {
+    const bot = { on: vi.fn(), hears: vi.fn() };
+    const container = createTestAppContainer({ setTelegramContext: vi.fn() });
+    const lookup = deferred<Array<{ name: string }>>();
+    loadCommandCatalogMock.mockReset().mockReturnValue(lookup.promise);
+    queuePromptForMergingMock.mockReset();
+    const project = vi.spyOn(settingsStore, "getCurrentProject").mockReturnValue({
+      id: "project-1",
+      worktree: "repo",
+    });
+    container.interactionManager.start({
+      kind: "custom",
+      expectedInput: "text",
+      metadata: { flow: "commands-search", stage: "input", token: Symbol("search") },
+    });
+    registerMessageRouter(bot as never, { container });
+    const handler = defined(bot.on.mock.calls.filter(([event]) => event === "message:text").at(-1)?.[1]) as (
+      ctx: unknown,
+    ) => Promise<void>;
+    const chat = { id: 42 };
+    const first = {
+      chat,
+      message: { text: "command" },
+      reply: vi.fn().mockResolvedValue({ message_id: 900, chat }),
+      api: { editMessageReplyMarkup: vi.fn().mockResolvedValue(true) },
+    };
+    const duplicate = { chat, message: { text: "unintended prompt" }, reply: vi.fn() };
+    const admitted = deferred<void>();
+    const resumeRouting = deferred<void>();
+    try {
+      await interactionGuardMiddleware(first as never, () => handler(first), container);
+      const updating = interactionGuardMiddleware(duplicate as never, async () => {
+        admitted.resolve();
+        await resumeRouting.promise;
+        await handler(duplicate);
+      }, container);
+      await admitted.promise;
+      lookup.resolve([{ name: "command" }]);
+      await vi.waitFor(() => {
+        expect(container.interactionManager.getSnapshot()?.metadata.stage).toBe("results");
+      });
+      resumeRouting.resolve();
+      await updating;
+
+      expect(loadCommandCatalogMock).toHaveBeenCalledOnce();
+      expect(queuePromptForMergingMock).not.toHaveBeenCalled();
+      expect(duplicate.reply).not.toHaveBeenCalled();
+    } finally {
+      lookup.resolve([]);
+      resumeRouting.resolve();
+      project.mockRestore();
+    }
+  });
 
   describe("queued prompt button handler", () => {
     function registerAndGetQueuedPromptHandler() {

@@ -23,6 +23,7 @@ import { handlePromptAttachmentCancel } from "./prompt-attachment-callback-handl
 import { handleQuestionCallback } from "./question-callback-handler.js";
 import { handleRecentSelect } from "./recent-callback-handler.js";
 import { handleRenameCancel } from "./rename-callback-handler.js";
+import { handleSearchCancel, isSearchCancel, observeSearchResultsTap } from "./search-interaction.js";
 import { handleSettingsCallback } from "./settings-callback-handler.js";
 import {
   handleBackgroundSessionOpen,
@@ -270,6 +271,13 @@ export function registerCallbackRouter(bot: Bot<Context>, deps: CallbackRouterDe
     let errorScope: InteractionErrorScope = "interaction";
 
     try {
+      if (isSearchCancel(data)) {
+        errorScope = "none";
+        await handleSearchCancel(ctx, container);
+        return;
+      }
+      observeSearchResultsTap(ctx, container);
+
       // Pre-hooks run before prefix dispatch.
       const handledBackgroundSession = await handleBackgroundSessionOpen(ctx, botDeps);
       if (handledBackgroundSession) {

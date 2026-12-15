@@ -5,6 +5,7 @@ import {
   handleSkillsCallback,
   handleSkillsSearchTextInput,
 } from "../../../src/bot/callbacks/skills-catalog-callback-handler.js";
+import { handleSearchCancel } from "../../../src/bot/callbacks/search-interaction.js";
 import { handleSkillTextArguments } from "../../../src/bot/handlers/text-message-handler.js";
 import {
   calculateSkillsPaginationRange,
@@ -68,9 +69,10 @@ function createCallbackContext(data: string, messageId: number): Context {
       data,
       message: {
         message_id: messageId,
+        chat: { id: 777 },
       },
     } as Context["callbackQuery"],
-    reply: vi.fn().mockResolvedValue({ message_id: 901 }),
+    reply: vi.fn().mockResolvedValue({ message_id: 901, chat: { id: 777 } }),
     answerCallbackQuery: vi.fn().mockResolvedValue(undefined),
     deleteMessage: vi.fn().mockResolvedValue(undefined),
     editMessageText: vi.fn().mockResolvedValue(undefined),
@@ -85,13 +87,14 @@ function createTextContext(text: string): Context {
   return {
     chat: { id: 777 },
     message: { text } as Context["message"],
-    reply: vi.fn().mockResolvedValue({ message_id: 903 }),
+    reply: vi.fn().mockResolvedValue({ message_id: 903, chat: { id: 777 } }),
     answerCallbackQuery: vi.fn().mockResolvedValue(undefined),
     deleteMessage: vi.fn().mockResolvedValue(undefined),
     editMessageText: vi.fn().mockResolvedValue(undefined),
     api: {
       sendMessage: vi.fn().mockResolvedValue({ message_id: 904 }),
       deleteMessage: vi.fn().mockResolvedValue(true),
+      editMessageReplyMarkup: vi.fn().mockResolvedValue(true),
     },
   } as unknown as Context;
 }
@@ -362,7 +365,11 @@ describe("bot/commands/skills", () => {
     it("deletes the list and waits for a query without allowed utility commands", async () => {
       const ctx = await openSearch();
       expect(ctx.deleteMessage).toHaveBeenCalledTimes(1);
-      expect(ctx.reply).toHaveBeenCalledWith(t("skills.search.prompt"));
+      expect(ctx.reply).toHaveBeenCalledWith(t("skills.search.prompt"), {
+        reply_markup: expect.objectContaining({
+          inline_keyboard: [[{ text: t("skills.search.cancel"), callback_data: "skills:search:cancel" }]],
+        }),
+      });
       expect(container.interactionManager.getSnapshot()).toMatchObject({
         kind: "custom",
         expectedInput: "text",
@@ -386,10 +393,8 @@ describe("bot/commands/skills", () => {
       const ctx = createTextContext("  nEeDlE  ");
       expect(await handleSkillsSearchTextInput(ctx, createDeps())).toBe(true);
       expect(mocked.commandListMock).toHaveBeenCalledTimes(2);
-      expect(ctx.reply).toHaveBeenCalledWith(
-        t("skills.search.results", { query: "  nEeDlE  " }),
-        expect.objectContaining({ reply_markup: expect.anything() }),
-      );
+      expect(ctx.reply).toHaveBeenCalledWith(t("skills.search.results", { query: "  nEeDlE  " }));
+      expect(ctx.api.editMessageReplyMarkup).toHaveBeenCalledWith(777, 901);
       expect(container.interactionManager.getSnapshot()).toMatchObject({
         expectedInput: "callback",
         allowedCommands: [],
@@ -427,7 +432,8 @@ describe("bot/commands/skills", () => {
 
     it("shows no results with only search again and cancel", async () => {
       const ctx = await showResults("absent");
-      const [text, options] = vi.mocked(ctx.reply).mock.calls[0]!;
+      const [text] = vi.mocked(ctx.reply).mock.calls[0]!;
+      const [, , options] = vi.mocked(ctx.api.editMessageReplyMarkup).mock.calls[0]!;
       expect(text).toBe(t("skills.search.no_results", { query: "absent" }));
       expect(options?.reply_markup).toMatchObject({
         inline_keyboard: [
@@ -449,10 +455,7 @@ describe("bot/commands/skills", () => {
       expect(mocked.commandListMock).toHaveBeenCalledTimes(1);
       const ctx = createTextContext("a".repeat(110));
       await handleSkillsSearchTextInput(ctx, createDeps());
-      expect(ctx.reply).toHaveBeenCalledWith(
-        t("skills.search.no_results", { query: "a".repeat(100) }),
-        expect.anything(),
-      );
+      expect(ctx.reply).toHaveBeenCalledWith(t("skills.search.no_results", { query: "a".repeat(100) }));
       expect(container.interactionManager.getSnapshot()?.metadata.query).toHaveLength(100);
     });
 
@@ -462,7 +465,11 @@ describe("bot/commands/skills", () => {
       const ctx = createCallbackContext("skills:search:again", 903);
       await handleSkillsCallback(ctx, createDeps());
       expect(ctx.deleteMessage).toHaveBeenCalledTimes(1);
-      expect(ctx.reply).toHaveBeenCalledWith(t("skills.search.prompt"));
+      expect(ctx.reply).toHaveBeenCalledWith(t("skills.search.prompt"), {
+        reply_markup: expect.objectContaining({
+          inline_keyboard: [[{ text: t("skills.search.cancel"), callback_data: "skills:search:cancel" }]],
+        }),
+      });
       expect(container.interactionManager.getSnapshot()?.metadata.stage).toBe("input");
       expect(container.interactionManager.getSnapshot()?.metadata.token).not.toBe(token);
       const stale = createCallbackContext("skills:search:result:0", 903);
@@ -476,7 +483,7 @@ describe("bot/commands/skills", () => {
     it("cancels without reopening the list", async () => {
       await showResults();
       const ctx = createCallbackContext("skills:search:cancel", 903);
-      await handleSkillsCallback(ctx, createDeps());
+      await handleSearchCancel(ctx, createDeps());
       expect(container.interactionManager.getSnapshot()).toBeNull();
       expect(ctx.answerCallbackQuery).toHaveBeenCalledWith({ text: t("common.cancelled") });
       expect(ctx.deleteMessage).toHaveBeenCalledTimes(1);
@@ -523,6 +530,7 @@ describe("bot/commands/skills", () => {
       const ctx = createTextContext("skill");
       await handleSkillsSearchTextInput(ctx, createDeps());
       expect(ctx.reply).toHaveBeenCalledWith(t("skills.fetch_error"));
+      expect(ctx.api.editMessageReplyMarkup).toHaveBeenCalledWith(777, 901);
       expect(container.interactionManager.getSnapshot()).toBeNull();
       expect(ctx.deleteMessage).not.toHaveBeenCalled();
     });
@@ -614,7 +622,7 @@ describe("bot/commands/skills", () => {
         } else {
           vi.mocked(ctx.reply).mockImplementationOnce(async () => {
             replace();
-            return { message_id: 903 } as never;
+            return { message_id: 903, chat: { id: 777 } } as never;
           });
         }
         await handleSkillsSearchTextInput(ctx, createDeps());
@@ -647,7 +655,7 @@ describe("bot/commands/skills", () => {
       expect(container.interactionManager.getSnapshot()?.kind).toBe("permission");
     });
 
-    it.each(["search", "search:page:1", "search:result:0", "search:again", "search:cancel"])(
+    it.each(["search", "search:page:1", "search:result:0", "search:again"])(
       "blocks skills:%s while busy without changing the search",
       async (suffix) => {
         await showResults();

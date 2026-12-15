@@ -1,5 +1,7 @@
 import { projectSearchFallback, type I18nDictionary } from "./en.js";
 
+const cancel = "❌ Batal";
+
 /**
  * Indonesian localization for OpenCode Telegram Bot.
  *
@@ -11,7 +13,7 @@ export const id: I18nDictionary = {
   "assistant.image.unavailable": "Gambar tidak tersedia: {name}",
   "assistant.image.unsupported": "Format gambar tidak didukung: {name}",
   "assistant.image.too_large": "Gambar melebihi batas foto Telegram: {name}",
-  ...projectSearchFallback,
+  ...projectSearchFallback(cancel),
   "projects.search.prompt": "🔍 Masukkan nama proyek:",
   "projects.search.results": "Hasil pencarian untuk \"{query}\":",
   "projects.search.no_results": "Tidak ada proyek yang ditemukan untuk \"{query}\"",
@@ -74,7 +76,7 @@ export const id: I18nDictionary = {
   "question.blocked.command_not_allowed":
     "⚠️ Perintah ini tidak tersedia sampai alur pertanyaan saat ini selesai.",
 
-  "inline.button.cancel": "❌ Batal",
+  "inline.button.cancel": cancel,
   "inline.button.close": "❌ Tutup",
   "inline.inactive_callback": "Menu ini tidak aktif",
 

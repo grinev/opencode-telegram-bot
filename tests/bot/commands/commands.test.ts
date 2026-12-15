@@ -6,6 +6,7 @@ import {
   handleCommandsSearchTextInput,
   type ExecuteCommandDeps,
 } from "../../../src/bot/callbacks/command-catalog-callback-handler.js";
+import { handleSearchCancel } from "../../../src/bot/callbacks/search-interaction.js";
 import { handleCommandTextArguments } from "../../../src/bot/handlers/text-message-handler.js";
 import {
   calculateCommandsPaginationRange,
@@ -127,9 +128,10 @@ function createCallbackContext(data: string, messageId: number): Context {
       data,
       message: {
         message_id: messageId,
+        chat: { id: 777 },
       },
     } as Context["callbackQuery"],
-    reply: vi.fn().mockResolvedValue({ message_id: 901 }),
+    reply: vi.fn().mockResolvedValue({ message_id: 901, chat: { id: 777 } }),
     answerCallbackQuery: vi.fn().mockResolvedValue(undefined),
     deleteMessage: vi.fn().mockResolvedValue(undefined),
     editMessageText: vi.fn().mockResolvedValue(undefined),
@@ -144,13 +146,14 @@ function createTextContext(text: string): Context {
   return {
     chat: { id: 777 },
     message: { text } as Context["message"],
-    reply: vi.fn().mockResolvedValue({ message_id: 903 }),
+    reply: vi.fn().mockResolvedValue({ message_id: 903, chat: { id: 777 } }),
     answerCallbackQuery: vi.fn().mockResolvedValue(undefined),
     deleteMessage: vi.fn().mockResolvedValue(undefined),
     editMessageText: vi.fn().mockResolvedValue(undefined),
     api: {
       sendMessage: vi.fn().mockResolvedValue({ message_id: 904 }),
       deleteMessage: vi.fn().mockResolvedValue(true),
+      editMessageReplyMarkup: vi.fn().mockResolvedValue(true),
     },
   } as unknown as Context;
 }
@@ -817,7 +820,11 @@ describe("bot/commands/commands", () => {
     it("deletes the list and waits for a query without allowed utility commands", async () => {
       const ctx = await openSearch();
       expect(ctx.deleteMessage).toHaveBeenCalledTimes(1);
-      expect(ctx.reply).toHaveBeenCalledWith(t("commands.search.prompt"));
+      expect(ctx.reply).toHaveBeenCalledWith(t("commands.search.prompt"), {
+        reply_markup: expect.objectContaining({
+          inline_keyboard: [[{ text: t("commands.search.cancel"), callback_data: "commands:search:cancel" }]],
+        }),
+      });
       expect(container.interactionManager.getSnapshot()).toMatchObject({
         kind: "custom",
         expectedInput: "text",
@@ -841,10 +848,8 @@ describe("bot/commands/commands", () => {
       const ctx = createTextContext("  nEeDlE  ");
       expect(await handleCommandsSearchTextInput(ctx, createDeps())).toBe(true);
       expect(mocked.commandListMock).toHaveBeenCalledTimes(2);
-      expect(ctx.reply).toHaveBeenCalledWith(
-        t("commands.search.results", { query: "  nEeDlE  " }),
-        expect.objectContaining({ reply_markup: expect.anything() }),
-      );
+      expect(ctx.reply).toHaveBeenCalledWith(t("commands.search.results", { query: "  nEeDlE  " }));
+      expect(ctx.api.editMessageReplyMarkup).toHaveBeenCalledWith(777, 901);
       expect(container.interactionManager.getSnapshot()).toMatchObject({
         expectedInput: "callback",
         allowedCommands: [],
@@ -882,7 +887,8 @@ describe("bot/commands/commands", () => {
 
     it("shows no results with only search again and cancel", async () => {
       const ctx = await showResults("absent");
-      const [text, options] = vi.mocked(ctx.reply).mock.calls[0]!;
+      const [text] = vi.mocked(ctx.reply).mock.calls[0]!;
+      const [, , options] = vi.mocked(ctx.api.editMessageReplyMarkup).mock.calls[0]!;
       expect(text).toBe(t("commands.search.no_results", { query: "absent" }));
       expect(options?.reply_markup).toMatchObject({
         inline_keyboard: [
@@ -904,10 +910,7 @@ describe("bot/commands/commands", () => {
       expect(mocked.commandListMock).toHaveBeenCalledTimes(1);
       const ctx = createTextContext("a".repeat(110));
       await handleCommandsSearchTextInput(ctx, createDeps());
-      expect(ctx.reply).toHaveBeenCalledWith(
-        t("commands.search.no_results", { query: "a".repeat(100) }),
-        expect.anything(),
-      );
+      expect(ctx.reply).toHaveBeenCalledWith(t("commands.search.no_results", { query: "a".repeat(100) }));
       expect(container.interactionManager.getSnapshot()?.metadata.query).toHaveLength(100);
     });
 
@@ -917,7 +920,11 @@ describe("bot/commands/commands", () => {
       const ctx = createCallbackContext("commands:search:again", 903);
       await handleCommandsCallback(ctx, createDeps());
       expect(ctx.deleteMessage).toHaveBeenCalledTimes(1);
-      expect(ctx.reply).toHaveBeenCalledWith(t("commands.search.prompt"));
+      expect(ctx.reply).toHaveBeenCalledWith(t("commands.search.prompt"), {
+        reply_markup: expect.objectContaining({
+          inline_keyboard: [[{ text: t("commands.search.cancel"), callback_data: "commands:search:cancel" }]],
+        }),
+      });
       expect(container.interactionManager.getSnapshot()?.metadata.stage).toBe("input");
       expect(container.interactionManager.getSnapshot()?.metadata.token).not.toBe(token);
       const stale = createCallbackContext("commands:search:result:0", 903);
@@ -931,7 +938,7 @@ describe("bot/commands/commands", () => {
     it("cancels without reopening the list", async () => {
       await showResults();
       const ctx = createCallbackContext("commands:search:cancel", 903);
-      await handleCommandsCallback(ctx, createDeps());
+      await handleSearchCancel(ctx, createDeps());
       expect(container.interactionManager.getSnapshot()).toBeNull();
       expect(ctx.answerCallbackQuery).toHaveBeenCalledWith({ text: t("common.cancelled") });
       expect(ctx.deleteMessage).toHaveBeenCalledTimes(1);
@@ -969,6 +976,7 @@ describe("bot/commands/commands", () => {
       const ctx = createTextContext("command");
       await handleCommandsSearchTextInput(ctx, createDeps());
       expect(ctx.reply).toHaveBeenCalledWith(t("commands.fetch_error"));
+      expect(ctx.api.editMessageReplyMarkup).toHaveBeenCalledWith(777, 901);
       expect(container.interactionManager.getSnapshot()).toBeNull();
       expect(ctx.deleteMessage).not.toHaveBeenCalled();
     });
@@ -1042,7 +1050,7 @@ describe("bot/commands/commands", () => {
         } else {
           vi.mocked(ctx.reply).mockImplementationOnce(async () => {
             replace();
-            return { message_id: 903 } as never;
+            return { message_id: 903, chat: { id: 777 } } as never;
           });
         }
         await handleCommandsSearchTextInput(ctx, createDeps());
@@ -1078,7 +1086,7 @@ describe("bot/commands/commands", () => {
       expect(container.interactionManager.getSnapshot()?.kind).toBe("permission");
     });
 
-    it.each(["search", "search:page:1", "search:result:0", "search:again", "search:cancel"])(
+    it.each(["search", "search:page:1", "search:result:0", "search:again"])(
       "blocks commands:%s while busy without changing the search",
       async (suffix) => {
         await showResults();

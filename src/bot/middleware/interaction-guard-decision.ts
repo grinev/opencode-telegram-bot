@@ -18,6 +18,7 @@ import type { LocalCommandRegistry } from "../../app/services/local-command-regi
 import { isKnownCommand } from "../routers/command-utils.js";
 import { getCurrentSession } from "../../app/services/session-service.js";
 import { getIncomingPrompt } from "../handlers/rich-message-handler.js";
+import { isSearchCancel } from "../callbacks/search-interaction.js";
 
 export type InteractionGuardDecisionDeps = Pick<
   AppContainer,
@@ -103,7 +104,8 @@ export function resolveCompactionInput(
   ctx: Context,
   deps: InteractionGuardDecisionDeps,
 ): "allow" | "block" | null {
-  if (isDashboardOpen(ctx) || ctx.callbackQuery?.data === DASHBOARD_CLOSE_CALLBACK) return null;
+  const data = ctx.callbackQuery?.data;
+  if (isDashboardOpen(ctx) || data === DASHBOARD_CLOSE_CALLBACK || isSearchCancel(data)) return null;
   if (!deps.manualCompaction?.isActive(getCurrentSession()?.id)) return null;
   const { inputType, command } = classifyIncomingInput(ctx);
   return inputType === "command" && command && BUSY_ALLOWED_COMMAND_SET.has(command)
@@ -194,7 +196,8 @@ export function resolveInteractionGuardDecision(
   const { attachManager, foregroundSessionState, interactionManager } = deps;
   const state = interactionManager.getSnapshot();
   const { inputType, command } = classifyIncomingInput(ctx);
-  if (ctx.callbackQuery?.data === DASHBOARD_CLOSE_CALLBACK) {
+  const callbackData = ctx.callbackQuery?.data;
+  if (callbackData === DASHBOARD_CLOSE_CALLBACK || isSearchCancel(callbackData)) {
     return createAllowDecision(inputType, state);
   }
   if (isDashboardOpen(ctx)) {

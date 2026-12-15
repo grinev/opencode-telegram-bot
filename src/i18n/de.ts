@@ -1,10 +1,12 @@
 import { projectSearchFallback, type I18nDictionary } from "./en.js";
 
+const cancel = "❌ Abbrechen";
+
 export const de: I18nDictionary = {
   "assistant.image.unavailable": "Bild nicht verfügbar: {name}",
   "assistant.image.unsupported": "Nicht unterstütztes Bildformat: {name}",
   "assistant.image.too_large": "Bild überschreitet die Telegram-Fotolimits: {name}",
-  ...projectSearchFallback,
+  ...projectSearchFallback(cancel),
   "projects.search.prompt": "🔍 Gib den Projektnamen ein:",
   "projects.search.results": "Suchergebnisse für \"{query}\":",
   "projects.search.no_results": "Keine Projekte für \"{query}\" gefunden",
@@ -69,7 +71,7 @@ export const de: I18nDictionary = {
   "question.blocked.command_not_allowed":
     "⚠️ Dieser Befehl ist erst verfügbar, wenn der aktuelle Frage-Flow abgeschlossen ist.",
 
-  "inline.button.cancel": "❌ Abbrechen",
+  "inline.button.cancel": cancel,
   "inline.button.close": "❌ Schließen",
   "inline.inactive_callback": "Dieses Menü ist inaktiv",
 

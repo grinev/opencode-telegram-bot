@@ -1,5 +1,7 @@
 import { projectSearchFallback, type I18nDictionary } from "./en.js";
 
+const cancel = "❌ 취소";
+
 /**
  * Korean localization for OpenCode Telegram Bot.
  *
@@ -11,7 +13,7 @@ export const ko: I18nDictionary = {
   "assistant.image.unavailable": "이미지를 사용할 수 없습니다: {name}",
   "assistant.image.unsupported": "지원되지 않는 이미지 형식: {name}",
   "assistant.image.too_large": "이미지가 Telegram 사진 제한을 초과합니다: {name}",
-  ...projectSearchFallback,
+  ...projectSearchFallback(cancel),
   "projects.search.prompt": "🔍 프로젝트 이름을 입력하세요:",
   "projects.search.results": "\"{query}\" 검색 결과:",
   "projects.search.no_results": "\"{query}\"에 해당하는 프로젝트가 없습니다",
@@ -75,7 +77,7 @@ export const ko: I18nDictionary = {
   "question.blocked.command_not_allowed":
     "⚠️ 현재 질문 흐름이 끝날 때까지는 이 명령어를 사용할 수 없습니다.",
 
-  "inline.button.cancel": "❌ 취소",
+  "inline.button.cancel": cancel,
   "inline.button.close": "❌ 닫기",
   "inline.inactive_callback": "이 메뉴는 비활성 상태입니다",
 

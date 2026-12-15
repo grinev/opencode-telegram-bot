@@ -1,5 +1,7 @@
 import { projectSearchFallback, type I18nDictionary } from "./en.js";
 
+const cancel = "❌ إلغاء";
+
 /**
  * Arabic localization for OpenCode Telegram Bot.
  *
@@ -11,7 +13,7 @@ export const ar: I18nDictionary = {
   "assistant.image.unavailable": "الصورة غير متاحة: {name}",
   "assistant.image.unsupported": "تنسيق الصورة غير مدعوم: {name}",
   "assistant.image.too_large": "تتجاوز الصورة حدود صور Telegram: {name}",
-  ...projectSearchFallback,
+  ...projectSearchFallback(cancel),
   "projects.search.prompt": "🔍 أدخل اسم المشروع:",
   "projects.search.results": "نتائج البحث عن \"{query}\":",
   "projects.search.no_results": "لم يُعثر على مشاريع تطابق \"{query}\"",
@@ -71,7 +73,7 @@ export const ar: I18nDictionary = {
   "question.blocked.expected_answer":
     "⚠️ أجب عن السؤال الحالي باستخدام الأزرار، أو اختر إجابة مخصصة، أو اضغط إلغاء.",
   "question.blocked.command_not_allowed": "⚠️ لا يمكن استخدام هذا الأمر قبل إنهاء السؤال الحالي.",
-  "inline.button.cancel": "❌ إلغاء",
+  "inline.button.cancel": cancel,
   "inline.button.close": "❌ إغلاق",
   "inline.inactive_callback": "انتهت صلاحية هذه القائمة",
   "common.cancelled": "تم الإلغاء",
