@@ -20,6 +20,7 @@ import { t } from "../../i18n/index.js";
 import { getIncomingPrompt } from "../handlers/rich-message-handler.js";
 import { bindSearchText } from "../callbacks/search-interaction.js";
 import type { LocalCommandRegistry } from "../../app/services/local-command-registry.js";
+import { getPendingProjectSearchSwitch } from "../services/project-search-switch.js";
 
 export interface InteractionGuardDeps extends InteractionGuardDecisionDeps, RunControlDeps {
   localCommandRegistry?: LocalCommandRegistry;
@@ -133,6 +134,9 @@ export async function interactionGuardMiddleware(
   next: NextFunction,
   deps: InteractionGuardDeps,
 ): Promise<void> {
+  const pendingSwitch = getPendingProjectSearchSwitch(deps.interactionManager);
+  if (pendingSwitch) await pendingSwitch;
+
   const compaction = resolveCompactionInput(ctx, deps);
   if (compaction === "allow") {
     bindSearchText(ctx, deps.interactionManager.getSnapshot());
@@ -152,6 +156,9 @@ export async function interactionGuardMiddleware(
 
   if (!decision.allow && decision.busy) {
     await reconcileForegroundBusyState(deps);
+    // A project selection can commit while the OpenCode status request is pending.
+    const switchAfterReconciliation = getPendingProjectSearchSwitch(deps.interactionManager);
+    if (switchAfterReconciliation) await switchAfterReconciliation;
     decision = resolveInteractionGuardDecision(ctx, deps, deps.localCommandRegistry);
   }
 

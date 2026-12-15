@@ -1,6 +1,8 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import os from "node:os";
 import path from "node:path";
+import { mkdtemp, mkdir, rm } from "node:fs/promises";
+import { config } from "../../../src/config.js";
 
 vi.mock("../../../src/utils/logger.js", () => ({
   logger: { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() },
@@ -11,6 +13,7 @@ import {
   getBrowserRoots,
   isWithinAllowedRoot,
   isAllowedRoot,
+  scanDirectory,
   __resetBrowserRootsForTests,
 } from "../../../src/app/services/file-browser-service.js";
 
@@ -18,6 +21,8 @@ describe("browser-roots", () => {
   const originalPlatform = process.platform;
 
   beforeEach(() => {
+    config.projectFolders.include = [];
+    config.projectFolders.exclude = [];
     __resetBrowserRootsForTests();
   });
 
@@ -103,6 +108,62 @@ describe("browser-roots", () => {
       expect(roots[0]).toBe(path.resolve("/tmp/test-root"));
       delete process.env.OPEN_BROWSER_ROOTS;
     });
+  });
+
+  it("uses only inclusion roots when configured and does not replace excluded roots", () => {
+    initBrowserRoots(path.resolve("legacy-root"));
+    config.projectFolders.include = [path.resolve("primary"), path.resolve("secondary")];
+    config.projectFolders.exclude = [path.resolve("primary")];
+
+    expect(getBrowserRoots()).toEqual([path.resolve("secondary")]);
+    expect(isWithinAllowedRoot(path.resolve("legacy-root", "subfolder"))).toBe(false);
+    config.projectFolders.exclude.push(path.resolve("secondary"));
+    expect(getBrowserRoots()).toEqual([]);
+  });
+
+  it("applies exclusions to legacy roots without letting those roots filter other paths", () => {
+    const root = path.resolve("legacy-root");
+    initBrowserRoots(root);
+    config.projectFolders.exclude = [root];
+    expect(getBrowserRoots()).toEqual([]);
+  });
+
+  it("reports a scan error for a configured root in a foreign path format", async () => {
+    const root = process.platform === "win32" ? "/srv/repo" : "D:\\repo";
+    config.projectFolders.include = [root];
+    expect(getBrowserRoots()).toEqual([root]);
+    expect(await scanDirectory(root)).toMatchObject({ code: "ENOENT" });
+  });
+
+  it("uses Windows UNC semantics for local browser roots written with forward slashes", () => {
+    Object.defineProperty(process, "platform", { value: "win32" });
+    config.projectFolders.include = ["//Server/Share/Private", "//Server/Share/Public"];
+    config.projectFolders.exclude = ["//server/share/private"];
+
+    expect(getBrowserRoots()).toEqual(["\\\\Server\\Share\\Public"]);
+    config.projectFolders.exclude = [];
+    expect(getBrowserRoots()).toContain("\\\\Server\\Share\\Private");
+  });
+
+  it("counts and pages only eligible browser children", async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), "opencode-open-filter-"));
+    try {
+      const hidden = Array.from({ length: 10 }, (_, i) => path.join(root, `hidden-${i}`));
+      const visible = path.join(root, "visible");
+      await Promise.all([...hidden, visible].map((directory) => mkdir(directory)));
+      config.projectFolders.include = [root];
+      config.projectFolders.exclude = hidden;
+
+      expect(await scanDirectory(root, 1)).toMatchObject({
+        entries: [{ name: "visible", fullPath: visible }],
+        totalCount: 1,
+        page: 0,
+      });
+      config.projectFolders.exclude.push(visible);
+      expect(await scanDirectory(root)).toMatchObject({ entries: [], totalCount: 0 });
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
   });
 
   describe("isWithinAllowedRoot", () => {

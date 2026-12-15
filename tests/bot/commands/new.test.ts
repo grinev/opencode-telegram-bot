@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Bot, Context } from "grammy";
 import { newCommand } from "../../../src/bot/commands/new-command.js";
 import { t } from "../../../src/i18n/index.js";
+import { config } from "../../../src/config.js";
 import { createTestAppContainer } from "../../helpers/app-container.js";
 import type { AppContainer } from "../../../src/app/bootstrap/app-container.js";
 
@@ -89,6 +90,7 @@ beforeEach(() => {
 
 describe("bot/commands/new", () => {
   beforeEach(() => {
+    config.projectFolders.exclude = [];
     mocked.sessionCreateMock.mockReset();
     mocked.getCurrentProjectMock.mockReset();
     mocked.attachToSessionMock.mockReset();
@@ -104,6 +106,7 @@ describe("bot/commands/new", () => {
   });
 
   it("answers with the folder notice and creates nothing when the project folder is gone", async () => {
+    config.projectFolders.exclude = ["/repo"];
     mocked.getMissingFolderNoticeMock.mockResolvedValue("folder gone notice");
 
     const ctx = createContext();
@@ -111,6 +114,15 @@ describe("bot/commands/new", () => {
 
     expect(mocked.getMissingFolderNoticeMock).toHaveBeenCalledWith("/repo");
     expect(ctx.reply).toHaveBeenCalledWith("folder gone notice");
+    expect(mocked.sessionCreateMock).not.toHaveBeenCalled();
+    expect(mocked.attachToSessionMock).not.toHaveBeenCalled();
+  });
+
+  it("points to projects instead of creating a session in a filtered existing folder", async () => {
+    config.projectFolders.exclude = ["/repo"];
+    const ctx = createContext();
+    await newCommand(ctx as never, createDeps());
+    expect(ctx.reply).toHaveBeenCalledExactlyOnceWith(t("projects.folder_filtered"));
     expect(mocked.sessionCreateMock).not.toHaveBeenCalled();
     expect(mocked.attachToSessionMock).not.toHaveBeenCalled();
   });

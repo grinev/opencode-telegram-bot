@@ -5,6 +5,12 @@ import path from "node:path";
 import { t } from "../../i18n/index.js";
 import { getCurrentProject } from "../stores/settings-store.js";
 import { logger } from "../../utils/logger.js";
+import {
+  isLocalProjectFolderPath,
+  isProjectFolderWithin,
+  normalizeLocalBrowserPath,
+} from "../../utils/project-folder-paths.js";
+import { getIncludedProjectFolders, isProjectFolderAllowed } from "./project-folder-filter.js";
 
 export interface DirectoryEntry {
   name: string;
@@ -70,19 +76,22 @@ export function pathToDisplayPath(absolutePath: string): string {
 }
 
 export async function scanDirectory(
-  dirPath: string,
+  directory: string,
   page: number = 0,
 ): Promise<DirectoryScanResult | DirectoryScanError> {
+  const dirPath = normalizeLocalBrowserPath(directory);
+  // A foreign server path must not be interpreted as a relative path on the bot.
+  if (getIncludedProjectFolders().length > 0 && !isLocalProjectFolderPath(dirPath)) {
+    return { error: `Directory not found: ${dirPath}`, code: "ENOENT" };
+  }
   try {
     const entries = await fs.readdir(dirPath, { withFileTypes: true });
     const subdirs: DirectoryEntry[] = [];
 
     for (const entry of entries) {
       if (entry.isDirectory() && !entry.name.startsWith(".")) {
-        subdirs.push({
-          name: entry.name,
-          fullPath: path.join(dirPath, entry.name),
-        });
+        const fullPath = path.join(dirPath, entry.name);
+        if (isProjectFolderAllowed(fullPath)) subdirs.push({ name: entry.name, fullPath });
       }
     }
 
@@ -202,10 +211,18 @@ export function initBrowserRoots(raw?: string): void {
 }
 
 export function getBrowserRoots(): string[] {
+  const included = getIncludedProjectFolders().map(normalizeLocalBrowserPath);
+  if (included.length > 0) {
+    return included.filter(
+      (root, index) =>
+        isProjectFolderAllowed(root) &&
+        !included.slice(0, index).some((other) => sameRoot(root, other)),
+    );
+  }
   if (resolvedRoots === null) {
     initBrowserRoots(process.env.OPEN_BROWSER_ROOTS);
   }
-  return resolvedRoots!;
+  return resolvedRoots!.filter(isProjectFolderAllowed);
 }
 
 export function getBrowserRootPaths(): string[] {
@@ -213,24 +230,11 @@ export function getBrowserRootPaths(): string[] {
 }
 
 export function isWithinAllowedRoot(targetPath: string): boolean {
-  const normalizedTarget = normalizePath(targetPath);
-
-  for (const root of getBrowserRoots()) {
-    const normalizedRoot = normalizePath(root);
-
-    if (normalizedTarget === normalizedRoot) {
-      return true;
-    }
-
-    if (
-      normalizedTarget.startsWith(normalizedRoot + "/") ||
-      normalizedTarget.startsWith(normalizedRoot + "\\")
-    ) {
-      return true;
-    }
-  }
-
-  return false;
+  const useLocalRoots = getIncludedProjectFolders().length === 0;
+  const target = useLocalRoots ? normalizePath(targetPath) : targetPath;
+  return getBrowserRoots().some((root) =>
+    isProjectFolderWithin(target, useLocalRoots ? normalizePath(root) : root),
+  );
 }
 
 export async function isWithinAllowedRootSafe(targetPath: string): Promise<boolean> {
@@ -244,8 +248,15 @@ export async function isWithinAllowedRootSafe(targetPath: string): Promise<boole
 }
 
 export function isAllowedRoot(targetPath: string): boolean {
-  const normalizedTarget = normalizePath(targetPath);
-  return getBrowserRoots().some((root) => normalizePath(root) === normalizedTarget);
+  if (getIncludedProjectFolders().length > 0) {
+    return getBrowserRoots().some((root) => sameRoot(targetPath, root));
+  }
+  const normalized = normalizePath(targetPath);
+  return getBrowserRoots().some((root) => normalizePath(root) === normalized);
+}
+
+function sameRoot(left: string, right: string): boolean {
+  return isProjectFolderWithin(left, right) && isProjectFolderWithin(right, left);
 }
 
 export function __resetBrowserRootsForTests(): void {

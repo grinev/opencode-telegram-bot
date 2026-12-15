@@ -634,6 +634,23 @@ describe("opencode/v2/client", () => {
     expect(result.data?.map((session) => session.id)).toEqual(["ses-1", "ses-2"]);
   });
 
+  it("loads global root session pages by project and then by opaque cursor", async () => {
+    const globalSession = { ...SESSION, projectID: "global" };
+    fake.client.session.list
+      .mockResolvedValueOnce({ data: [globalSession], cursor: { next: "global-page" } })
+      .mockResolvedValueOnce({ data: [{ ...globalSession, id: "ses-2" }], cursor: {} });
+    const client = createClient() as unknown as V2ClientExtension;
+
+    const first = await client.session.listProjectRoots({ project: "global" });
+    const second = await client.session.listProjectRoots({ project: "global", cursor: "global-page" });
+
+    expect(fake.client.session.list).toHaveBeenNthCalledWith(1, {
+      limit: 100, project: "global", order: "desc", parentID: null,
+    });
+    expect(fake.client.session.list).toHaveBeenNthCalledWith(2, { limit: 100, cursor: "global-page" });
+    expect(first.data).toMatchObject({ next: "global-page", sessions: [{ id: "ses-1", projectID: "global" }] });
+    expect(second.data).toMatchObject({ next: undefined, sessions: [{ id: "ses-2", projectID: "global" }] });
+  });
   it("keeps reading session pages until the server runs out of them", async () => {
     const pageCount = 60;
     fake.client.session.list.mockImplementation(async ({ cursor }: { cursor?: string }) => {

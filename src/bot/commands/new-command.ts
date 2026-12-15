@@ -17,6 +17,7 @@ import { t } from "../../i18n/index.js";
 import { formatSessionTitle } from "../../app/formatters/session-title-formatter.js";
 import { attachToSession } from "../../app/services/attach-service.js";
 import { getMissingFolderNotice } from "../../app/services/missing-folder-notice-service.js";
+import { isProjectFolderAllowed } from "../../app/services/project-folder-filter.js";
 
 export type NewCommandDeps = Pick<
   AppContainer,
@@ -50,6 +51,10 @@ export async function newCommand(ctx: CommandContext<Context>, deps: NewCommandD
     const folderNotice = await getMissingFolderNotice(currentProject.worktree);
     if (folderNotice) {
       await ctx.reply(folderNotice);
+      return;
+    }
+    if (!isProjectFolderAllowed(currentProject.worktree)) {
+      await ctx.reply(t("projects.folder_filtered"));
       return;
     }
 

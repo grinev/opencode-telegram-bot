@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import type { Context } from "grammy";
 import { t } from "../../../src/i18n/index.js";
+import { config } from "../../../src/config.js";
 import { defined } from "../../helpers/defined.js";
 
 const mocked = vi.hoisted(() => ({
@@ -78,7 +79,11 @@ vi.mock("../../../src/utils/logger.js", () => ({
 
 import { openCommand } from "../../../src/bot/commands/open-command.js";
 import { handleOpenCallback } from "../../../src/bot/callbacks/file-browser-callback-handler.js";
-import { clearOpenPathIndex } from "../../../src/bot/menus/file-browser-menu.js";
+import {
+  clearOpenPathIndex,
+  encodeOpenPathForCallback,
+  OPEN_CALLBACK_NAV_PREFIX,
+} from "../../../src/bot/menus/file-browser-menu.js";
 import { createTestAppContainer } from "../../helpers/app-container.js";
 
 // --- Context factories ---
@@ -142,6 +147,7 @@ describe("open command", () => {
   });
 
   beforeEach(() => {
+    config.projectFolders.exclude = [];
     clearOpenPathIndex();
     // Reset hoisted mocks that need custom return values
     mocked.scanDirectoryMock.mockReset();
@@ -161,6 +167,15 @@ describe("open command", () => {
   });
 
   describe("openCommand", () => {
+    it("explains that there are no eligible roots without scanning or opening a menu", async () => {
+      mocked.getBrowserRootsMock.mockReturnValue([]);
+      const ctx = createCommandContext();
+      await openCommand(ctx as never, createDeps());
+      expect(ctx.reply).toHaveBeenCalledExactlyOnceWith(t("open.no_allowed_roots"));
+      expect(mocked.scanDirectoryMock).not.toHaveBeenCalled();
+      expect(mocked.interactionStartMock).not.toHaveBeenCalled();
+    });
+
     it("should show directory browser on success", async () => {
       const entries = [
         { name: "projects", fullPath: "/home/user/projects" },
@@ -223,6 +238,15 @@ describe("open command", () => {
   });
 
   describe("handleOpenCallback", () => {
+    it("refuses a previously shown folder without touching the project or session cache", async () => {
+      config.projectFolders.exclude = ["/home/user/my-project"];
+      const ctx = createCallbackContext("open:sel:/home/user/my-project");
+      expect(await handleOpenCallback(ctx, createDeps())).toBe(true);
+      expect(ctx.answerCallbackQuery).toHaveBeenCalledWith({ text: t("projects.folder_filtered"), show_alert: true });
+      expect(mocked.upsertSessionDirectoryMock).not.toHaveBeenCalled();
+      expect(mocked.switchToProjectMock).not.toHaveBeenCalled();
+    });
+
     it("should return false for non-open callback data", async () => {
       const ctx = createCallbackContext("project:abc");
       const result = await handleOpenCallback(ctx, createDeps());
@@ -371,7 +395,21 @@ describe("open command", () => {
 
       expect(result).toBe(true);
       // Navigation error is shown as callback query answer
-      expect(ctx.answerCallbackQuery).toHaveBeenCalledWith({ text: "Permission denied" });
+      expect(ctx.answerCallbackQuery).toHaveBeenCalledWith({
+        text: t("open.scan_error", { error: "/root/forbidden" }),
+      });
+    });
+
+    it("localizes and caps a scan failure for a long root selected through a compact button", async () => {
+      vi.stubEnv("BOT_LOCALE", "ru");
+      const directory = `D:/${"long-folder/".repeat(24)}`;
+      mocked.scanDirectoryMock.mockResolvedValue({ error: `Directory not found: ${directory}`, code: "ENOENT" });
+      const ctx = createCallbackContext(encodeOpenPathForCallback(OPEN_CALLBACK_NAV_PREFIX, directory));
+
+      expect(await handleOpenCallback(ctx, createDeps())).toBe(true);
+      expect(ctx.answerCallbackQuery).toHaveBeenCalledExactlyOnceWith({
+        text: t("open.scan_error", { error: directory }).slice(0, 200),
+      });
     });
   });
 

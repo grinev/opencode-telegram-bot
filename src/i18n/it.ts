@@ -224,10 +224,15 @@ export const it: I18nDictionary = {
   "projects.selected":
     "✅ Progetto selezionato: {project}\n\n📋 La sessione è stata reimpostata. Usa /sessions o /new per questo progetto.",
   "projects.select_error": "🔴 Selezione del progetto non riuscita.",
+  "projects.folder_filtered":
+    "Questa cartella non è disponibile in base alle impostazioni delle cartelle di progetto. Scegli un altro progetto in /projects.",
+  "config.project_folder_invalid_path":
+    "Percorso non valido in {variable}: {path}. Usa un percorso assoluto o che inizi con ~.",
 
   "sessions.project_not_selected":
     "🏗 Nessun progetto selezionato.\n\nSeleziona prima un progetto con /projects.",
   "sessions.empty": "📭 Nessuna sessione trovata.\n\nCrea una nuova sessione con /new.",
+  "sessions.empty_filtered": "📭 Nessuna sessione trovata.\n\nScegli un altro progetto in /projects.",
   "sessions.select": "Seleziona una sessione:",
   "sessions.select_page": "Seleziona una sessione (pagina {page}):",
   "sessions.fetch_error":
@@ -761,6 +766,8 @@ export const it: I18nDictionary = {
   "open.next_page": "Successiva ➡️",
   "open.select_current": "✅ Seleziona questa cartella",
   "open.select_root": "📂 Seleziona una directory root da esplorare:",
+  "open.no_allowed_roots":
+    "Nessuna cartella disponibile per /open. Controlla gli elenchi di inclusione ed esclusione in .env.",
   "open.access_denied": "⛔ Accesso negato: il percorso è fuori dalle root consentite",
   "open.scan_error": "🔴 Impossibile esplorare la directory: {error}",
   "open.open_error": "🔴 Apertura dell'esploratore di directory non riuscita.",

@@ -26,6 +26,8 @@ const session = (id: string, directory: string, updated: number) => ({
 describe("cross-project recent session snapshot", () => {
   beforeEach(() => {
     config.bot.excludedProjectPaths = [];
+    config.projectFolders.include = [];
+    config.projectFolders.exclude = [];
     mocked.attached = null;
     mocked.list.mockReset(); mocked.get.mockReset(); mocked.status.mockReset();
     mocked.questions.mockReset(); mocked.permissions.mockReset(); mocked.warn.mockReset();
@@ -88,6 +90,26 @@ describe("cross-project recent session snapshot", () => {
     expect(await loadRecentSessions(2)).toEqual([]);
     expect(mocked.list.mock.calls.map(([query]) => query.limit)).toEqual([2, 4]);
     expect(mocked.status).not.toHaveBeenCalled();
+  });
+
+  it("fills the recent limit past filtered rows without displacing them with an older followed session", async () => {
+    config.projectFolders.include = ["/projects"];
+    config.projectFolders.exclude = ["/projects/private"];
+    mocked.attached = { id: "attached", directory: "/hint" };
+    const all = [
+      session("outside", "/elsewhere", 4),
+      session("private", "/projects/private/sub", 3),
+      session("one", "/projects/one", 2),
+      session("two", "/projects/two", 1),
+    ];
+    mocked.list.mockImplementation(async ({ limit }: { limit: number }) => ({
+      data: all.slice(0, limit),
+    }));
+    mocked.get.mockResolvedValue({ data: session("attached", "/projects/private/old", 0) });
+
+    expect((await loadRecentSessions(2)).map((row) => row.session.id)).toEqual(["one", "two"]);
+    expect(mocked.list.mock.calls.map(([query]) => query.limit)).toEqual([2, 4]);
+    expect(mocked.fileList).not.toHaveBeenCalledWith({ path: "/projects/private/sub" });
   });
 
   it("does not reserve a place for an older followed session whose returned folder is excluded", async () => {

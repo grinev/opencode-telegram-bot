@@ -2,10 +2,12 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Context } from "grammy";
 import { projectsCommand } from "../../../src/bot/commands/projects-command.js";
 import { t } from "../../../src/i18n/index.js";
+import { config } from "../../../src/config.js";
 import { createTestAppContainer } from "../../helpers/app-container.js";
 import type { AppContainer } from "../../../src/app/bootstrap/app-container.js";
 import {
   buildProjectSearchView,
+  buildProjectsMenuView,
   filterProjectsForSearch,
 } from "../../../src/bot/menus/project-selection-menu.js";
 
@@ -77,6 +79,7 @@ beforeEach(() => {
 
 describe("bot/commands/projects command", () => {
   beforeEach(() => {
+    config.projectFolders.include = [];
     mocked.currentProject = null;
     mocked.syncSessionDirectoryCacheMock.mockReset();
     mocked.getProjectsMock.mockReset();
@@ -155,5 +158,22 @@ describe("bot/commands/projects command", () => {
       t("projects.search.again"),
       t("projects.search.cancel"),
     ]);
+  });
+
+  it.each([true, false])("marks only the selected global group or concrete folder (group: %s)", async (group) => {
+    config.projectFolders.include = ["/open"];
+    const global = { id: "global", worktree: "/", name: "/" };
+    const folder = { id: "dir_allowed", worktree: "/open/allowed", name: "/open/allowed" };
+    mocked.currentProject = group ? global : { ...folder, id: "global", name: "My notes" };
+    const projects = [global, folder];
+
+    for (const { keyboard } of [
+      await buildProjectsMenuView(projects, 0),
+      await buildProjectSearchView(projects, "open", 0),
+    ]) {
+      expect(keyboard.inline_keyboard.flat().filter(({ text }) => text.startsWith("✅")).map(({ text }) => text))
+        .toEqual([expect.stringContaining(group ? "/ [/]" : "allowed [/open/allowed]")]);
+    }
+    if (!group) expect(await filterProjectsForSearch(projects, "my notes")).toEqual([folder]);
   });
 });

@@ -225,10 +225,15 @@ export const pt: I18nDictionary = {
   "projects.selected":
     "✅ Projeto selecionado: {project}\n\n📋 A sessão foi redefinida. Use /sessions ou /new para este projeto.",
   "projects.select_error": "🔴 Não foi possível selecionar o projeto.",
+  "projects.folder_filtered":
+    "Esta pasta está indisponível pelas configurações de pastas de projetos. Escolha outro projeto em /projects.",
+  "config.project_folder_invalid_path":
+    "Caminho inválido em {variable}: {path}. Use um caminho absoluto ou que comece com ~.",
 
   "sessions.project_not_selected":
     "🏗 Nenhum projeto selecionado.\n\nPrimeiro selecione um projeto com /projects.",
   "sessions.empty": "📭 Nenhuma sessão encontrada.\n\nCrie uma nova sessão com /new.",
+  "sessions.empty_filtered": "📭 Nenhuma sessão encontrada.\n\nEscolha outro projeto em /projects.",
   "sessions.select": "Selecione uma sessão:",
   "sessions.select_page": "Selecione uma sessão (página {page}):",
   "sessions.fetch_error":
@@ -775,6 +780,8 @@ export const pt: I18nDictionary = {
   "open.next_page": "Próximo ➡️",
   "open.select_current": "✅ Selecionar esta pasta",
   "open.select_root": "📂 Selecione um diretório raiz para navegar:",
+  "open.no_allowed_roots":
+    "Nenhuma pasta está disponível para /open. Verifique as listas de inclusão e exclusão no .env.",
   "open.access_denied": "⛔ Acesso negado: o caminho está fora dos diretórios raiz permitidos",
   "open.scan_error": "🔴 Não foi possível navegar pelo diretório: {error}",
   "open.open_error": "🔴 Não foi possível abrir o navegador de diretórios.",

@@ -223,9 +223,14 @@ export const id: I18nDictionary = {
   "projects.selected":
     "✅ Proyek dipilih: {project}\n\n📋 Sesi direset. Gunakan /sessions atau /new untuk proyek ini.",
   "projects.select_error": "🔴 Gagal memilih proyek.",
+  "projects.folder_filtered":
+    "Folder ini tidak tersedia karena pengaturan folder proyek. Pilih proyek lain melalui /projects.",
+  "config.project_folder_invalid_path":
+    "Jalur tidak valid di {variable}: {path}. Gunakan jalur absolut atau jalur yang diawali dengan ~.",
 
   "sessions.project_not_selected": "🏗 Proyek belum dipilih.\n\nPilih dulu proyek dengan /projects.",
   "sessions.empty": "📭 Tidak ada sesi.\n\nBuat sesi baru dengan /new.",
+  "sessions.empty_filtered": "📭 Tidak ada sesi.\n\nPilih proyek lain melalui /projects.",
   "sessions.select": "Pilih sesi:",
   "sessions.select_page": "Pilih sesi (halaman {page}):",
   "sessions.fetch_error": "🔴 Server OpenCode tidak tersedia atau gagal memuat sesi.",
@@ -751,6 +756,8 @@ export const id: I18nDictionary = {
   "open.next_page": "Berikutnya ➡️",
   "open.select_current": "✅ Pilih folder ini",
   "open.select_root": "📂 Pilih direktori root untuk ditelusuri:",
+  "open.no_allowed_roots":
+    "Tidak ada folder yang tersedia untuk /open. Periksa daftar penyertaan dan pengecualian di .env.",
   "open.access_denied": "⛔ Akses ditolak: path di luar root yang diizinkan",
   "open.scan_error": "🔴 Tidak dapat menelusuri direktori: {error}",
   "open.open_error": "🔴 Gagal membuka browser direktori.",

@@ -7,7 +7,12 @@ import { replyBusyBlocked } from "../messages/busy-blocked-renderer.js";
 import { logger } from "../../utils/logger.js";
 import { config } from "../../config.js";
 import { t } from "../../i18n/index.js";
-import { buildSessionSelectionMenuView, loadSessionPage } from "../menus/session-selection-menu.js";
+import {
+  bindSessionDirectories,
+  buildSessionSelectionMenuView,
+} from "../menus/session-selection-menu.js";
+import { loadSessionPage } from "../../app/services/session-list-service.js";
+import { isProjectFolderAllowed } from "../../app/services/project-folder-filter.js";
 
 export type SessionsCommandDeps = Pick<
   AppContainer,
@@ -34,7 +39,7 @@ export async function sessionsCommand(
 
     logger.debug(`[Sessions] Fetching sessions for directory: ${currentProject.worktree}`);
 
-    const firstPage = await loadSessionPage(currentProject.worktree, 0, pageSize);
+    const firstPage = await loadSessionPage(currentProject, 0, pageSize);
 
     logger.debug(`[Sessions] Found ${firstPage.sessions.length} sessions on page 1`);
     firstPage.sessions.forEach((session) => {
@@ -42,7 +47,9 @@ export async function sessionsCommand(
     });
 
     if (firstPage.sessions.length === 0) {
-      await ctx.reply(t("sessions.empty"));
+      await ctx.reply(
+        t(isProjectFolderAllowed(currentProject.worktree) ? "sessions.empty" : "sessions.empty_filtered"),
+      );
       return;
     }
 
@@ -52,6 +59,7 @@ export async function sessionsCommand(
       menuKind: "session",
       text,
       keyboard,
+      metadata: { sessionDirectories: bindSessionDirectories(firstPage.sessions) },
     }, deps);
   } catch (error) {
     logger.error("[Sessions] Error fetching sessions:", error);

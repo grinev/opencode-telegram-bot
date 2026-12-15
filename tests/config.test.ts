@@ -1,4 +1,7 @@
+import os from "node:os";
+import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { readProjectFolderConfig } from "../src/runtime/project-folder-config.js";
 
 async function loadConfigModule() {
   vi.resetModules();
@@ -20,6 +23,37 @@ async function loadConfig() {
 
 beforeEach(() => {
   vi.stubEnv("OPENCODE_SERVER_MODE", "");
+});
+
+describe("project folder environment", () => {
+  afterEach(() => vi.unstubAllEnvs());
+
+  it("reads a trimmed list of absolute or home-relative paths in server syntax", async () => {
+    vi.stubEnv("PROJECT_FOLDERS_INCLUDE", " ~/work, ,/missing/repo,C:/Missing,");
+    vi.stubEnv("PROJECT_FOLDERS_EXCLUDE", "~,\\\\server\\share\\private");
+    vi.stubEnv("PROJECTS_EXCLUDED_PATHS", "/legacy");
+    const config = await loadConfig();
+    expect(config.projectFolders.include).toEqual([path.join(os.homedir(), "work"), "/missing/repo", "C:/Missing"]);
+    expect(config.projectFolders.exclude).toEqual([os.homedir(), "\\\\server\\share\\private"]);
+    expect(config.bot.excludedProjectPaths).toEqual([]);
+  });
+
+  it("retains the legacy exclusions only when the new variable is absent", async () => {
+    vi.stubEnv("PROJECTS_EXCLUDED_PATHS", "/legacy");
+    vi.stubEnv("PROJECT_FOLDERS_EXCLUDE", undefined);
+    expect((await loadConfig()).bot.excludedProjectPaths).toEqual(["/legacy"]);
+    vi.stubEnv("PROJECT_FOLDERS_EXCLUDE", "");
+    expect((await loadConfig()).bot.excludedProjectPaths).toEqual([]);
+  });
+
+  it.each([
+    ["PROJECT_FOLDERS_INCLUDE", "C:drive-relative"],
+    ["PROJECT_FOLDERS_EXCLUDE", "../relative"],
+  ] as const)("rejects an invalid path in %s during configuration parsing", (variable, entry) => {
+    expect(() => readProjectFolderConfig({ [variable]: `/valid,${entry}` }, "en")).toThrow(
+      `${variable}: ${entry}`,
+    );
+  });
 });
 
 describe("opencode server mode", () => {

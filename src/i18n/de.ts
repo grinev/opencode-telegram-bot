@@ -225,10 +225,15 @@ export const de: I18nDictionary = {
   "projects.selected":
     "✅ Projekt ausgewählt: {project}\n\n📋 Sitzung wurde zurückgesetzt. Nutze /sessions oder /new für dieses Projekt.",
   "projects.select_error": "🔴 Projekt konnte nicht ausgewählt werden.",
+  "projects.folder_filtered":
+    "Dieser Ordner ist laut den Projektordner-Einstellungen nicht verfügbar. Wähle unter /projects ein anderes Projekt.",
+  "config.project_folder_invalid_path":
+    "Ungültiger Pfad in {variable}: {path}. Verwende einen absoluten Pfad oder einen Pfad, der mit ~ beginnt.",
 
   "sessions.project_not_selected":
     "🏗 Projekt ist nicht ausgewählt.\n\nWähle zuerst ein Projekt mit /projects.",
   "sessions.empty": "📭 Keine Sitzungen gefunden.\n\nErstelle eine neue Sitzung mit /new.",
+  "sessions.empty_filtered": "📭 Keine Sitzungen gefunden.\n\nWähle unter /projects ein anderes Projekt.",
   "sessions.select": "Sitzung auswählen:",
   "sessions.select_page": "Sitzung auswählen (Seite {page}):",
   "sessions.fetch_error":
@@ -779,6 +784,8 @@ export const de: I18nDictionary = {
   "open.next_page": "Weiter ➡️",
   "open.select_current": "✅ Diesen Ordner wählen",
   "open.select_root": "📂 Stammverzeichnis zum Durchsuchen wählen:",
+  "open.no_allowed_roots":
+    "Für /open sind keine Ordner verfügbar. Prüfe die Ein- und Ausschlusslisten in .env.",
   "open.access_denied": "⛔ Zugriff verweigert: Pfad liegt außerhalb erlaubter Verzeichnisse",
   "open.scan_error": "🔴 Verzeichnis kann nicht durchsucht werden: {error}",
   "open.open_error": "🔴 Verzeichnisbrowser konnte nicht geöffnet werden.",

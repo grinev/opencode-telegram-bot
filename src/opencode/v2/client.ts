@@ -2,6 +2,7 @@ import type {
   Event,
   FilePartInput,
   OpencodeClient,
+  Session,
   SnapshotFileDiff,
   TextPartInput,
 } from "@opencode-ai/sdk/v2";
@@ -58,6 +59,10 @@ interface PromptParams {
  */
 export interface V2ClientExtension {
   session: {
+    listProjectRoots: (params: {
+      project: string;
+      cursor?: string;
+    }) => Promise<Result<{ sessions: Session[]; next: string | undefined }>>;
     /** Sends a prompt into the session inbox and returns the id it waits under. */
     promptAsync: (
       params: PromptParams & { directory?: string; delivery: V2InboxDelivery },
@@ -586,6 +591,16 @@ export function createV2OpencodeClient(options: V2ClientOptions): OpencodeClient
       },
     },
     session: {
+      listProjectRoots: (params: { project: string; cursor?: string }) =>
+        run(async () => {
+          const result = await client.session.list({
+            limit: SESSION_PAGE_SIZE,
+            ...(params.cursor
+              ? { cursor: params.cursor }
+              : { project: params.project, order: "desc", parentID: null }),
+          });
+          return { sessions: result.data.map(toV1Session), next: result.cursor?.next };
+        }),
       list: (params: { directory?: string; limit?: number; roots?: boolean }) =>
         run(async () => {
           if (params.limit) {

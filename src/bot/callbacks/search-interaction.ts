@@ -4,6 +4,7 @@ import type { InteractionState } from "../../app/types/interaction.js";
 import type { I18nKey } from "../../i18n/en.js";
 import { t } from "../../i18n/index.js";
 import { logger } from "../../utils/logger.js";
+import { safeBackgroundTask } from "../../utils/safe-background-task.js";
 import { alert, cancelMenu } from "./feedback.js";
 
 const SEARCH_MENUS = {
@@ -158,6 +159,66 @@ interface SearchResults {
   text: string;
   keyboard: InlineKeyboard;
   metadata: SearchState;
+}
+
+export function isPublishingSearchPage(state: SearchState): boolean {
+  const refresh = state.pageRefresh;
+  return (
+    typeof refresh === "object" &&
+    refresh !== null &&
+    "publishing" in refresh &&
+    refresh.publishing === true
+  );
+}
+
+export async function refreshSearchPage(
+  ctx: Context,
+  deps: SearchDeps,
+  state: SearchState,
+  errorKey: I18nKey,
+  load: (isCurrent: () => boolean) => Promise<SearchResults>,
+): Promise<void> {
+  // A new load can supersede an older lookup, but not a Telegram edit already in flight.
+  if (isPublishingSearchPage(state)) {
+    await ctx.answerCallbackQuery().catch(() => {});
+    return;
+  }
+  const refresh = { publishing: false };
+  deps.interactionManager.transition({ metadata: { ...state, pageRefresh: refresh } });
+  const isCurrent = () =>
+    isSameSearch(deps, state) &&
+    deps.interactionManager.getSnapshot()?.metadata.pageRefresh === refresh;
+  safeBackgroundTask({
+    taskName: `search.page.${String(state.flow)}`,
+    task: async () => {
+      let answered = false;
+      try {
+        const view = await load(isCurrent);
+        if (!isCurrent()) return;
+        refresh.publishing = true;
+        await ctx.answerCallbackQuery().catch(() => {});
+        answered = true;
+        if (!isCurrent()) return;
+        await ctx.editMessageText(view.text, { reply_markup: view.keyboard });
+        if (isCurrent()) {
+          deps.interactionManager.transition({
+            metadata: { ...state, ...view.metadata, pageRefresh: undefined },
+          });
+        }
+      } catch (error) {
+        logger.error(`[Search] Page refresh failed for ${String(state.flow)}:`, error);
+        if (isCurrent() && !answered) {
+          await ctx.answerCallbackQuery({ text: t(errorKey) }).catch(() => {});
+          answered = true;
+        }
+      } finally {
+        if (isCurrent()) {
+          deps.interactionManager.transition({ metadata: { ...state, pageRefresh: undefined } });
+        }
+        if (!answered) await ctx.answerCallbackQuery().catch(() => {});
+      }
+    },
+  });
 }
 
 export async function runSearchQuery(

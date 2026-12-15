@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import { readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
+import dotenv from "dotenv";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   buildEnvFileContent,
@@ -146,6 +147,24 @@ describe("runtime/bootstrap", () => {
     expect(updated).not.toContain("# OPEN_BROWSER_ROOTS=");
   });
 
+  it.each([undefined, ENV_EXAMPLE_CONTENT])("preserves absent and explicitly empty folder filters on setup", (template) => {
+    const values = {
+      BOT_LOCALE: "en",
+      TELEGRAM_BOT_TOKEN: "token:value",
+      TELEGRAM_ALLOWED_USER_ID: "42",
+      OPENCODE_SERVER_VERSION: "v1",
+      OPENCODE_SERVER_USERNAME: "opencode",
+      OPENCODE_MODEL_PROVIDER: "opencode",
+      OPENCODE_MODEL_ID: "big-pickle",
+    } as const;
+    const legacy = "PROJECTS_EXCLUDED_PATHS=/legacy\n";
+    const old = dotenv.parse(buildEnvFileContent(legacy, values, template));
+    const optedOut = dotenv.parse(buildEnvFileContent(`${legacy}PROJECT_FOLDERS_EXCLUDE=\n`, values, template));
+    expect(old.PROJECTS_EXCLUDED_PATHS).toBe("/legacy");
+    expect(old.PROJECT_FOLDERS_EXCLUDE).toBeUndefined();
+    expect(optedOut.PROJECT_FOLDERS_EXCLUDE).toBe("");
+  });
+
   it("writes the OpenCode server version chosen in the wizard", () => {
     const updated = buildEnvFileContent(
       ["OPENCODE_SERVER_VERSION=v1", ""].join("\n"),
@@ -278,6 +297,17 @@ describe("runtime/bootstrap installed configuration", () => {
 
     expect(fs.existsSync(path.join(tempHome, ".env"))).toBe(false);
     expect(fs.existsSync(path.join(tempHome, "settings.json"))).toBe(false);
+  });
+
+  it("fails installed startup on invalid project folder config instead of opening the wizard", async () => {
+    vi.stubEnv("PROJECT_FOLDERS_EXCLUDE", undefined);
+    vi.stubEnv("BOT_LOCALE", undefined);
+    await writeFile(path.join(tempHome, ".env"), "BOT_LOCALE=ru\nPROJECT_FOLDERS_EXCLUDE=relative\n");
+    await expect(ensureRuntimeConfigForStart()).rejects.toThrow(
+      t("config.project_folder_invalid_path", { variable: "PROJECT_FOLDERS_EXCLUDE", path: "relative" }, "ru"),
+    );
+    vi.stubEnv("PROJECT_FOLDERS_EXCLUDE", "");
+    await expect(ensureRuntimeConfigForStart()).resolves.toBeUndefined();
   });
 
   it("merges .env values with process.env taking precedence", async () => {

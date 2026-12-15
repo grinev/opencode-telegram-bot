@@ -1,10 +1,9 @@
 import type { GlobalSession } from "@opencode-ai/sdk/v2";
-import { config } from "../../config.js";
 import { opencodeClient } from "../../opencode/client.js";
 import { getCurrentSession } from "../stores/settings-store.js";
 import { logger } from "../../utils/logger.js";
 import { checkFolderPresence, collectFromPresentFolders } from "./folder-presence-service.js";
-import { createProjectPathExclusionMatcher } from "./project-path-exclusions.js";
+import { getLegacyProjectFolderExclusion, isProjectFolderAllowed } from "./project-folder-filter.js";
 import { loadUnreadReplySessionIds } from "./session-reply-read-service.js";
 
 export type RecentStatus = "question" | "permission" | "running" | "unread" | "idle";
@@ -37,7 +36,9 @@ export async function resolveSessionParentChain(
 
 /** The sessions /recent lists at this moment, newest first, without their statuses. */
 async function loadRecentSessionInfos(limit: number): Promise<RecentSessionInfo[]> {
-  const isExcluded = createProjectPathExclusionMatcher(config.bot.excludedProjectPaths);
+  const legacyExcluded = getLegacyProjectFolderExclusion();
+  const isExcluded = (directory: string) =>
+    !isProjectFolderAllowed(directory) || legacyExcluded?.(directory) === true;
   const sessions: RecentSessionInfo[] = (
     await collectFromPresentFolders(loadGlobalSessions, (session) => session.directory, limit, isExcluded)
   ).slice(0, limit);
@@ -51,7 +52,7 @@ async function loadRecentSessionInfos(limit: number): Promise<RecentSessionInfo[
       !error &&
       data &&
       !data.parentID &&
-      !isExcluded?.(data.directory) &&
+      !isExcluded(data.directory) &&
       (await checkFolderPresence(data.directory)) !== "missing"
     ) {
       sessions.splice(limit - 1, 1, data);

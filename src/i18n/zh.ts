@@ -203,9 +203,13 @@ export const zh: I18nDictionary = {
   "projects.selected":
     "✅ 已选择项目：{project}\n\n📋 会话已重置。请在此项目中使用 /sessions 或 /new。",
   "projects.select_error": "🔴 选择项目失败。",
+  "projects.folder_filtered": "根据项目文件夹设置，此文件夹不可用。请通过 /projects 选择其他项目。",
+  "config.project_folder_invalid_path":
+    "{variable} 中的路径无效：{path}。请使用绝对路径或以 ~ 开头的路径。",
 
   "sessions.project_not_selected": "🏗 未选择项目。\n\n请先使用 /projects 选择一个项目。",
   "sessions.empty": "📭 未找到会话。\n\n使用 /new 创建新会话。",
+  "sessions.empty_filtered": "📭 未找到会话。\n\n请通过 /projects 选择其他项目。",
   "sessions.select": "请选择一个会话：",
   "sessions.select_page": "请选择一个会话（第 {page} 页）：",
   "sessions.fetch_error": "🔴 OpenCode 服务器不可用，或加载会话时发生错误。",
@@ -702,6 +706,7 @@ export const zh: I18nDictionary = {
   "open.next_page": "下一页 ➡️",
   "open.select_current": "✅ 选择此文件夹",
   "open.select_root": "📂 选择要浏览的根目录：",
+  "open.no_allowed_roots": "/open 没有可用的文件夹。请检查 .env 中的包含和排除列表。",
   "open.access_denied": "⛔ 访问被拒绝：路径超出允许的目录范围",
   "open.scan_error": "🔴 无法浏览目录：{error}",
   "open.open_error": "🔴 无法打开目录浏览器。",

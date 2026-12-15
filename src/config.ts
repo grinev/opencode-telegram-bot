@@ -2,6 +2,7 @@ import dotenv from "dotenv";
 import { getRuntimePaths } from "./runtime/paths.js";
 import { isContainerRuntime } from "./runtime/container.js";
 import { BOT_HEALTH_PORT_ENV, resolveHealthPort } from "./runtime/health-port.js";
+import { readProjectFolderConfig } from "./runtime/project-folder-config.js";
 import { normalizeLocale, type Locale } from "./i18n/index.js";
 
 const runtimePaths = getRuntimePaths();
@@ -277,6 +278,7 @@ export function buildTelegramConfig(): {
 
 const opencodeServerVersion = getOptionalOpencodeServerVersionEnvVar("OPENCODE_SERVER_VERSION");
 const opencodeServerMode = resolveOpencodeServerMode(opencodeServerVersion);
+const projectFolders = readProjectFolderConfig(process.env);
 
 export const config = {
   telegram: buildTelegramConfig(),
@@ -322,8 +324,11 @@ export const config = {
     // Short messages are processed immediately; 0 disables merging entirely.
     messageMergeWindowMs: getOptionalNonNegativeIntEnvVar("MESSAGE_MERGE_WINDOW_MS", 1500),
     initialSettingsPreset: parseInitialSettingsPreset(),
-    excludedProjectPaths: getOptionalPathListEnvVar("PROJECTS_EXCLUDED_PATHS"),
+    excludedProjectPaths: projectFolders.usesLegacyExclusions
+      ? getOptionalPathListEnvVar("PROJECTS_EXCLUDED_PATHS")
+      : [],
   },
+  projectFolders,
   files: {
     maxFileSizeKb: parseInt(getEnvVar("CODE_FILE_MAX_SIZE_KB", false) || "100", 10),
     outgoingDocumentMaxSizeMb: Math.min(

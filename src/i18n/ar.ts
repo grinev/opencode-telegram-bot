@@ -216,10 +216,15 @@ export const ar: I18nDictionary = {
   "projects.selected":
     "✅ تم اختيار المشروع: {project}\n\n📋 تمت إعادة ضبط الجلسة الحالية. استخدم /sessions لاختيار جلسة أو /new لبدء جلسة جديدة.",
   "projects.select_error": "🔴 تعذر اختيار المشروع.",
+  "projects.folder_filtered":
+    "هذا المجلد غير متاح وفق إعدادات مجلدات المشاريع. اختر مشروعًا آخر عبر /projects.",
+  "config.project_folder_invalid_path":
+    "مسار غير صالح في {variable}: {path}. استخدم مسارًا مطلقًا أو مسارًا يبدأ بـ ~.",
 
   "sessions.project_not_selected":
     "🏗 لم تحدد مشروعًا بعد.\n\nاختر مشروعًا أولًا باستخدام /projects.",
   "sessions.empty": "📭 لا توجد جلسات لهذا المشروع.\n\nابدأ جلسة جديدة باستخدام /new.",
+  "sessions.empty_filtered": "📭 لا توجد جلسات لهذا المشروع.\n\nاختر مشروعًا آخر عبر /projects.",
   "sessions.select": "اختر جلسة:",
   "sessions.select_page": "اختر جلسة (الصفحة {page}):",
   "sessions.fetch_error": "🔴 تعذر تحميل الجلسات. تأكد من أن خادم OpenCode يعمل ثم حاول مرة أخرى.",
@@ -732,6 +737,7 @@ export const ar: I18nDictionary = {
   "open.next_page": "التالي ➡️",
   "open.select_current": "✅ اختيار هذا المجلد",
   "open.select_root": "📂 اختر أحد المسارات الرئيسية للاستعراض:",
+  "open.no_allowed_roots": "لا توجد مجلدات متاحة لـ /open. تحقق من قائمتي التضمين والاستبعاد في .env.",
   "open.access_denied": "⛔ لا يمكن الوصول إلى هذا المسار لأنه خارج المجلدات المسموح بها",
   "open.scan_error": "🔴 تعذر استعراض المجلد: {error}",
   "open.open_error": "🔴 تعذر فتح مستعرض المجلدات.",

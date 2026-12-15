@@ -219,9 +219,14 @@ export const pl: I18nDictionary = {
   "projects.selected":
     "✅ Wybrano projekt: {project}\n\n📋 Sesja została zresetowana. Użyj /sessions lub /new dla tego projektu.",
   "projects.select_error": "🔴 Nie udało się wybrać projektu.",
+  "projects.folder_filtered":
+    "Ten folder jest niedostępny zgodnie z ustawieniami folderów projektów. Wybierz inny projekt przez /projects.",
+  "config.project_folder_invalid_path":
+    "Nieprawidłowa ścieżka w {variable}: {path}. Użyj ścieżki bezwzględnej lub zaczynającej się od ~.",
   "sessions.project_not_selected":
     "🏗 Projekt nie jest wybrany.\n\nNajpierw wybierz projekt za pomocą /projects.",
   "sessions.empty": "📭 Nie znaleziono sesji.\n\nUtwórz nową sesję za pomocą /new.",
+  "sessions.empty_filtered": "📭 Nie znaleziono sesji.\n\nWybierz inny projekt przez /projects.",
   "sessions.select": "Wybierz sesję:",
   "sessions.select_page": "Wybierz sesję (strona {page}):",
   "sessions.fetch_error":
@@ -788,6 +793,8 @@ export const pl: I18nDictionary = {
   "open.next_page": "Następna ➡️",
   "open.select_current": "✅ Wybierz ten folder",
   "open.select_root": "📂 Wybierz katalog główny do przeglądania:",
+  "open.no_allowed_roots":
+    "Brak folderów dostępnych dla /open. Sprawdź listy uwzględnień i wykluczeń w pliku .env.",
   "open.access_denied": "⛔ Odmowa dostępu: ścieżka jest poza dozwolonymi katalogami głównymi",
   "open.scan_error": "🔴 Nie można przeglądać katalogu: {error}",
   "open.open_error": "🔴 Nie udało się otworzyć przeglądarki katalogów.",

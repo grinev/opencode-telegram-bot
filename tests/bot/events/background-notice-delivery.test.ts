@@ -47,6 +47,8 @@ describe("bot/events/background-notice-delivery", () => {
 
   beforeEach(() => {
     config.bot.excludedProjectPaths = [];
+    config.projectFolders.include = [];
+    config.projectFolders.exclude = [];
     sendText.mockReset();
     editText.mockReset();
     sendText.mockResolvedValue(1);
@@ -115,6 +117,29 @@ describe("bot/events/background-notice-delivery", () => {
     expect(mocked.getSession).toHaveBeenCalledOnce();
     expect(sendText).not.toHaveBeenCalled();
     expect(mocked.loadRecentSessionDirectories).not.toHaveBeenCalled();
+  });
+
+  it.each([...kinds, "context_compacted"] as const)(
+    "filters %s by the confirmed working folder, not event metadata or its lookup hint",
+    async (kind) => {
+      config.projectFolders.include = ["/alpha"];
+      config.projectFolders.exclude = ["/alpha/private"];
+      mocked.getSession
+        .mockResolvedValueOnce({ data: { id: "session-1", directory: "/alpha/private/child" } })
+        .mockResolvedValueOnce({ data: { id: "session-1", directory: "/alpha/private-neighbour", title: "Other" } });
+      const send = deliver();
+      await send({ ...notice(kind), sessionDirectory: "/alpha/other", directoryHint: "/alpha/other" });
+      expect(sendText).not.toHaveBeenCalled();
+      await send({ ...notice(kind), sessionDirectory: "/alpha/private/child", directoryHint: "/alpha/private/child" });
+      expect(sendText).toHaveBeenCalledOnce();
+    },
+  );
+
+  it("does not use a routing hint or unconfirmed directory for compaction when the new filter is active", async () => {
+    config.projectFolders.exclude = ["/blocked"];
+    mocked.getSession.mockResolvedValue({ data: { id: "session-1", directory: "" } });
+    await deliver()({ ...notice("context_compacted"), directoryHint: "/alpha/other" });
+    expect(sendText).not.toHaveBeenCalled();
   });
 
   it.each(kinds)("suppresses %s when the session lookup returns no record", async (kind) => {

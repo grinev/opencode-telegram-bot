@@ -6,6 +6,7 @@ import {
   buildProjectButtonLabel,
   calculateProjectsPaginationRange,
 } from "./project-selection-menu.js";
+import { newInlineRowRevision } from "./inline-row-revision.js";
 
 const MAX_INLINE_BUTTON_LABEL_LENGTH = 64;
 export const WORKTREE_CALLBACK_PREFIX = "worktree:";
@@ -39,22 +40,6 @@ export function parseWorktreePageCallback(data: string): number | null {
   return Number.parseInt(rawPage, 10);
 }
 
-export function parseWorktreeIndexCallback(data: string): number | null {
-  if (
-    !data.startsWith(WORKTREE_CALLBACK_PREFIX) ||
-    data.startsWith(WORKTREE_PAGE_CALLBACK_PREFIX)
-  ) {
-    return null;
-  }
-
-  const rawIndex = data.slice(WORKTREE_CALLBACK_PREFIX.length);
-  if (!/^\d+$/.test(rawIndex)) {
-    return null;
-  }
-
-  return Number.parseInt(rawIndex, 10);
-}
-
 function buildWorktreeMenuText(page: number, totalPages: number): string {
   const baseText = t("worktree.select_with_current");
 
@@ -68,7 +53,7 @@ function buildWorktreeMenuText(page: number, totalPages: number): string {
   })}`;
 }
 
-function buildWorktreeKeyboard(worktrees: ListedWorktree[], page: number): InlineKeyboard {
+function buildWorktreeKeyboard(worktrees: ListedWorktree[], page: number, rowRevision: string): InlineKeyboard {
   const keyboard = new InlineKeyboard();
   const pageSize = config.bot.projectsListLimit;
   const {
@@ -84,7 +69,7 @@ function buildWorktreeKeyboard(worktrees: ListedWorktree[], page: number): Inlin
     keyboard
       .text(
         formatWorktreeButtonLabel(label, entry.isCurrent),
-        `${WORKTREE_CALLBACK_PREFIX}${gitIndex}`,
+        `${WORKTREE_CALLBACK_PREFIX}${rowRevision}:${gitIndex}`,
       )
       .row();
   });
@@ -111,15 +96,20 @@ function buildWorktreeKeyboard(worktrees: ListedWorktree[], page: number): Inlin
 export function buildWorktreeMenuView(
   worktrees: ListedWorktree[],
   page: number,
-): { text: string; keyboard: InlineKeyboard } {
-  const { page: normalizedPage, totalPages } = calculateProjectsPaginationRange(
+) {
+  const { page: normalizedPage, totalPages, startIndex, endIndex } = calculateProjectsPaginationRange(
     worktrees.length,
     page,
     config.bot.projectsListLimit,
   );
 
+  const rowRevision = newInlineRowRevision();
   return {
     text: buildWorktreeMenuText(normalizedPage, totalPages),
-    keyboard: buildWorktreeKeyboard(worktrees, normalizedPage),
+    keyboard: buildWorktreeKeyboard(worktrees, normalizedPage, rowRevision),
+    rowRevision,
+    worktreePaths: new Map(
+      worktrees.slice(startIndex, endIndex).map(({ gitIndex, entry }) => [gitIndex, entry.path]),
+    ),
   };
 }

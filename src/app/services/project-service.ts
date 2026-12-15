@@ -1,15 +1,28 @@
 import { readFile, stat } from "node:fs/promises";
 import path from "node:path";
 import { opencodeClient } from "../../opencode/client.js";
-import { config } from "../../config.js";
 import { getCachedSessionProjects } from "./session-cache-service.js";
 import { logger } from "../../utils/logger.js";
+import { serverProjectFolderKey } from "../../utils/project-folder-paths.js";
 import { findMissingFolders } from "./folder-presence-service.js";
-import { createProjectPathExclusionMatcher, projectPathKey } from "./project-path-exclusions.js";
+import { projectPathKey } from "./project-path-exclusions.js";
+import {
+  getLegacyProjectFolderExclusion,
+  hasProjectFolderFilter,
+  isProjectFolderAllowed,
+} from "./project-folder-filter.js";
+import {
+  isFilteredGlobalProjectGroup,
+  loadEligibleGlobalSessions,
+} from "./global-project-sessions-service.js";
 import type { ProjectInfo } from "../types/project.js";
 
 interface InternalProject extends ProjectInfo {
   lastUpdated: number;
+}
+
+function getProjectWorktreeKey(directory: string): string {
+  return hasProjectFolderFilter() ? serverProjectFolderKey(directory) : projectPathKey(directory);
 }
 
 async function getResolvedProjects(options?: {
@@ -33,11 +46,11 @@ async function getResolvedProjects(options?: {
   const mergedByWorktree = new Map<string, InternalProject>();
 
   for (const apiProject of apiProjects) {
-    mergedByWorktree.set(projectPathKey(apiProject.worktree), apiProject);
+    mergedByWorktree.set(getProjectWorktreeKey(apiProject.worktree), apiProject);
   }
 
   for (const cachedProject of cachedProjects) {
-    const key = projectPathKey(cachedProject.worktree);
+    const key = getProjectWorktreeKey(cachedProject.worktree);
     const existing = mergedByWorktree.get(key);
 
     if (existing) {
@@ -70,7 +83,7 @@ async function getResolvedProjects(options?: {
   const visibleProjects = projectList.filter((_, index) => !linkedWorktreeFlags[index]);
   const hiddenLinkedWorktrees = projectList.length - visibleProjects.length;
 
-  const isExcluded = createProjectPathExclusionMatcher(config.bot.excludedProjectPaths);
+  const isExcluded = getLegacyProjectFolderExclusion();
   const filteredProjects = isExcluded
     ? visibleProjects.filter((p) => !isExcluded(p.worktree))
     : visibleProjects;
@@ -120,10 +133,24 @@ export async function getProjects(): Promise<ProjectInfo[]> {
 }
 
 /** The projects to list: those whose folder the OpenCode server confirms is gone are left out. */
-export async function getListedProjects(): Promise<ProjectInfo[]> {
+export async function getListedProjects(isCurrent = () => true): Promise<ProjectInfo[]> {
   const projects = await getProjects();
-  const missing = await findMissingFolders(projects.map((project) => project.worktree));
-  return projects.filter((project) => !missing.has(project.worktree));
+  if (!isCurrent()) return [];
+  const candidates: ProjectInfo[] = [];
+  for (const project of projects) {
+    if (isFilteredGlobalProjectGroup(project)) {
+      try {
+        if ((await loadEligibleGlobalSessions(1, isCurrent)).length > 0) candidates.push(project);
+      } catch (error) {
+        logger.warn("[Projects] Could not confirm eligible global sessions:", error);
+      }
+      if (!isCurrent()) return [];
+    } else if (isProjectFolderAllowed(project.worktree)) {
+      candidates.push(project);
+    }
+  }
+  const missing = await findMissingFolders(candidates.map((project) => project.worktree));
+  return candidates.filter((project) => !missing.has(project.worktree));
 }
 
 export async function getProjectById(id: string): Promise<ProjectInfo> {
@@ -137,8 +164,8 @@ export async function getProjectById(id: string): Promise<ProjectInfo> {
 
 export async function getProjectByWorktree(worktree: string): Promise<ProjectInfo> {
   const projects = await getResolvedProjects({ includeLinkedWorktrees: true });
-  const key = projectPathKey(worktree);
-  const project = projects.find((p) => projectPathKey(p.worktree) === key);
+  const key = getProjectWorktreeKey(worktree);
+  const project = projects.find((p) => getProjectWorktreeKey(p.worktree) === key);
   if (!project) {
     throw new Error(`Project with worktree ${worktree} not found`);
   }

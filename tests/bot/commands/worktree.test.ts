@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Context } from "grammy";
 import { t } from "../../../src/i18n/index.js";
+import { config } from "../../../src/config.js";
 
 const mocked = vi.hoisted(() => ({
   currentProject: { id: "project-1", worktree: "/repo", name: "Repo" } as {
@@ -74,6 +75,19 @@ function createDeps() {
   });
 }
 
+function bindWorktreePage(deps: ReturnType<typeof createDeps>, paths: Array<[number, string]>) {
+  deps.interactionManager.start({
+    kind: "inline",
+    expectedInput: "callback",
+    metadata: {
+      menuKind: "worktree",
+      messageId: 42,
+      rowRevision: "displayed",
+      worktreePaths: new Map(paths),
+    },
+  });
+}
+
 function createCommandContext(): Context {
   return {
     chat: { id: 123 },
@@ -102,6 +116,7 @@ describe("bot/commands/worktree", () => {
   });
 
   beforeEach(() => {
+    config.projectFolders.exclude = [];
     mocked.currentProject = { id: "project-1", worktree: "/repo", name: "Repo" };
     mocked.getGitWorktreeContextMock.mockReset();
     mocked.missingWorktreePaths = new Set();
@@ -191,7 +206,7 @@ describe("bot/commands/worktree", () => {
     };
     expect(keyboard.inline_keyboard.flat()).toHaveLength(2);
     expect(keyboard.inline_keyboard[1]?.[0]?.text).toContain("2. repo-feature [/repo-feature]");
-    expect(keyboard.inline_keyboard[1]?.[0]?.callback_data).toBe("worktree:2");
+    expect(keyboard.inline_keyboard[1]?.[0]?.callback_data).toMatch(/^worktree:[\da-f]{12}:2$/);
   });
 
   it("shows the empty state when every worktree folder is gone", async () => {
@@ -223,8 +238,10 @@ describe("bot/commands/worktree", () => {
       ],
     });
 
-    const ctx = createCallbackContext("worktree:1");
-    const handled = await handleWorktreeCallback(ctx, createDeps());
+    const deps = createDeps();
+    bindWorktreePage(deps, [[1, "/repo-feature"]]);
+    const ctx = createCallbackContext("worktree:displayed:1");
+    const handled = await handleWorktreeCallback(ctx, deps);
 
     expect(handled).toBe(true);
     expect(mocked.upsertSessionDirectoryMock).toHaveBeenCalledWith(
@@ -244,6 +261,39 @@ describe("bot/commands/worktree", () => {
     expect(ctx.deleteMessage).toHaveBeenCalled();
   });
 
+  it("does not retarget a filtered button when the Git list was reordered", async () => {
+    config.projectFolders.exclude = ["/repo-filtered"];
+    mocked.getGitWorktreeContextMock.mockResolvedValue({
+      worktrees: [{ path: "/repo" }, { path: "/repo-feature" }, { path: "/repo-filtered" }],
+    });
+    const deps = createDeps();
+    bindWorktreePage(deps, [[1, "/repo-filtered"]]);
+    const ctx = createCallbackContext("worktree:displayed:1");
+    await handleWorktreeCallback(ctx, deps);
+
+    expect(ctx.answerCallbackQuery).toHaveBeenCalledWith({ text: t("projects.folder_filtered"), show_alert: true });
+    expect(mocked.upsertSessionDirectoryMock).not.toHaveBeenCalled();
+    expect(mocked.switchToProjectMock).not.toHaveBeenCalled();
+  });
+
+  it("does not retarget a queued row at the same Git index on a replacement page", async () => {
+    mocked.getGitWorktreeContextMock.mockResolvedValue({
+      worktrees: [{ path: "/repo" }, { path: "/repo-replacement" }],
+    });
+    const deps = createDeps();
+    bindWorktreePage(deps, [[1, "/repo-before"]]);
+    await handleWorktreeCallback(createCallbackContext("worktree:page:1"), deps);
+    expect(deps.interactionManager.getSnapshot()?.metadata.worktreePaths).toEqual(
+      new Map([[0, "/repo"], [1, "/repo-replacement"]]),
+    );
+
+    const ctx = createCallbackContext("worktree:displayed:1");
+    await handleWorktreeCallback(ctx, deps);
+    expect(ctx.answerCallbackQuery).toHaveBeenCalledWith({ text: t("inline.inactive_callback"), show_alert: true });
+    expect(mocked.upsertSessionDirectoryMock).not.toHaveBeenCalled();
+    expect(mocked.switchToProjectMock).not.toHaveBeenCalled();
+  });
+
   it("acknowledges when the selected worktree is already active", async () => {
     mocked.getGitWorktreeContextMock.mockResolvedValue({
       mainProjectPath: "/repo",
@@ -256,8 +306,10 @@ describe("bot/commands/worktree", () => {
       ],
     });
 
-    const ctx = createCallbackContext("worktree:0");
-    const handled = await handleWorktreeCallback(ctx, createDeps());
+    const deps = createDeps();
+    bindWorktreePage(deps, [[0, "/repo"]]);
+    const ctx = createCallbackContext("worktree:displayed:0");
+    const handled = await handleWorktreeCallback(ctx, deps);
 
     expect(handled).toBe(true);
     expect(ctx.answerCallbackQuery).toHaveBeenCalledWith({

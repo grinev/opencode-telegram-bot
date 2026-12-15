@@ -5,6 +5,8 @@ import { getCurrentProject } from "../../app/stores/settings-store.js";
 import { logger } from "../../utils/logger.js";
 import { config } from "../../config.js";
 import type { ProjectInfo } from "../../app/types/project.js";
+import { newInlineRowRevision } from "./inline-row-revision.js";
+import { isFilteredGlobalProjectGroup } from "../../app/services/global-project-sessions-service.js";
 
 const MAX_INLINE_BUTTON_LABEL_LENGTH = 64;
 export const PROJECT_PAGE_CALLBACK_PREFIX = "projects:page:";
@@ -105,6 +107,20 @@ function worktreeKey(worktree: string): string {
   return process.platform === "win32" ? worktree.toLowerCase() : worktree;
 }
 
+function isActiveProject(
+  project: ProjectInfo,
+  current: ProjectInfo,
+  activeWorktree: string | null,
+): boolean {
+  // The global group and its concrete session folder can share an ID but are distinct rows.
+  if (isFilteredGlobalProjectGroup(project) !== isFilteredGlobalProjectGroup(current)) return false;
+  return (
+    project.id === current.id ||
+    project.worktree === current.worktree ||
+    (activeWorktree !== null && worktreeKey(project.worktree) === worktreeKey(activeWorktree))
+  );
+}
+
 async function getActiveProjectWorktree(): Promise<string | null> {
   const currentProject = getCurrentProject();
   if (!currentProject) {
@@ -126,10 +142,10 @@ async function getActiveProjectWorktree(): Promise<string | null> {
 async function buildProjectsKeyboard(
   projects: ProjectInfo[],
   page: number,
-  search = false,
+  searchRevision?: string,
 ): Promise<InlineKeyboard> {
   const keyboard = new InlineKeyboard();
-  if (!search) keyboard.text(t("projects.search.button"), PROJECT_SEARCH_CALLBACK).row();
+  if (!searchRevision) keyboard.text(t("projects.search.button"), PROJECT_SEARCH_CALLBACK).row();
   const currentProject = getCurrentProject();
   const activeProjectWorktree = await getActiveProjectWorktree();
   const pageSize = config.bot.projectsListLimit;
@@ -141,18 +157,15 @@ async function buildProjectsKeyboard(
   } = calculateProjectsPaginationRange(projects.length, page, pageSize);
 
   projects.slice(startIndex, endIndex).forEach((project, index) => {
-    const isActive =
-      currentProject &&
-      (project.id === currentProject.id ||
-        project.worktree === currentProject.worktree ||
-        (activeProjectWorktree !== null &&
-          worktreeKey(project.worktree) === worktreeKey(activeProjectWorktree)));
+    const isActive = currentProject && isActiveProject(project, currentProject, activeProjectWorktree);
     const label = buildProjectButtonLabel(startIndex + index, project.worktree);
     const labelWithCheck = formatProjectButtonLabel(label, Boolean(isActive));
     keyboard
       .text(
         labelWithCheck,
-        search ? `${PROJECT_SEARCH_RESULT_PREFIX}${startIndex + index}` : `project:${project.id}`,
+        searchRevision
+          ? `${PROJECT_SEARCH_RESULT_PREFIX}${searchRevision}:${startIndex + index}`
+          : `project:${project.id}`,
       )
       .row();
   });
@@ -161,14 +174,14 @@ async function buildProjectsKeyboard(
     if (normalizedPage > 0) {
       keyboard.text(
         t("projects.prev_page"),
-        `${search ? PROJECT_SEARCH_PAGE_PREFIX : PROJECT_PAGE_CALLBACK_PREFIX}${normalizedPage - 1}`,
+        `${searchRevision ? PROJECT_SEARCH_PAGE_PREFIX : PROJECT_PAGE_CALLBACK_PREFIX}${normalizedPage - 1}`,
       );
     }
 
     if (normalizedPage < totalPages - 1) {
       keyboard.text(
         t("projects.next_page"),
-        `${search ? PROJECT_SEARCH_PAGE_PREFIX : PROJECT_PAGE_CALLBACK_PREFIX}${normalizedPage + 1}`,
+        `${searchRevision ? PROJECT_SEARCH_PAGE_PREFIX : PROJECT_PAGE_CALLBACK_PREFIX}${normalizedPage + 1}`,
       );
     }
   }
@@ -184,11 +197,7 @@ export async function filterProjectsForSearch(
   const current = getCurrentProject();
   const activeWorktree = await getActiveProjectWorktree();
   return projects.filter((project) => {
-    const active =
-      current &&
-      (project.id === current.id ||
-        project.worktree === current.worktree ||
-        (activeWorktree !== null && worktreeKey(project.worktree) === worktreeKey(activeWorktree)));
+    const active = current && isActiveProject(project, current, activeWorktree);
     return (
       getProjectFolderName(project.worktree).toLowerCase().includes(needle) ||
       Boolean(
@@ -205,7 +214,7 @@ export async function buildProjectSearchView(
   projects: ProjectInfo[],
   query: string,
   page: number,
-): Promise<{ text: string; keyboard: InlineKeyboard }> {
+) {
   const { page: normalizedPage, totalPages } = calculateProjectsPaginationRange(
     projects.length,
     page,
@@ -216,12 +225,13 @@ export async function buildProjectSearchView(
     : t("projects.search.no_results", { query });
   if (totalPages > 1)
     text += `\n\n${t("projects.page_indicator", { current: String(normalizedPage + 1), total: String(totalPages) })}`;
-  const keyboard = await buildProjectsKeyboard(projects, normalizedPage, true);
+  const rowRevision = newInlineRowRevision();
+  const keyboard = await buildProjectsKeyboard(projects, normalizedPage, rowRevision);
   keyboard
     .row()
     .text(t("projects.search.again"), PROJECT_SEARCH_AGAIN)
     .text(t("projects.search.cancel"), PROJECT_SEARCH_CANCEL);
-  return { text, keyboard };
+  return { text, keyboard, rowRevision };
 }
 
 export async function buildProjectsMenuView(

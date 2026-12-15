@@ -13,7 +13,7 @@ import {
   ensureActiveInlineMenu,
   type InlineMenuDeps,
 } from "../menus/inline-menu.js";
-import { buildCompactConfirmationMenu } from "../menus/context-control-menu.js";
+import { buildCompactConfirmationMenu, getNoSessionContextHint } from "../menus/context-control-menu.js";
 import { compactionResultText } from "../events/handlers/manual-compaction-handler.js";
 
 export async function handleCompactDetails(ctx: Context, deps: InlineMenuDeps): Promise<boolean> {
@@ -33,7 +33,7 @@ export async function handleCompactDetails(ctx: Context, deps: InlineMenuDeps): 
   const session = getCurrentSession();
   if (!session) {
     clearActiveInlineMenu("context_session_missing", deps);
-    await alert(ctx, "context.no_active_session");
+    await alert(ctx, getNoSessionContextHint());
     await ctx.deleteMessage().catch(() => {});
     return true;
   }
@@ -81,7 +81,7 @@ export async function handleCompactConfirm(
 
     if (!session) {
       clearActiveInlineMenu("context_session_missing", deps);
-      await alert(ctx, "context.no_active_session");
+      await alert(ctx, getNoSessionContextHint());
       await ctx.deleteMessage().catch(() => {});
       return true;
     }

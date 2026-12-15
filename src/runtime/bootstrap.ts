@@ -5,6 +5,7 @@ import { createInterface } from "node:readline/promises";
 import { fileURLToPath } from "node:url";
 import dotenv from "dotenv";
 import { getRuntimePaths, type RuntimePaths } from "./paths.js";
+import { PROJECT_FOLDER_ENV_KEYS, readProjectFolderConfig } from "./project-folder-config.js";
 import {
   getLocale,
   getLocaleOptions,
@@ -647,13 +648,17 @@ async function validateExistingEnv(envFilePath: string): Promise<EnvValidationRe
   const content = await readEnvFileIfExists(envFilePath);
   const effectiveValues: Record<string, string> = content === null ? {} : dotenv.parse(content);
 
-  for (const key of WIZARD_ENV_KEYS) {
+  for (const key of [...WIZARD_ENV_KEYS, ...PROJECT_FOLDER_ENV_KEYS]) {
     const processValue = process.env[key];
     if (processValue !== undefined) {
       effectiveValues[key] = processValue;
     }
   }
 
+  readProjectFolderConfig(
+    effectiveValues,
+    resolveSupportedLocale(effectiveValues.BOT_LOCALE) ?? getLocale(),
+  );
   return validateRuntimeEnvValues(effectiveValues);
 }
 

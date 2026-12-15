@@ -130,6 +130,7 @@ No public inbound ports are required for normal usage.
 - Selected project persisted in `settings.json`
 - Configurable sessions list size (default: 10)
 - Configurable commands list size (default: 10)
+- Optional project folder trees (`PROJECT_FOLDERS_INCLUDE` and `PROJECT_FOLDERS_EXCLUDE`), with exclusions taking priority and paths interpreted as OpenCode sees them
 - Configurable scheduled task limit (default: 10)
 - Configurable bot locale
 - Configurable visibility for thinking content and diff-file attachments
@@ -154,7 +155,7 @@ Current command set:
 - `/abort` - stop the current task and, on OpenCode V2, pause an active session goal even between turns; the reply names the pause only when one happened or the pause itself failed, and never calls a failed pause a success. Background operations OpenCode keeps running stay followed, and the success reply then says how many keep running in place of "No more messages from this run will be sent": each background command and each subagent card still running counts once, a nested launch inside its card, the same number in compact and full mode
 - `/detach` - detach the bot from the current session without stopping it; messages waiting for its running task stay with it and reach it as if the bot had stayed attached (no buttons, withdrawn only by `/abort` there or `/opencode_stop`); a later command or prompt HTTP failure for that session is not posted to chat unless the bot has re-attached to it
 - `/sessions` - browse, search and switch sessions in the current project
-- `/recent` - show recent sessions across projects and worktrees with their status, including a bell for a reply the chat has not shown yet, and switch directly to one. Sessions whose own directory exactly matches `PROJECTS_EXCLUDED_PATHS` stay out and do not count toward the limit, even when followed
+- `/recent` - show recent sessions across projects and worktrees with their status, including a bell for a reply the chat has not shown yet, and switch directly to one. Sessions in filtered folders stay out and do not count toward the limit, even when followed
 - `/messages` - browse user messages in the current session
 - `/projects` - show and switch projects
 - `/worktree` - show and switch existing git worktrees for the current repository
@@ -232,7 +233,8 @@ Agent picker behavior:
 - [x] Remote task execution, interruption, and local detachment support (`/abort`, `/detach`)
 - [x] Background notifications for detached/non-current sessions across projects and worktrees on the connected OpenCode server, even with no project selected; the `/settings` switch defaults to on and silences notices without cancelling OpenCode requests. Notices show the session title and the label `/recent` uses for its own folder, with an unnamed session reading as `new session`; a notification's open button selects its source project or worktree and follows the session there, also from an empty selection.
 - [x] Only confirmed root sessions with a known directory send standalone background notices for assistant replies, questions and permissions. This does not affect output or requests in the followed session and does not prevent a detached manual compaction result notice from a child session
-- [x] `PROJECTS_EXCLUDED_PATHS` suppresses new background notices for replies, questions, permissions and successful manual compaction in matching session directories. With exclusions configured, no notice is sent if the session's own directory cannot be confirmed. Followed-session output and existing notice buttons stay available
+- [x] Shared folder filters hide ineligible rows from `/open`, `/projects`, `/sessions`, `/recent` and `/worktree` before pagination and recheck selections. `/open` starts from the inclusion list when set. On OpenCode V1 the global non-Git project is selectable only when it has an eligible root session, and selecting a session there moves to its working folder. OpenCode V2 reports non-Git folders as individual projects instead of a global group
+- [x] Folder filters suppress new background notices for replies, questions, permissions and successful manual compaction unless the session's own folder is confirmed and eligible. Previously followed sessions keep working, including after a restart; old buttons cannot open a newly filtered folder. Creating or forking a session in a filtered folder is refused. The deprecated exact exclusions still apply only to `/projects`, `/recent` and new background notices when the new exclusion variable is absent
 - [x] Telegram-friendly result delivery, including sending generated code/files when needed
 - [x] Interactive question and permission handling directly in chat (buttons + custom answers)
 - [x] Current project and session on the bottom keyboard, with a closable on-demand dashboard for context usage, session cost, net file changes across the session on V2, and the OpenCode V2 goal when present

@@ -224,10 +224,15 @@ export const ko: I18nDictionary = {
   "projects.selected":
     "✅ 프로젝트 선택됨: {project}\n\n📋 세션이 초기화되었습니다. 이 프로젝트에서 /sessions 또는 /new를 사용해 주세요.",
   "projects.select_error": "🔴 프로젝트 선택에 실패했습니다.",
+  "projects.folder_filtered":
+    "프로젝트 폴더 설정으로 인해 이 폴더를 사용할 수 없습니다. /projects에서 다른 프로젝트를 선택하세요.",
+  "config.project_folder_invalid_path":
+    "{variable}의 경로가 올바르지 않습니다: {path}. 절대 경로 또는 ~로 시작하는 경로를 사용하세요.",
 
   "sessions.project_not_selected":
     "🏗 프로젝트가 선택되지 않았습니다.\n\n먼저 /projects로 프로젝트를 선택해 주세요.",
   "sessions.empty": "📭 세션이 없습니다.\n\n/new로 새 세션을 만들어 주세요.",
+  "sessions.empty_filtered": "📭 세션이 없습니다.\n\n/projects에서 다른 프로젝트를 선택하세요.",
   "sessions.select": "세션을 선택하세요:",
   "sessions.select_page": "세션을 선택하세요 ({page} 페이지):",
   "sessions.fetch_error":
@@ -760,6 +765,8 @@ export const ko: I18nDictionary = {
   "open.next_page": "다음 ➡️",
   "open.select_current": "✅ 이 폴더 선택",
   "open.select_root": "📂 탐색할 루트 디렉터리를 선택하세요:",
+  "open.no_allowed_roots":
+    "/open에서 사용할 수 있는 폴더가 없습니다. .env의 포함 및 제외 목록을 확인하세요.",
   "open.access_denied": "⛔ 접근이 거부되었습니다: 허용된 루트 밖의 경로입니다",
   "open.scan_error": "🔴 디렉터리를 탐색할 수 없습니다: {error}",
   "open.open_error": "🔴 디렉터리 탐색기를 열지 못했습니다.",
