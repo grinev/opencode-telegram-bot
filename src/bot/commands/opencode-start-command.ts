@@ -152,7 +152,13 @@ export async function opencodeStartCommand(
         api: ctx.api,
         chatId: ctx.chat.id,
         messageId: statusMessage.message_id,
-        text: t("opencode_start.start_error", { error: t("common.unknown_error") }),
+        text: t("opencode_start.start_error", {
+          error: t("common.unknown_error"),
+          installCommand:
+            opencodeServerVersion === "v2"
+              ? "npm install -g @opencode/cli"
+              : "npm install -g opencode-ai",
+        }),
       });
       return;
     }

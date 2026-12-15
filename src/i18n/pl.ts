@@ -318,7 +318,7 @@ export const pl: I18nDictionary = {
   "opencode_start.remote_configured": "⚠️ /opencode_start działa tylko z lokalnym OpenCode Server.",
   "opencode_start.starting": "🔄 Uruchamianie OpenCode Server...",
   "opencode_start.start_error":
-    "🔴 Nie udało się uruchomić OpenCode Server\n\nBłąd: {error}\n\nSprawdź, czy OpenCode CLI jest zainstalowany i dostępny w PATH lub w standardowym katalogu instalacyjnym (OPENCODE_BIN_PATH może wskazywać na własny plik wykonywalny):\nopencode --version\nnpm install -g @opencode-ai/cli",
+    "🔴 Nie udało się uruchomić OpenCode Server\n\nBłąd: {error}\n\nSprawdź, czy OpenCode CLI jest zainstalowany i dostępny w PATH lub w standardowym katalogu instalacyjnym (OPENCODE_BIN_PATH może wskazywać na własny plik wykonywalny):\nopencode --version\n{installCommand}",
   "opencode_start.started_not_ready":
     "⚠️ OpenCode Server został uruchomiony, ale nie odpowiada\n\nPID: {pid}\n\nSerwer może się jeszcze uruchamiać. Spróbuj /status za kilka sekund.",
   "opencode_start.success":

@@ -340,7 +340,7 @@ export const ja: I18nDictionary = {
     "⚠️ /opencode_start はローカルのOpenCodeサーバーでのみ使えます。",
   "opencode_start.starting": "🔄 OpenCodeサーバーを起動しています...",
   "opencode_start.start_error":
-    "🔴 OpenCodeサーバーを起動できませんでした\n\nエラー：{error}\n\nOpenCode CLIがインストールされ、PATHまたは標準のインストール先から利用できることを確認してください（OPENCODE_BIN_PATHでカスタムの実行ファイルを指定できます）：\nopencode --version\nnpm install -g @opencode-ai/cli",
+    "🔴 OpenCodeサーバーを起動できませんでした\n\nエラー：{error}\n\nOpenCode CLIがインストールされ、PATHまたは標準のインストール先から利用できることを確認してください（OPENCODE_BIN_PATHでカスタムの実行ファイルを指定できます）：\nopencode --version\n{installCommand}",
   "opencode_start.started_not_ready":
     "⚠️ OpenCodeサーバーは起動しましたが、応答がありません\n\nPID：{pid}\n\nサーバーがまだ起動中の可能性があります。数秒後に /status をお試しください。",
   "opencode_start.success":
