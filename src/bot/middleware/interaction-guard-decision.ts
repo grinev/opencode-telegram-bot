@@ -28,8 +28,13 @@ export type InteractionGuardDecisionDeps = Pick<
 const BUSY_ALLOWED_COMMANDS = ["/abort", "/detach", "/status", "/help", "/opencode_stop"] as const;
 const BUSY_ALLOWED_COMMAND_SET = new Set<string>(BUSY_ALLOWED_COMMANDS);
 
+// A registered /usage has the same guard permissions as /status, even in a restricted search.
+function commandForAllowance(command: string): string {
+  return command === "/usage" && isKnownCommand("usage") ? "/status" : command;
+}
+
 function isBusyAllowedCommand(command: string | undefined, localCommandRegistry?: LocalCommandRegistry): boolean {
-  return Boolean(command && (BUSY_ALLOWED_COMMAND_SET.has(command) || localCommandRegistry?.allowsWhenBusy(command)));
+  return Boolean(command && (BUSY_ALLOWED_COMMAND_SET.has(commandForAllowance(command)) || localCommandRegistry?.allowsWhenBusy(command)));
 }
 
 // Allowed while a task runs, but not over an interaction: the server would cancel it under the user.
@@ -108,7 +113,7 @@ export function resolveCompactionInput(
   if (isDashboardOpen(ctx) || data === DASHBOARD_CLOSE_CALLBACK || isSearchCancel(data)) return null;
   if (!deps.manualCompaction?.isActive(getCurrentSession()?.id)) return null;
   const { inputType, command } = classifyIncomingInput(ctx);
-  return inputType === "command" && command && BUSY_ALLOWED_COMMAND_SET.has(command)
+  return inputType === "command" && command && BUSY_ALLOWED_COMMAND_SET.has(commandForAllowance(command))
     ? "allow"
     : "block";
 }
@@ -278,7 +283,7 @@ export function resolveInteractionGuardDecision(
       return createAllowDecision(inputType, state, command);
     }
 
-    if (command && state.allowedCommands.includes(command)) {
+    if (command && state.allowedCommands.includes(commandForAllowance(command))) {
       return createAllowDecision(inputType, state, command);
     }
 

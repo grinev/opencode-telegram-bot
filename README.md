@@ -144,6 +144,7 @@ opencode-telegram config
 | Command           | Description                                             |
 | ----------------- | ------------------------------------------------------- |
 | `/status`         | Bot version, server health, current project, session, and model info |
+| `/usage`          | Show current OpenCode Go usage limits and reset times (V2 only) |
 | `/new`            | Create a new session                                    |
 | `/abort`          | Abort the current task                                  |
 | `/detach`         | Detach from the current session without stopping it     |

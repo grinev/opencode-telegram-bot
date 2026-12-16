@@ -153,6 +153,7 @@ No public inbound ports are required for normal usage.
 Current command set:
 
 - `/status` - bot version, server, project, and session status
+- `/usage` - V2 only: show fresh OpenCode Go usage and relative reset times for the 5-hour, weekly, and monthly limits in one message, with the Console workspace name when available; uses the server's default location without needing an attached project or session
 - `/new` - create a new session
 - `/abort` - stop the current task and, on OpenCode V2, pause an active session goal even between turns; the reply names the pause only when one happened or the pause itself failed, and never calls a failed pause a success. Background operations OpenCode keeps running stay followed, and the success reply then says how many keep running in place of "No more messages from this run will be sent": each background command and each subagent card still running counts once, a nested launch inside its card, the same number in compact and full mode
 - `/detach` - detach the bot from the current session without stopping it; messages waiting for its running task stay with it and reach it as if the bot had stayed attached (no buttons, withdrawn only by `/abort` there or `/opencode_stop`); a later command or prompt HTTP failure for that session is not posted to chat unless the bot has re-attached to it
@@ -176,7 +177,7 @@ Current command set:
 
 Project and session status, model, agent, variant, and context actions are available from the persistent bottom keyboard. The separate context button opens window usage and the latest assistant message's token breakdown and cost when a session is idle; its inline controls close the details or open a separate compaction confirmation.
 
-After confirming manual context compaction in Telegram, the bot remains responsive but refuses new prompts, media, commands and skills for that session without queueing them. `/detach`, `/abort`, `/status`, `/help` and `/opencode_stop` remain available. `/status` shows compaction, and `/abort` reports cancellation separately without claiming an unconfirmed result. `/detach` leaves compaction running and leaves its original progress message unchanged; returning before it ends shows fresh progress, and a successful result while detached uses the ordinary other-session notice and switch button regardless of the selected project. A V2 queue admission is not a successful result.
+After confirming manual context compaction in Telegram, the bot remains responsive but refuses new prompts, media, commands and skills for that session without queueing them. `/detach`, `/abort`, `/status`, `/usage` (V2), `/help` and `/opencode_stop` remain available. `/status` shows compaction, and `/abort` reports cancellation separately without claiming an unconfirmed result. `/detach` leaves compaction running and leaves its original progress message unchanged; returning before it ends shows fresh progress, and a successful result while detached uses the ordinary other-session notice and switch button regardless of the selected project. A V2 queue admission is not a successful result.
 
 On OpenCode V2, sessions, projects and worktrees whose folder the server reports as no longer existing are left out of `/recent`, `/sessions`, `/projects` and `/worktree`. A current project in such a folder stays selected and named in `/status` and the bottom keyboard; a prompt, `/new` or `/task` there answers that the folder is gone and points to `/projects` (or to `/worktree` for a worktree whose main repository still exists, where `/worktree` then lists that repository's worktrees) instead of reaching OpenCode. A scheduled task in such a folder fails each run with that reason and stays in the list.
 
@@ -189,7 +190,7 @@ Interaction routing rules:
 - Only one interactive flow can be active at a time (inline menu, permission, question, rename, commands, skills, messages)
 - Agent questions and permission requests are shown one after another: one arriving while another holds the slot waits, and waiting requests appear in the order they arrived; a new question from the session whose poll is on screen replaces it, one from another session (a parallel subagent) waits; `/abort`, `/detach` and `/opencode_stop` drop everything waiting
 - While an interaction is active, unrelated input is blocked with a contextual hint
-- Allowed utility commands during active interactions: `/help`, `/status`, `/abort`, `/detach`, `/opencode_stop`. An idle search can restrict other utility commands, but not `/abort`, which ends the search
+- Allowed utility commands during active interactions: `/help`, `/status`, `/usage` (V2, same availability as `/status`), `/abort`, `/detach`, `/opencode_stop`. An idle search can restrict other utility commands, but not `/abort`, which ends the search
 - In `/projects`, `/sessions`, `/commands`, `/skills` and the model picker, Cancel under a search prompt (including Search again) or the results closes only that search, even during a lookup or a running OpenCode turn. It does not go back to the list or interrupt OpenCode; `/abort` remains a separate action. The button below the query prompt is removed once results or a load-error notice appear
 - Unknown slash commands return an explicit fallback message
 - Interaction flows do not expire automatically and wait for explicit completion (`answer`, `cancel`, `/abort`, `/detach`, reset/cleanup)
@@ -277,6 +278,7 @@ Agent picker behavior:
 - [x] Startup either reaches Telegram polling or the process exits: transient Telegram failures are retried in-process; a bad token or other fatal startup error exits with code 1
 - [x] After a Telegram outage the bot answers again without restart; already shown full-mode tool messages recover their latest text or pending document-companion deletion, even after the turn ends; an undelivered assistant reply is not resent, ambiguous tool creations are not reconstructed, and skipped stale messages are reported once
 - [x] OpenCode V2 session goal (`/goal`): separate text input and confirmed start, persistent short objective with Pause/Continue/Delete below waiting messages, no replacement, and normal Queue/Steer/Off routing; the server continues the same session after idle, `/abort` and `/start` pause it, and goal kickoff and continuation stay hidden
+- [x] Fresh OpenCode Go usage limits and reset times on OpenCode V2 (`/usage`)
 
 ## Current Task List
 
