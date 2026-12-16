@@ -32,6 +32,7 @@ import {
   toV2PromptInput,
   type V1MessageWithParts,
 } from "./mappers.js";
+import { parseUsageLimits, type UsageLimits } from "./usage.js";
 
 export type Result<T> = { data: T; error: undefined } | { data: undefined; error: unknown };
 
@@ -91,6 +92,9 @@ export interface V2ClientExtension {
      */
     reload: () => Promise<Result<true>>;
   };
+  usage: {
+    limits: (params?: { directory?: string }) => Promise<Result<UsageLimits | null>>;
+  };
   file: {
     /**
      * Paths of the entries of a folder as the server's own filesystem lists it. No location
@@ -132,6 +136,7 @@ const SESSION_PAGE_SIZE = 100;
 const COMPLETION_POLL_INTERVAL_MS = 250;
 const COMPLETION_POLL_ATTEMPTS = 40;
 const SERVER_IDENTITY_TIMEOUT_MS = 2_000;
+const USAGE_TIMEOUT_MS = 20_000;
 
 function isNotFound(error: Error): boolean {
   // Declared answers are named after their tag (SessionNotFoundError, ...); an undeclared
@@ -554,6 +559,23 @@ export function createV2OpencodeClient(options: V2ClientOptions): OpencodeClient
         run(async () => {
           await client.location.reload();
           return true as const;
+        }),
+    },
+    usage: {
+      limits: ({ directory }: { directory?: string } = {}) =>
+        run(async () => {
+          const url = new URL(options.baseUrl);
+          url.pathname = `${url.pathname.replace(/\/+$/, "")}/api/experimental/usage/limits`;
+          url.search = "";
+          url.hash = "";
+          if (directory) url.searchParams.set("location[directory]", directory);
+
+          const response = await fetch(url, {
+            headers: { ...options.headers, "Cache-Control": "no-cache, no-store" },
+            signal: AbortSignal.timeout(USAGE_TIMEOUT_MS),
+          });
+          if (!response.ok) throw new Error(`OpenCode usage limits returned HTTP ${response.status}`);
+          return parseUsageLimits(await response.json());
         }),
     },
     file: {

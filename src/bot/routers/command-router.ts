@@ -25,6 +25,7 @@ import { mcpsCommand } from "../commands/mcp-catalog-command.js";
 import { startCommand } from "../commands/start-command.js";
 import { helpCommand } from "../commands/help-command.js";
 import { statusCommand } from "../commands/status-command.js";
+import { usageCommand } from "../commands/usage-command.js";
 import { BOT_COMMANDS } from "../commands/definitions.js";
 import { isKnownCommand } from "./command-utils.js";
 import { logger } from "../../utils/logger.js";
@@ -89,6 +90,9 @@ export function registerCommandRouter(bot: Bot<Context>, deps: CommandRouterDeps
   bot.command("start", (ctx) => startCommand(ctx, container));
   bot.command("help", helpCommand);
   bot.command("status", (ctx) => statusCommand(ctx, container));
+  if (isKnownCommand("usage")) {
+    bot.command("usage", usageCommand);
+  }
   bot.command("settings", (ctx) => settingsCommand(ctx, container));
   bot.command("opencode_start", (ctx) => opencodeStartCommand(ctx, container));
   bot.command("opencode_stop", (ctx) => opencodeStopCommand(ctx, container));
