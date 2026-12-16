@@ -15,6 +15,7 @@ import { logger } from "../../../src/utils/logger.js";
 import type { AppContainer } from "../../../src/app/bootstrap/app-container.js";
 import { createTestAppContainer } from "../../helpers/app-container.js";
 import { defined } from "../../helpers/defined.js";
+import { deferred } from "../../helpers/deferred.js";
 
 const mocked = vi.hoisted(() => ({
   resolvePendingAttachmentMock: vi.fn(),
@@ -30,6 +31,7 @@ const mocked = vi.hoisted(() => ({
   sessionStatusMock: vi.fn(),
   sessionPromptMock: vi.fn(),
   sessionPromptAsyncMock: vi.fn(),
+  v2InboxPromptMock: vi.fn(),
   sessionCreateMock: vi.fn(),
   suppressionRegisterMock: vi.fn(),
   safeBackgroundTaskMock: vi.fn(),
@@ -48,6 +50,7 @@ vi.mock("../../../src/opencode/client.js", () => ({
       create: mocked.sessionCreateMock,
     },
   },
+  opencodeV2Client: { session: { promptAsync: mocked.v2InboxPromptMock } },
 }));
 
 vi.mock("../../../src/app/services/session-service.js", () => ({
@@ -199,6 +202,7 @@ describe("bot/handlers/prompt", () => {
     mocked.sessionStatusMock.mockReset();
     mocked.sessionPromptMock.mockReset();
     mocked.sessionPromptAsyncMock.mockReset();
+    mocked.v2InboxPromptMock.mockReset();
     mocked.sessionCreateMock.mockReset();
     mocked.suppressionRegisterMock.mockReset();
     mocked.safeBackgroundTaskMock.mockReset();
@@ -274,7 +278,7 @@ describe("bot/handlers/prompt", () => {
       await processUserPrompt(ctx, "Review README", createDeps());
 
       expect(mocked.sessionCreateMock).not.toHaveBeenCalled();
-      expect(ctx.reply).not.toHaveBeenCalledWith(t("bot.creating_session"));
+      expect(ctx.reply).toHaveBeenCalledExactlyOnceWith("folder gone notice");
     });
 
     it("drops a pending /ls attachment as a failed send does", async () => {
@@ -356,9 +360,12 @@ describe("bot/handlers/prompt", () => {
         session: { id: "session-2", title: "", directory: "D:\\Projects\\Repo" },
       }),
     );
+    expect(ctx.reply).toHaveBeenCalledWith(t("bot.creating_session"), {
+      disable_notification: true,
+    });
     expect(ctx.reply).toHaveBeenCalledWith(
       t("bot.session_created", { title: t("pinned.default_session_title") }),
-      expect.anything(),
+      expect.not.objectContaining({ disable_notification: true }),
     );
   });
 
@@ -586,7 +593,9 @@ describe("bot/handlers/prompt", () => {
     );
 
     expect(handled).toBe(true);
-    expect(ctx.reply).toHaveBeenCalledWith(t("bot.photo_downloading"));
+    expect(ctx.reply).toHaveBeenCalledWith(t("bot.photo_downloading"), {
+      disable_notification: true,
+    });
     expect(downloadFile).toHaveBeenCalledWith(ctx.api, "rich-photo");
 
     const backgroundTask = getScheduledBackgroundTask();
@@ -750,6 +759,27 @@ describe("bot/handlers/prompt", () => {
     expect(admitted).toBeNull();
     expect(ctx.reply).toHaveBeenCalledWith(t("bot.photo_model_no_image"));
     expect(deps.getModelCapabilities).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([false, true])("reports an inbox delivery failure only if reattached (%s)", async (reattach) => {
+    const ctx = createContext();
+    const result = deferred<{ error: Error }>();
+    mocked.v2InboxPromptMock.mockReturnValueOnce(result.promise);
+    const admission = admitPromptToInbox(ctx, createIncomingPrompt("Next task"), createDeps(), "queue");
+    await vi.waitFor(() => expect(mocked.v2InboxPromptMock).toHaveBeenCalledOnce());
+
+    container.attachManager.clear("test_detach");
+    if (reattach) {
+      container.attachManager.attach("session-1", "D:\\Projects\\Repo");
+    }
+    result.resolve({ error: new Error("OpenCode refused the inbox prompt") });
+
+    await expect(admission).resolves.toBeNull();
+    if (reattach) {
+      expect(ctx.reply).toHaveBeenCalledExactlyOnceWith(t("bot.prompt_send_error"));
+    } else {
+      expect(ctx.reply).not.toHaveBeenCalled();
+    }
   });
 
   describe("pending /ls attachment", () => {

@@ -257,7 +257,7 @@ describe("bot/handlers/prompt-queue-dispatch", () => {
       expect(promptQueue.size()).toBe(1);
     });
 
-    it("sends the first prompt and echoes it as external user input", async () => {
+    it("sends the first prompt and silently echoes it as external user input", async () => {
       const ctx = makeContext();
       await tryEnqueuePrompt(ctx, "first");
       await tryEnqueuePrompt(ctx, "second");
@@ -270,7 +270,7 @@ describe("bot/handlers/prompt-queue-dispatch", () => {
       expect(echo.rawFallbackText).toContain("👤");
       expect(echo.rawFallbackText).toContain("> first");
       expect(echo.format).toBe("markdown_v2");
-      expect(echo.options).toEqual({ reply_markup: KEYBOARD });
+      expect(echo.options).toEqual({ reply_markup: KEYBOARD, disable_notification: true });
 
       expect(processUserPromptMock).toHaveBeenCalledTimes(1);
       expect(defined(processUserPromptMock.mock.calls[0]?.[1]).text).toBe("first");

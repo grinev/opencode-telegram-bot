@@ -231,7 +231,7 @@ export async function processUserPrompt(
       await ctx.reply(t("projects.folder_filtered"));
       return false;
     }
-    await ctx.reply(t("bot.creating_session"));
+    await ctx.reply(t("bot.creating_session"), { disable_notification: true });
 
     const { data: session, error } = await opencodeClient.session.create({
       directory: currentProject.worktree,
@@ -449,8 +449,12 @@ async function preparePromptRequest(
 ): Promise<PreparedPromptRequest | null> {
   const currentAgent = await resolveProjectAgent(getStoredAgent());
   const storedModel = (deps.getStoredModel ?? getStoredModel)();
-  const preparedInput = await prepareTelegramPhotos(ctx.api, input, deps, storedModel, (text) =>
-    ctx.reply(text),
+  const preparedInput = await prepareTelegramPhotos(
+    ctx.api,
+    input,
+    deps,
+    storedModel,
+    ctx.reply.bind(ctx),
   );
   if (!preparedInput) {
     return null;
@@ -627,14 +631,18 @@ export async function admitPromptToInbox(
       prepared.promptErrorLogContext,
     );
     if (!inboxId) {
-      await ctx.reply(t("bot.prompt_send_error"));
+      if (deps.attachManager.isAttachedSession(currentSession.id)) {
+        await ctx.reply(t("bot.prompt_send_error"));
+      }
       return null;
     }
 
     return { sessionId: currentSession.id, inboxId };
   } catch (err) {
     logger.error(`[Bot] Failed to send prompt to the inbox: session=${currentSession.id}`, err);
-    await ctx.reply(t("bot.prompt_send_error"));
+    if (deps.attachManager.isAttachedSession(currentSession.id)) {
+      await ctx.reply(t("bot.prompt_send_error"));
+    }
     return null;
   }
 }
@@ -710,7 +718,7 @@ export async function admitHandedOverPromptToInbox(
 }
 
 /** Replies in the chat while a prompt is prepared; null for a prompt that shows nothing. */
-type PromptPreparationReply = ((text: string) => Promise<unknown>) | null;
+type PromptPreparationReply = Context["reply"] | null;
 
 async function prepareTelegramPhotos(
   api: Context["api"],
@@ -745,6 +753,7 @@ async function prepareTelegramPhotos(
   const isAlbum = input.photos.every((photo) => photo.source === "album");
   await reply?.(
     isAlbum || input.photos.length > 1 ? t("bot.files_downloading") : t("bot.photo_downloading"),
+    { disable_notification: true },
   );
 
   const downloadFile = deps.downloadFile ?? downloadTelegramFile;

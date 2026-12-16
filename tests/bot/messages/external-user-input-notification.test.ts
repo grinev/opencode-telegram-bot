@@ -54,6 +54,7 @@ describe("bot/messages/external-user-input-notification", () => {
         chatId: 777,
         format: "markdown_v2",
         rawFallbackText: "👤 External user input\n\n> Review the parser",
+        options: { disable_notification: true },
       }),
     );
   });

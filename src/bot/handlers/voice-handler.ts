@@ -204,7 +204,7 @@ export async function handleVoiceMessage(ctx: Context, deps: VoiceMessageDeps): 
   }
 
   // Send "recognizing..." status message (will be edited later)
-  const statusMessage = await ctx.reply(t("stt.recognizing"));
+  const statusMessage = await ctx.reply(t("stt.recognizing"), { disable_notification: true });
 
   try {
     // Download the audio file from Telegram
@@ -285,9 +285,8 @@ export async function handleVoiceMessage(ctx: Context, deps: VoiceMessageDeps): 
         statusMessage.message_id,
         t("stt.error", { error: errorMessage }),
       );
-    } catch {
-      // If we can't edit the status message, try sending a new one
-      await ctx.reply(t("stt.error", { error: errorMessage })).catch(() => {});
+    } catch (editError) {
+      logger.warn("[Voice] Failed to edit status message with transcription error:", editError);
     }
   }
 }

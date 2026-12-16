@@ -250,7 +250,7 @@ async function ensureSessionForProject(
     return { session: currentSession, created: false };
   }
 
-  await ctx.reply(t("bot.creating_session"));
+  await ctx.reply(t("bot.creating_session"), { disable_notification: true });
 
   const { data: session, error } = await opencodeClient.session.create({
     directory: projectDirectory,

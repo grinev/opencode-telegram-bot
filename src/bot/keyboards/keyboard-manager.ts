@@ -327,7 +327,10 @@ export class KeyboardManager {
   /** Keep a rejected notice pending when it can safely be sent again. */
   private async tryConnectionNotice(api: Api, chatId: number, text: string): Promise<boolean> {
     try {
-      await api.sendMessage(chatId, text, { reply_markup: this.buildKeyboard() });
+      await api.sendMessage(chatId, text, {
+        reply_markup: this.buildKeyboard(),
+        disable_notification: true,
+      });
       return true;
     } catch (error) {
       logger.warn("[KeyboardManager] Failed to send connection notice:", error);
@@ -435,7 +438,10 @@ export class KeyboardManager {
     return this.enqueueKeyboardTask(chatId, async (api, targetChatId) => {
       const text = getText(getDashboardSelection().session);
       if (text) {
-        await api.sendMessage(targetChatId, text, { reply_markup: this.buildKeyboard() });
+        await api.sendMessage(targetChatId, text, {
+          reply_markup: this.buildKeyboard(),
+          disable_notification: true,
+        });
         onSent?.();
       }
     });

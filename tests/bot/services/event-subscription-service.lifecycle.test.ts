@@ -1427,6 +1427,7 @@ describe("bot/services/event-subscription-service lifecycle", () => {
         expect(api.sendMessage).toHaveBeenCalledTimes(1);
       });
       expect(String(defined(api.sendMessage.mock.calls[0]?.[1]))).toContain("typed in the terminal");
+      expect(api.sendMessage.mock.calls[0]?.[2]).toMatchObject({ disable_notification: true });
     });
 
     it("stays silent about input the bot itself sent", async () => {
@@ -1461,7 +1462,11 @@ describe("bot/services/event-subscription-service lifecycle", () => {
       emitExternalUserMessage(summaryAggregator, "See attached file");
       await vi.waitFor(
         () => {
-          expect(collectSentTexts(api).some((text) => text.includes("photo caption"))).toBe(true);
+          expect(api.sendMessage).toHaveBeenCalledWith(
+            expect.any(Number),
+            expect.stringContaining("photo caption"),
+            expect.objectContaining({ disable_notification: true }),
+          );
         },
         { timeout: STREAM_WAIT_TIMEOUT_MS },
       );
@@ -1488,12 +1493,17 @@ describe("bot/services/event-subscription-service lifecycle", () => {
       emitExternalUserMessage(summaryAggregator, "Next task");
       await vi.waitFor(
         () => {
-          expect(collectSentTexts(api).some((text) => text.includes("photo caption"))).toBe(true);
+          expect(api.sendMessage).toHaveBeenCalledWith(
+            expect.any(Number),
+            expect.stringContaining("photo caption"),
+            expect.objectContaining({ disable_notification: true }),
+          );
         },
         { timeout: STREAM_WAIT_TIMEOUT_MS },
       );
 
       expect(findFooterCalls(api)).toHaveLength(1);
+      expect(findFooterCalls(api)[0]?.[2]).not.toHaveProperty("disable_notification");
       expect(assistantRunState.hasRun("session-1")).toBe(true);
       expect(assistantRunState.isResponseCompleted("session-1")).toBe(false);
       expect(activeContainer.foregroundSessionState.isBusy()).toBe(true);

@@ -32,7 +32,9 @@ export function registerManualCompactionPresentation(
     openProgress: async (session) => {
       const destination = policy.getDestination(session.id);
       if (!destination || !policy.isForegroundSession(session.id)) return undefined;
-      const messageId = await delivery.sendText(destination, t("context.progress"));
+      const messageId = await delivery.sendText(destination, t("context.progress"), {
+        disable_notification: true,
+      });
       return {
         finish: (outcome) =>
           delivery.editText(destination, messageId, compactionResultText(outcome)),

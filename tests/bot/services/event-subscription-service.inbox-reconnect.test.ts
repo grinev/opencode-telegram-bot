@@ -32,9 +32,9 @@ vi.mock("../../../src/app/services/attach-service.js", async (importOriginal) =>
   restorePendingInteractionsAfterReconnect: mocked.restorePendingInteractionsAfterReconnect,
 }));
 
-function mirror(inboxId: string): void {
+function mirror(inboxId: string, displayText = inboxId): void {
   promptQueue.confirmReservation(promptQueue.reserve()!, {
-    displayText: inboxId,
+    displayText,
     inbox: { sessionId: "session-1", inboxId, delivery: "steer" },
   });
 }
@@ -53,6 +53,7 @@ function reconnect(info: ReconnectInfo): void {
 describe("bot/services/event-subscription-service inbox after reconnect", () => {
   let tempHome = "";
   let service: BotEventSubscriptionService | null = null;
+  const sendMessage = vi.fn();
 
   beforeEach(async () => {
     vi.stubEnv("TELEGRAM_BOT_TOKEN", "test-telegram-token");
@@ -77,7 +78,8 @@ describe("bot/services/event-subscription-service inbox after reconnect", () => 
     ]);
     sessionService.setCurrentSession({ id: "session-1", title: "Test", directory: "D:/repo" });
 
-    const api = { sendMessage: vi.fn().mockResolvedValue({ message_id: 100 }) };
+    sendMessage.mockReset().mockResolvedValue({ message_id: 100 });
+    const api = { sendMessage };
     service = createEventSubscriptionService(createTestAppContainer());
     service.clearRuntimeState("test_setup");
     service.setTelegramContext({ api } as unknown as Bot<Context>, 42);
@@ -101,7 +103,8 @@ describe("bot/services/event-subscription-service inbox after reconnect", () => 
   ])(
     "drops the buttons of messages OpenCode no longer holds after a reconnect to %s",
     async (_label, serverRestarted) => {
-      mirror("msg-picked");
+      const missedPrompt = "Picked up while disconnected";
+      mirror("msg-picked", missedPrompt);
       mirror("msg-waiting");
       mocked.inboxList.mockResolvedValue({ data: ["msg-waiting"], error: undefined });
 
@@ -109,6 +112,9 @@ describe("bot/services/event-subscription-service inbox after reconnect", () => 
 
       await vi.waitFor(() => expect(mirroredInboxIds()).toEqual(["msg-waiting"]));
       expect(mocked.inboxList).toHaveBeenCalledWith({ sessionID: "session-1" });
+      expect(sendMessage.mock.calls.map(([, text]) => text)).not.toContainEqual(
+        expect.stringContaining(missedPrompt),
+      );
     },
   );
 

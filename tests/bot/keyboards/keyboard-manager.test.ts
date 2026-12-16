@@ -69,6 +69,7 @@ describe("bot/keyboards/keyboard-manager connection notices", () => {
     await manager.sendOpenCodeConnectionUpdate(42, thirdStatus, false);
     expect(sendMessage).toHaveBeenCalledExactlyOnceWith(42, "🔌 Connection to OpenCode restored", {
       reply_markup: expect.anything(),
+      disable_notification: true,
     });
   });
 
@@ -94,6 +95,7 @@ describe("bot/keyboards/keyboard-manager connection notices", () => {
     expect(sendMessage).toHaveBeenCalledTimes(2);
     expect(sendMessage).toHaveBeenNthCalledWith(2, 42, "🔌 Connected to OpenCode", {
       reply_markup: expect.anything(),
+      disable_notification: true,
     });
   });
 
@@ -118,7 +120,7 @@ describe("bot/keyboards/keyboard-manager connection notices", () => {
     expect(sendMessage).toHaveBeenCalledExactlyOnceWith(
       42,
       "📋 Connected to session “Restored session”",
-      { reply_markup: expect.anything() },
+      { reply_markup: expect.anything(), disable_notification: true },
     );
   });
 
@@ -151,7 +153,7 @@ describe("bot/keyboards/keyboard-manager connection notices", () => {
     expect(sendMessage).toHaveBeenCalledExactlyOnceWith(
       42,
       "📋 Current session: “Restored session”",
-      { reply_markup: expect.anything() },
+      { reply_markup: expect.anything(), disable_notification: true },
     );
   });
 
@@ -181,6 +183,7 @@ describe("bot/keyboards/keyboard-manager connection notices", () => {
 
     expect(sendMessage).toHaveBeenCalledExactlyOnceWith(42, "📋 No session selected", {
       reply_markup: expect.anything(),
+      disable_notification: true,
     });
   });
 
@@ -208,8 +211,17 @@ describe("bot/keyboards/keyboard-manager connection notices", () => {
       expect(sendMessage).toHaveBeenCalledExactlyOnceWith(
         42,
         "✏️ Session renamed: “Updated title”",
-        { reply_markup: expect.anything() },
+        { reply_markup: expect.anything(), disable_notification: true },
       );
+
+      sendMessage.mockClear();
+      settingsMock.showConnectionNotices = true;
+      manager.scheduleDashboardTitleUpdate(42, { isConnectionNotice: true });
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(sendMessage).toHaveBeenCalledExactlyOnceWith(42, "✏️ Session renamed: “Updated title”", {
+        reply_markup: expect.anything(),
+        disable_notification: true,
+      });
     } finally {
       vi.useRealTimers();
     }
@@ -241,6 +253,7 @@ describe("bot/keyboards/keyboard-manager connection notices", () => {
     expect(sendMessage).toHaveBeenCalledTimes(2);
     expect(sendMessage).toHaveBeenNthCalledWith(2, 42, "🔌 Connected to OpenCode", {
       reply_markup: expect.anything(),
+      disable_notification: true,
     });
   });
 
@@ -278,9 +291,11 @@ describe("bot/keyboards/keyboard-manager connection notices", () => {
       expect(sendMessage).toHaveBeenCalledTimes(3);
       expect(sendMessage).toHaveBeenNthCalledWith(2, 42, "✏️ Session renamed: “Latest title”", {
         reply_markup: expect.anything(),
+        disable_notification: true,
       });
       expect(sendMessage).toHaveBeenNthCalledWith(3, 42, "📋 Current session: “Latest title”", {
         reply_markup: expect.anything(),
+        disable_notification: true,
       });
     } finally {
       vi.useRealTimers();

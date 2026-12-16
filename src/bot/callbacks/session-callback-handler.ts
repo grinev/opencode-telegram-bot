@@ -331,7 +331,9 @@ export async function selectSessionById(
   let loadingMessageId: number | null = null;
   if (ctx.chat) {
     try {
-      const loadingMessage = await ctx.api.sendMessage(ctx.chat.id, t("sessions.loading_context"));
+      const loadingMessage = await ctx.api.sendMessage(ctx.chat.id, t("sessions.loading_context"), {
+        disable_notification: true,
+      });
       loadingMessageId = loadingMessage.message_id;
     } catch (err) {
       logger.error("[Sessions] Failed to send loading message:", err);

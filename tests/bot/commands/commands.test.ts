@@ -409,6 +409,9 @@ describe("bot/commands/commands", () => {
       title: "",
       directory: "D:\\Projects\\Repo",
     });
+    expect(ctx.reply).toHaveBeenCalledWith(t("bot.creating_session"), {
+      disable_notification: true,
+    });
     expect(ctx.reply).toHaveBeenCalledWith(
       t("bot.session_created", { title: t("pinned.default_session_title") }),
       undefined,

@@ -125,7 +125,7 @@ export async function handleDocumentMessage(
     if (downloaded) {
       buffer = downloaded.buffer;
     } else {
-      await ctx.reply(t("bot.file_downloading"));
+      await ctx.reply(t("bot.file_downloading"), { disable_notification: true });
       if (await rejectQueuedMediaBeforePreparation(ctx, 0)) {
         return;
       }
@@ -160,7 +160,7 @@ export async function handleDocumentMessage(
         return;
       }
 
-      await ctx.reply(t("bot.file_downloading"));
+      await ctx.reply(t("bot.file_downloading"), { disable_notification: true });
       if (await rejectQueuedMediaBeforePreparation(ctx, doc.file_size)) {
         return;
       }
@@ -195,7 +195,7 @@ export async function handleDocumentMessage(
         return;
       }
 
-      await ctx.reply(t("bot.file_downloading"));
+      await ctx.reply(t("bot.file_downloading"), { disable_notification: true });
       if (await rejectQueuedMediaBeforePreparation(ctx, doc.file_size)) {
         return;
       }
@@ -249,7 +249,7 @@ export async function handleDocumentMessage(
           logger.warn(
             `[Document] Model doesn't support PDF input, delegating document to DOC_EXTRACTOR_URL`,
           );
-          await ctx.reply(t("bot.file_downloading"));
+          await ctx.reply(t("bot.file_downloading"), { disable_notification: true });
           if (await rejectQueuedMediaBeforePreparation(ctx, doc.file_size)) {
             return;
           }
@@ -282,7 +282,7 @@ export async function handleDocumentMessage(
         return;
       }
 
-      await ctx.reply(t("bot.file_downloading"));
+      await ctx.reply(t("bot.file_downloading"), { disable_notification: true });
       if (await rejectQueuedMediaBeforePreparation(ctx, doc.file_size)) {
         return;
       }

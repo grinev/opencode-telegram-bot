@@ -141,6 +141,7 @@ describe("bot/keyboards/main-reply-keyboard", () => {
       await vi.advanceTimersByTimeAsync(1000);
 
       expect(sendMessage).toHaveBeenCalledExactlyOnceWith(42, "✏️ Session renamed: “Latest”", {
+        disable_notification: true,
         reply_markup: expect.objectContaining({
           keyboard: expect.arrayContaining([[{ text: "📋 [repo] Latest" }]]),
         }),
@@ -149,6 +150,7 @@ describe("bot/keyboards/main-reply-keyboard", () => {
       await manager.sendKeyboardUpdate(42);
       expect(sendMessage).toHaveBeenNthCalledWith(2, 42, "📋 Current session: “Latest”", {
         reply_markup: expect.anything(),
+        disable_notification: true,
       });
       await vi.advanceTimersByTimeAsync(1000);
       expect(sendMessage).toHaveBeenCalledTimes(2);
@@ -169,13 +171,17 @@ describe("bot/keyboards/main-reply-keyboard", () => {
     await manager.sendStartupUpdate(42, { checkedAt: 1, connection }, () => false);
 
     expect(sendMessage).toHaveBeenCalledExactlyOnceWith(42, `🟢 Bot started\n${status}`, {
+      disable_notification: true,
       reply_markup: expect.objectContaining({
         keyboard: expect.arrayContaining([[{ text: "📋 [No project] No session" }]]),
       }),
     });
   });
 
-  it("folds restoration corrections and the restored session into a single startup notice", async () => {
+  it.each([
+    [true, "Connected to session “Latest title”"],
+    [false, "⚠️ Could not reconnect to session “Latest title”"],
+  ])("folds the session into a single silent startup notice (attached: %s)", async (attached, detail) => {
     const manager = new KeyboardManager();
     const sendMessage = vi.fn();
     const saved = { id: "session", directory: "/repo", title: "Old title" };
@@ -186,12 +192,13 @@ describe("bot/keyboards/main-reply-keyboard", () => {
 
     await manager.sendRestoredSelectionUpdate(42);
     await manager.sendRestoredSelectionUpdate(42, saved);
-    await manager.sendStartupUpdate(42, { checkedAt: 1, connection: { revision: 0, pid: 1 } }, () => true);
+    await manager.sendStartupUpdate(42, { checkedAt: 1, connection: { revision: 0, pid: 1 } }, () => attached);
 
     expect(sendMessage).toHaveBeenCalledExactlyOnceWith(
       42,
-      "🟢 Bot started\nConnected to session “Latest title”",
+      `🟢 Bot started\n${detail}`,
       {
+        disable_notification: true,
         reply_markup: expect.objectContaining({
           keyboard: expect.arrayContaining([[{ text: "📋 [repo] Latest title" }]]),
         }),
@@ -237,7 +244,7 @@ describe("bot/keyboards/main-reply-keyboard", () => {
     expect(sendMessage).toHaveBeenCalledExactlyOnceWith(
       42,
       "🟢 Bot started\nNo session selected",
-      { reply_markup: expect.anything() },
+      { reply_markup: expect.anything(), disable_notification: true },
     );
   });
 
@@ -277,7 +284,7 @@ describe("bot/keyboards/main-reply-keyboard", () => {
     expect(sendMessage).toHaveBeenCalledExactlyOnceWith(
       42,
       "📋 Connected to session “First session”",
-      expect.objectContaining({ reply_markup: expect.anything() }),
+      expect.objectContaining({ reply_markup: expect.anything(), disable_notification: true }),
     );
 
     const sending = deferred<void>();
