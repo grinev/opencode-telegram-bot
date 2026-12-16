@@ -533,6 +533,7 @@ export const de: I18nDictionary = {
   "dashboard.button.no_session": "Keine Sitzung",
   "dashboard.button.unnamed_session": "Neue Sitzung",
   "dashboard.card.no_project": "Kein Projekt ausgewählt. Verwende /projects.",
+  "dashboard.todo.title": "📝 AUFGABEN: {counts}",
   "dashboard.card.no_session": "Keine Sitzung ausgewählt. Verwende /sessions oder /new.",
   "dashboard.keyboard.restored": "Mit der Sitzung „{title}“ verbunden",
 
@@ -561,9 +562,9 @@ export const de: I18nDictionary = {
   "subagent.status.running": "laeuft",
   "subagent.status.completed": "abgeschlossen",
   "subagent.status.error": "Fehler",
-  "pinned.files.title": "Dateien ({count}):",
-  "pinned.files.item": "  {path}{diff}",
-  "pinned.files.more": "  ... und {count} mehr",
+  "pinned.files.title": "📄 Dateien: {count}{diff}",
+  "pinned.files.item": "{path}{diff}",
+  "pinned.files.more": "... und {count} mehr",
 
   "tool.todo.overflow": "*({count} weitere Aufgaben)*",
   "tool.file_header.write":

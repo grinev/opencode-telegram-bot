@@ -1,6 +1,11 @@
 import { t } from "../../i18n/index.js";
 import { getAgentDisplayName } from "../types/agent.js";
 import { DURATION_ICON, formatDuration } from "./duration-formatter.js";
+import {
+  formatTodoCounts,
+  hasOpenTodos,
+  type TodoCounts,
+} from "./todo-progress-formatter.js";
 
 /** One assistant message of a run, the unit OpenCode's speed formula sums. */
 export interface AssistantRunStep {
@@ -17,6 +22,7 @@ interface AssistantRunFooterParams {
   modelID: string;
   elapsedMs: number;
   steps?: readonly AssistantRunStep[];
+  todos?: TodoCounts;
   interrupted?: boolean;
 }
 
@@ -53,6 +59,7 @@ export function formatAssistantRunFooter({
   modelID,
   elapsedMs,
   steps,
+  todos,
   interrupted,
 }: AssistantRunFooterParams): string {
   const parts = [
@@ -63,6 +70,9 @@ export function formatAssistantRunFooter({
   const speed = steps ? assistantRunTokensPerSecond(steps) : undefined;
   if (speed !== undefined) {
     parts.push(`${SPEED_ICON} ${speed.toFixed(1)} tok/s`);
+  }
+  if (todos && hasOpenTodos(todos)) {
+    parts.push(formatTodoCounts(todos));
   }
   if (interrupted) {
     parts.push(`${INTERRUPTED_ICON} ${t("assistant.footer.interrupted")}`);

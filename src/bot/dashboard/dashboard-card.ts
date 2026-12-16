@@ -2,6 +2,7 @@ import { InlineKeyboard, type Api, type Context } from "grammy";
 import type { AppContainer } from "../../app/bootstrap/app-container.js";
 import { formatDashboardGoalLine } from "../../app/formatters/goal-text.js";
 import type { DashboardCardManager } from "../../app/managers/dashboard-card-manager.js";
+import { readSessionTodos } from "../../app/services/session-todo-service.js";
 import { getGitWorktreeDisplayContext } from "../../app/services/worktree-service.js";
 import { t } from "../../i18n/index.js";
 import { logger } from "../../utils/logger.js";
@@ -50,13 +51,16 @@ export async function handleDashboardOpen(ctx: Context, deps: DashboardDeps): Pr
     }
     if (!dashboardCardManager.isCurrent(generation)) return;
 
-    const [metrics, git] = await Promise.all([
+    const [metrics, git, todos] = await Promise.all([
       session ? sessionMetricsManager.snapshot(session) : null,
       project
         ? getGitWorktreeDisplayContext(project.worktree).catch((error: unknown) => {
             logger.debug(`[Dashboard] Could not load worktree for ${project.worktree}:`, error);
             return null;
           })
+        : null,
+      session
+        ? readSessionTodos({ id: session.id, directory: session.directory })
         : null,
     ]);
     if (!dashboardCardManager.isCurrent(generation)) return;
@@ -67,18 +71,20 @@ export async function handleDashboardOpen(ctx: Context, deps: DashboardDeps): Pr
     }
     const goal = deps.goalManager.snapshot();
     const currentSession = getDashboardSelection().session;
-    const text = renderDashboard({
+    const { text, entities } = renderDashboard({
       project,
       session: session && session.id === currentSession?.id ? currentSession : session,
       git,
       goal: session && goal.sessionId === session.id ? formatDashboardGoalLine(goal.goal) : null,
       metrics,
+      todos,
     });
     const message = await sendMessageWithMarkdownFallback({
       api: ctx.api,
       chatId,
       text,
       options: {
+        entities,
         reply_markup: new InlineKeyboard().text(t("inline.button.close"), DASHBOARD_CLOSE_CALLBACK),
         link_preview_options: { is_disabled: true },
       },
