@@ -25,7 +25,6 @@ interface BotCommandI18nDefinition {
  */
 const COMMAND_DEFINITIONS: BotCommandI18nDefinition[] = [
   { command: "status", descriptionKey: "cmd.description.status" },
-  { command: "usage", descriptionKey: "cmd.description.usage", serverVersion: "v2" },
   { command: "new", descriptionKey: "cmd.description.new" },
   { command: "abort", descriptionKey: "cmd.description.stop" },
   { command: "detach", descriptionKey: "cmd.description.detach" },
@@ -43,6 +42,7 @@ const COMMAND_DEFINITIONS: BotCommandI18nDefinition[] = [
   { command: "mcps", descriptionKey: "cmd.description.mcps" },
   { command: "opencode_start", descriptionKey: "cmd.description.opencode_start" },
   { command: "opencode_stop", descriptionKey: "cmd.description.opencode_stop" },
+  { command: "usage", descriptionKey: "cmd.description.usage", serverVersion: "v2" },
   { command: "reload", descriptionKey: "cmd.description.reload", serverVersion: "v2" },
   { command: "goal", descriptionKey: "cmd.description.goal", serverVersion: "v2" },
   { command: "open", descriptionKey: "cmd.description.open" },

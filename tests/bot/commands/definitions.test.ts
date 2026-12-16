@@ -12,12 +12,13 @@ describe("bot/commands/definitions", () => {
     vi.resetModules();
   });
 
-  it("lists /reload right after /opencode_stop on V2", async () => {
+  it("lists /usage and /reload right after /opencode_stop on V2", async () => {
     const { BOT_COMMANDS, BUILT_IN_COMMAND_NAMES, getLocalizedBotCommands } =
       await loadDefinitions("v2");
 
     const commands = BOT_COMMANDS.map(({ command }) => command);
-    expect(commands[commands.indexOf("opencode_stop") + 1]).toBe("reload");
+    const stopIndex = commands.indexOf("opencode_stop");
+    expect(commands.slice(stopIndex, stopIndex + 3)).toEqual(["opencode_stop", "usage", "reload"]);
     expect(getLocalizedBotCommands().map(({ command }) => command)).toEqual(commands);
     expect(BUILT_IN_COMMAND_NAMES).toContain("reload");
     expect(commands).toContain("goal");
