@@ -70,6 +70,9 @@
     "ws": "^8.21.1"
   },
   "overrides": {
+    "@opencode-ai/sdk": {
+      "cross-spawn": "7.1.1"
+    },
     "google-gax": {
       "rimraf": "^6.1.4"
     },
