@@ -27,6 +27,7 @@ async function sendExternalUserInputNotification(
     text: notification.text,
     rawFallbackText: notification.rawFallbackText,
     format: "markdown_v2",
+    options: { disable_notification: true },
   });
 }
 

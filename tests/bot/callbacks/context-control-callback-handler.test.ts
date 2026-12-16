@@ -17,6 +17,12 @@ vi.mock("../../../src/opencode/client.js", () => ({
 
 import { handleCompactConfirm, handleCompactDetails } from "../../../src/bot/callbacks/context-control-callback-handler.js";
 import { handleInlineMenuCancel } from "../../../src/bot/callbacks/inline-menu-cancel-callback-handler.js";
+import { registerManualCompactionPresentation } from "../../../src/bot/events/handlers/manual-compaction-handler.js";
+import {
+  TelegramEventDelivery,
+  type TelegramDestination,
+} from "../../../src/bot/events/telegram-event-delivery.js";
+import { deferred } from "../../helpers/deferred.js";
 
 function publishCompaction() {
   mocked.messages.mockResolvedValue({ data: [
@@ -73,10 +79,54 @@ describe("context compaction flow", () => {
     await vi.waitFor(() => expect(mocked.summarize).toHaveBeenCalledOnce());
     expect(deps.interactionManager.getSnapshot()).toBeNull();
     expect(confirm.deleteMessage).toHaveBeenCalledOnce();
-    expect(confirm.reply).toHaveBeenCalledWith(t("context.progress"));
+    expect(confirm.reply).toHaveBeenCalledExactlyOnceWith(t("context.progress"), {
+      disable_notification: true,
+    });
     await vi.waitFor(() =>
       expect(confirm.api.editMessageText).toHaveBeenCalledWith(100, 8, t("context.success")),
     );
+  });
+
+  it("silently sends fresh progress on reattachment and edits only that message", async () => {
+    const deps = createTestAppContainer();
+    const completion = deferred<{ data: boolean }>();
+    mocked.summarize.mockReturnValue(completion.promise);
+    const sendMessage = vi.fn().mockResolvedValue({ message_id: 9 });
+    const editMessageText = vi.fn().mockResolvedValue(undefined);
+    const destination = {
+      chatId: 100,
+      api: { sendMessage, editMessageText } as unknown as TelegramDestination["api"],
+    };
+    registerManualCompactionPresentation(
+      deps.manualCompaction,
+      deps.interactionManager,
+      {
+        getDestination: () => destination,
+        isForegroundSession: (id) => mocked.session()?.id === id,
+      },
+      new TelegramEventDelivery(),
+    );
+    deps.interactionManager.start({
+      kind: "inline",
+      expectedInput: "callback",
+      metadata: { menuKind: "context", messageId: 7, stage: "confirm" },
+    });
+    const confirm = callback("compact:confirm");
+    await handleCompactConfirm(confirm, deps);
+    await vi.waitFor(() => expect(mocked.summarize).toHaveBeenCalledOnce());
+
+    deps.manualCompaction.detach("session");
+    deps.manualCompaction.select("session");
+    publishCompaction();
+    completion.resolve({ data: true });
+
+    await vi.waitFor(() =>
+      expect(editMessageText).toHaveBeenCalledExactlyOnceWith(100, 9, t("context.success")),
+    );
+    expect(sendMessage).toHaveBeenCalledExactlyOnceWith(100, t("context.progress"), {
+      disable_notification: true,
+    });
+    expect(confirm.api.editMessageText).not.toHaveBeenCalled();
   });
 
   it("does not wait for the compaction to finish", async () => {

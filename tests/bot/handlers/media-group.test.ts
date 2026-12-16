@@ -213,7 +213,9 @@ describe("bot/handlers/media-group", () => {
     await handler.flushAll();
 
     expect(flushPendingPromptMock).toHaveBeenCalledWith(777);
-    expect(first.replyMock).toHaveBeenCalledWith(t("bot.files_downloading"));
+    expect(first.replyMock).toHaveBeenCalledWith(t("bot.files_downloading"), {
+      disable_notification: true,
+    });
     expect(processPromptMock).toHaveBeenCalledTimes(1);
     expect(processPromptMock).toHaveBeenCalledWith(first.ctx, "What is on these images?", deps, [
       expect.objectContaining({
@@ -690,7 +692,9 @@ describe("bot/handlers/media-group", () => {
     await addToHandler(handler, archive.ctx);
     await handler.flushAll();
 
-    expect(image.replyMock).toHaveBeenCalledWith(t("bot.files_downloading"));
+    expect(image.replyMock).toHaveBeenCalledWith(t("bot.files_downloading"), {
+      disable_notification: true,
+    });
     expect(downloadMock).toHaveBeenCalledWith(archive.ctx.api, "archive-file");
     expect(saveFileMock).toHaveBeenCalledWith(Buffer.from("content:archive-file"), "archive.zip");
     expect(processPromptMock).toHaveBeenCalledWith(

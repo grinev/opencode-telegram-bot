@@ -161,7 +161,9 @@ describe("bot/handlers/voice-handler", () => {
 
     await handleVoiceMessage(ctx, deps);
 
-    expect(replyMock).toHaveBeenCalledWith(t("stt.recognizing"));
+    expect(replyMock).toHaveBeenCalledExactlyOnceWith(t("stt.recognizing"), {
+      disable_notification: true,
+    });
     expect(editMessageTextMock).toHaveBeenCalledWith(
       777,
       101,
@@ -216,7 +218,9 @@ describe("bot/handlers/voice-handler", () => {
     await handleVoiceMessage(ctx, deps);
 
     expect(mocked.flushPendingPromptMock).toHaveBeenCalledWith(777);
-    expect(replyMock).toHaveBeenCalledWith(t("stt.recognizing"));
+    expect(replyMock).toHaveBeenCalledExactlyOnceWith(t("stt.recognizing"), {
+      disable_notification: true,
+    });
     expect(processPromptMock).toHaveBeenCalledWith(ctx, "run tests", deps, [], {
       responseMode: "text_only",
     });
@@ -246,6 +250,28 @@ describe("bot/handlers/voice-handler", () => {
     await handleVoiceMessage(ctx, deps);
 
     expect(editMessageTextMock).toHaveBeenCalledWith(777, 101, t("stt.empty_result"));
+    expect(processPromptMock).not.toHaveBeenCalled();
+  });
+
+  it.each([false, true])("only edits the placeholder on transcription failure (edit fails: %s)", async (editFails) => {
+    const { handleVoiceMessage } = await loadVoiceModule();
+    const { ctx, replyMock, editMessageTextMock } = createVoiceContext();
+    const { deps, transcribeMock, processPromptMock } = createVoiceDeps();
+    transcribeMock.mockRejectedValueOnce(new Error("transcription failed"));
+    if (editFails) {
+      editMessageTextMock.mockRejectedValueOnce(new Error("edit failed"));
+    }
+
+    await handleVoiceMessage(ctx, deps);
+
+    expect(editMessageTextMock).toHaveBeenCalledExactlyOnceWith(
+      777,
+      101,
+      t("stt.error", { error: "transcription failed" }),
+    );
+    expect(replyMock).toHaveBeenCalledExactlyOnceWith(t("stt.recognizing"), {
+      disable_notification: true,
+    });
     expect(processPromptMock).not.toHaveBeenCalled();
   });
 

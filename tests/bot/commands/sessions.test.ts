@@ -865,12 +865,13 @@ describe("bot/commands/sessions", () => {
         ensureEventSubscription: mocked.ensureEventSubscriptionMock,
       }),
     );
+    expect(ctx.api.sendMessage).toHaveBeenNthCalledWith(1, 111, t("sessions.loading_context"), {
+      disable_notification: true,
+    });
     expect((ctx.api.sendMessage as ReturnType<typeof vi.fn>).mock.calls[1]).toEqual([
       111,
       t("sessions.selected", { title: "Session 1" }),
-      expect.objectContaining({
-        reply_markup: { inline_keyboard: [] },
-      }),
+      { reply_markup: { inline_keyboard: [] } },
     ]);
     expect(safeBackgroundTaskMock).toHaveBeenCalledWith(
       expect.objectContaining({ taskName: "sessions.releasePickOutbound" }),
@@ -954,7 +955,9 @@ describe("bot/commands/sessions", () => {
     const replyCall = sendCalls.find((call) => String(call[1]).includes("finished reply"));
     const quoteCall = sendCalls.find((call) => String(call[1]).includes("older prompt"));
     expect(replyCall?.[2]).toMatchObject({ link_preview_options: { is_disabled: false } });
+    expect(replyCall?.[2]).not.toHaveProperty("disable_notification");
     expect(quoteCall?.[2]).not.toHaveProperty("link_preview_options");
+    expect(quoteCall?.[2]).not.toHaveProperty("disable_notification");
   });
 
   it("does not wait for the deferred outbound drain when picking a session", async () => {

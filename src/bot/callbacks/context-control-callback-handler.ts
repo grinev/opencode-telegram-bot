@@ -102,7 +102,7 @@ export async function handleCompactConfirm(
     const chatId = ctx.chat!.id;
     const api = ctx.api;
     const progress = deps.manualCompaction.showProgress(attempt, async () => {
-      const message = await ctx.reply(t("context.progress"));
+      const message = await ctx.reply(t("context.progress"), { disable_notification: true });
       return {
         finish: (outcome) => api.editMessageText(chatId, message.message_id, compactionResultText(outcome)),
       };

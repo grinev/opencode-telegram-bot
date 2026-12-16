@@ -311,7 +311,7 @@ export class MediaGroupAttachmentHandler {
       if (await rejectQueuedMediaBeforePreparation(replyCtx, mediaBytes)) {
         return;
       }
-      await replyCtx.reply(t("bot.files_downloading"));
+      await replyCtx.reply(t("bot.files_downloading"), { disable_notification: true });
 
       const { promptText, fileParts } = await this.preparePrompt(validationResult.items, items);
       if (this.isRefused(key)) return;

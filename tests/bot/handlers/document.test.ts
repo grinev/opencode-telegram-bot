@@ -211,7 +211,7 @@ describe("bot/handlers/document", () => {
       await handleDocumentMessage(ctx, deps);
 
       expect(flushPendingPromptMock).toHaveBeenCalledWith(777);
-      expect(replyMock).toHaveBeenCalledWith(t("bot.file_downloading"));
+      expect(replyMock).toHaveBeenCalledWith(t("bot.file_downloading"), { disable_notification: true });
       expect(downloadMock).toHaveBeenCalled();
       expect(processPromptMock).toHaveBeenCalledWith(
         ctx,
@@ -266,7 +266,7 @@ describe("bot/handlers/document", () => {
 
       await handleDocumentMessage(ctx, deps);
 
-      expect(replyMock).toHaveBeenCalledWith(t("bot.file_downloading"));
+      expect(replyMock).toHaveBeenCalledWith(t("bot.file_downloading"), { disable_notification: true });
       expect(processPromptMock).toHaveBeenCalled();
     });
 
@@ -284,7 +284,7 @@ describe("bot/handlers/document", () => {
 
       await handleDocumentMessage(ctx, deps);
 
-      expect(replyMock).toHaveBeenCalledWith(t("bot.file_downloading"));
+      expect(replyMock).toHaveBeenCalledWith(t("bot.file_downloading"), { disable_notification: true });
       expect(processPromptMock).toHaveBeenCalled();
     });
 
@@ -302,7 +302,7 @@ describe("bot/handlers/document", () => {
 
       await handleDocumentMessage(ctx, deps);
 
-      expect(replyMock).toHaveBeenCalledWith(t("bot.file_downloading"));
+      expect(replyMock).toHaveBeenCalledWith(t("bot.file_downloading"), { disable_notification: true });
       expect(processPromptMock).toHaveBeenCalled();
     });
   });
@@ -322,7 +322,7 @@ describe("bot/handlers/document", () => {
 
       await handleDocumentMessage(ctx, deps);
 
-      expect(replyMock).toHaveBeenCalledWith(t("bot.file_downloading"));
+      expect(replyMock).toHaveBeenCalledWith(t("bot.file_downloading"), { disable_notification: true });
       expect(downloadMock).toHaveBeenCalled();
       expect(processPromptMock).toHaveBeenCalledWith(
         ctx,
@@ -352,7 +352,7 @@ describe("bot/handlers/document", () => {
 
       await handleDocumentMessage(ctx, deps);
 
-      expect(replyMock).toHaveBeenCalledWith(t("bot.file_downloading"));
+      expect(replyMock).toHaveBeenCalledWith(t("bot.file_downloading"), { disable_notification: true });
       expect(downloadMock).toHaveBeenCalled();
       expect(saveFileMock).toHaveBeenCalledWith(Buffer.from("file content here"), "document.pdf");
       expect(processPromptMock).toHaveBeenCalledWith(
@@ -410,7 +410,7 @@ describe("bot/handlers/document", () => {
 
       await handleDocumentMessage(ctx, deps);
 
-      expect(replyMock).toHaveBeenCalledWith(t("bot.file_downloading"));
+      expect(replyMock).toHaveBeenCalledWith(t("bot.file_downloading"), { disable_notification: true });
       expect(downloadMock).toHaveBeenCalled();
       expect(processPromptMock).toHaveBeenCalledWith(
         ctx,
@@ -520,7 +520,7 @@ describe("bot/handlers/document", () => {
 
       await handleDocumentMessage(ctx, deps);
 
-      expect(replyMock).toHaveBeenCalledWith(t("bot.file_downloading"));
+      expect(replyMock).toHaveBeenCalledWith(t("bot.file_downloading"), { disable_notification: true });
       expect(saveFileMock).toHaveBeenCalledWith(Buffer.from("file content here"), "firmware.bin");
       expect(processPromptMock).toHaveBeenCalledWith(
         ctx,
@@ -586,7 +586,7 @@ describe("bot/handlers/document", () => {
 
       await handleDocumentMessage(ctx, deps);
 
-      expect(replyMock).toHaveBeenCalledWith(t("bot.file_downloading"));
+      expect(replyMock).toHaveBeenCalledWith(t("bot.file_downloading"), { disable_notification: true });
       expect(downloadMock).toHaveBeenCalled();
       expect(extractDoc).toHaveBeenCalledWith(
         expect.any(Buffer),
@@ -724,7 +724,7 @@ describe("bot/handlers/document", () => {
 
       await handleDocumentMessage(ctx, deps);
 
-      expect(replyMock).toHaveBeenCalledWith(t("bot.file_downloading"));
+      expect(replyMock).toHaveBeenCalledWith(t("bot.file_downloading"), { disable_notification: true });
       expect(saveFileMock).toHaveBeenCalledWith(Buffer.from("file content here"), "document.pdf");
       expect(processPromptMock).toHaveBeenCalledWith(
         ctx,
@@ -755,7 +755,7 @@ describe("bot/handlers/document", () => {
 
       await handleDocumentMessage(ctx, deps);
 
-      expect(replyMock).toHaveBeenCalledWith(t("bot.file_downloading"));
+      expect(replyMock).toHaveBeenCalledWith(t("bot.file_downloading"), { disable_notification: true });
       expect(downloadMock).toHaveBeenCalledWith(ctx.api, "zip-file-id");
       expect(saveFileMock).toHaveBeenCalledWith(Buffer.from("file content here"), "archive.zip");
       expect(processPromptMock).toHaveBeenCalledWith(

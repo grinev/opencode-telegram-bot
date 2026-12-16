@@ -106,7 +106,7 @@ async function pickUpInboxPrompt(
       text: notification.text,
       rawFallbackText: notification.rawFallbackText,
       format: "markdown_v2",
-      options: keyboard ? { reply_markup: keyboard } : {},
+      options: { disable_notification: true, ...(keyboard ? { reply_markup: keyboard } : {}) },
     });
   } catch (err) {
     logger.error("[PromptQueue] Failed to echo picked up inbox prompt:", err);
