@@ -45,6 +45,7 @@ export const id: I18nDictionary = {
   "cmd.description.skills": "Katalog skill",
   "cmd.description.mcps": "Server MCP",
   "cmd.description.opencode_start": "Mulai server OpenCode",
+  "cmd.description.opencode_update": "Perbarui OpenCode CLI",
   "cmd.description.opencode_stop": "Hentikan server OpenCode",
   "cmd.description.reload": "Muat ulang konfigurasi OpenCode",
   "cmd.description.ls": "Daftar isi direktori",
@@ -339,6 +340,12 @@ export const id: I18nDictionary = {
   "opencode_stop.still_running": "Server masih merespons meski sudah diminta berhenti.",
   "opencode_stop.success": "✅ Server OpenCode berhasil dihentikan",
   "opencode_stop.error": "🔴 Gagal menghentikan server.\n\nPeriksa log aplikasi untuk detailnya.",
+  "opencode_update.updating": "🔄 Memperbarui OpenCode...",
+  "opencode_update.remote_configured":
+    "⚠️ /opencode_update hanya berfungsi dengan Server OpenCode lokal.",
+  "opencode_update.success":
+    "✅ OpenCode diperbarui\n\nVersi: {version}\n\nMulai ulang server untuk memakai versi baru: /opencode_stop, lalu /opencode_start.",
+  "opencode_update.failed_with_error": "🔴 Gagal memperbarui OpenCode\n\nKesalahan: {error}",
   "usage.title": "OpenCode Go",
   "usage.workspace": "Ruang kerja: {name}",
   "usage.window.rolling": "5 jam",

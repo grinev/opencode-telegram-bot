@@ -38,6 +38,7 @@ export const de: I18nDictionary = {
   "cmd.description.skills": "Skill-Katalog",
   "cmd.description.mcps": "MCP servers",
   "cmd.description.opencode_start": "OpenCode-Server starten",
+  "cmd.description.opencode_update": "OpenCode CLI aktualisieren",
   "cmd.description.opencode_stop": "OpenCode-Server stoppen",
   "cmd.description.reload": "OpenCode-Konfiguration neu laden",
   "cmd.description.ls": "Verzeichnisinhalt auflisten",
@@ -357,6 +358,12 @@ export const de: I18nDictionary = {
   "opencode_stop.success": "✅ OpenCode-Server erfolgreich gestoppt",
   "opencode_stop.error":
     "🔴 Beim Stoppen des Servers ist ein Fehler aufgetreten.\n\nSiehe Anwendungslogs für Details.",
+  "opencode_update.updating": "🔄 OpenCode wird aktualisiert...",
+  "opencode_update.remote_configured":
+    "⚠️ /opencode_update funktioniert nur mit einem lokalen OpenCode-Server.",
+  "opencode_update.success":
+    "✅ OpenCode aktualisiert\n\nVersion: {version}\n\nStarte den Server neu, um die neue Version zu nutzen: /opencode_stop, dann /opencode_start.",
+  "opencode_update.failed_with_error": "🔴 OpenCode konnte nicht aktualisiert werden\n\nFehler: {error}",
   "usage.title": "OpenCode Go",
   "usage.workspace": "Arbeitsbereich: {name}",
   "usage.window.rolling": "5 Stunden",

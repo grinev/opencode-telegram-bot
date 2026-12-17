@@ -26,6 +26,7 @@ export const en = {
   "cmd.description.skills": "Skills catalog",
   "cmd.description.mcps": "MCP servers",
   "cmd.description.opencode_start": "Start OpenCode server",
+  "cmd.description.opencode_update": "Update OpenCode CLI",
   "cmd.description.opencode_stop": "Stop OpenCode server",
   "cmd.description.reload": "Reload OpenCode configuration",
   "cmd.description.goal": "Set a session goal that continues on its own",
@@ -344,6 +345,12 @@ export const en = {
   "opencode_stop.success": "✅ OpenCode Server stopped successfully",
   "opencode_stop.error":
     "🔴 An error occurred while stopping server.\n\nCheck application logs for details.",
+  "opencode_update.updating": "🔄 Updating OpenCode...",
+  "opencode_update.remote_configured":
+    "⚠️ /opencode_update works only with a local OpenCode Server.",
+  "opencode_update.success":
+    "✅ OpenCode updated\n\nVersion: {version}\n\nRestart the server to use the new version: /opencode_stop, then /opencode_start.",
+  "opencode_update.failed_with_error": "🔴 Failed to update OpenCode\n\nError: {error}",
   "usage.title": "OpenCode Go",
   "usage.workspace": "Workspace: {name}",
   "usage.window.rolling": "5 hours",

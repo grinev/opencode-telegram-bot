@@ -45,6 +45,7 @@ export const ar: I18nDictionary = {
   "cmd.description.skills": "قائمة المهارات",
   "cmd.description.mcps": "خوادم MCP",
   "cmd.description.opencode_start": "تشغيل خادم OpenCode",
+  "cmd.description.opencode_update": "تحديث OpenCode CLI",
   "cmd.description.opencode_stop": "إيقاف خادم OpenCode",
   "cmd.description.reload": "إعادة تحميل إعدادات OpenCode",
   "cmd.description.ls": "استعراض ملفات المجلد",
@@ -331,6 +332,12 @@ export const ar: I18nDictionary = {
   "opencode_stop.still_running": "لا يزال الخادم يستجيب بعد طلب الإيقاف.",
   "opencode_stop.success": "✅ تم إيقاف خادم OpenCode بنجاح",
   "opencode_stop.error": "🔴 حدث خطأ أثناء إيقاف الخادم.\n\nراجع سجلات التطبيق للتفاصيل.",
+  "opencode_update.updating": "🔄 جارٍ تحديث OpenCode...",
+  "opencode_update.remote_configured":
+    "⚠️ يعمل /opencode_update فقط مع خادم OpenCode محلي.",
+  "opencode_update.success":
+    "✅ تم تحديث OpenCode\n\nالإصدار: {version}\n\nأعد تشغيل الخادم لاستخدام الإصدار الجديد: /opencode_stop ثم /opencode_start.",
+  "opencode_update.failed_with_error": "🔴 فشل تحديث OpenCode\n\nالخطأ: {error}",
   "usage.title": "OpenCode Go",
   "usage.workspace": "مساحة العمل: {name}",
   "usage.window.rolling": "5 ساعات",

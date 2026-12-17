@@ -45,6 +45,7 @@ export const ko: I18nDictionary = {
   "cmd.description.skills": "스킬 카탈로그",
   "cmd.description.mcps": "MCP 서버",
   "cmd.description.opencode_start": "OpenCode 서버 시작",
+  "cmd.description.opencode_update": "OpenCode CLI 업데이트",
   "cmd.description.opencode_stop": "OpenCode 서버 중지",
   "cmd.description.reload": "OpenCode 설정 다시 불러오기",
   "cmd.description.ls": "디렉터리 내용 보기",
@@ -347,6 +348,12 @@ export const ko: I18nDictionary = {
   "opencode_stop.success": "✅ OpenCode 서버가 성공적으로 중지되었습니다",
   "opencode_stop.error":
     "🔴 서버 중지 중 오류가 발생했습니다.\n\n자세한 내용은 애플리케이션 로그를 확인해 주세요.",
+  "opencode_update.updating": "🔄 OpenCode 업데이트 중...",
+  "opencode_update.remote_configured":
+    "⚠️ /opencode_update는 로컬 OpenCode 서버에서만 동작합니다.",
+  "opencode_update.success":
+    "✅ OpenCode가 업데이트되었습니다\n\n버전: {version}\n\n새 버전을 사용하려면 서버를 다시 시작하세요: /opencode_stop 후 /opencode_start.",
+  "opencode_update.failed_with_error": "🔴 OpenCode 업데이트 실패\n\n오류: {error}",
   "usage.title": "OpenCode Go",
   "usage.workspace": "워크스페이스: {name}",
   "usage.window.rolling": "5시간",

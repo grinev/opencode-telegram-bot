@@ -38,6 +38,7 @@ export const tr: I18nDictionary = {
   "cmd.description.skills": "Yetenek kataloğu",
   "cmd.description.mcps": "MCP sunucuları",
   "cmd.description.opencode_start": "OpenCode sunucusunu başlat",
+  "cmd.description.opencode_update": "OpenCode CLI'yi güncelle",
   "cmd.description.opencode_stop": "OpenCode sunucusunu durdur",
   "cmd.description.reload": "OpenCode yapılandırmasını yeniden yükle",
   "cmd.description.ls": "Dizin içeriğini listele",
@@ -338,6 +339,12 @@ export const tr: I18nDictionary = {
   "opencode_stop.success": "✅ OpenCode Sunucusu başarıyla durduruldu",
   "opencode_stop.error":
     "🔴 Sunucu durdurulurken bir hata oluştu.\n\nAyrıntılar için uygulama günlüklerini kontrol edin.",
+  "opencode_update.updating": "🔄 OpenCode güncelleniyor...",
+  "opencode_update.remote_configured":
+    "⚠️ /opencode_update yalnızca yerel bir OpenCode Sunucusu ile çalışır.",
+  "opencode_update.success":
+    "✅ OpenCode güncellendi\n\nSürüm: {version}\n\nYeni sürümü kullanmak için sunucuyu yeniden başlatın: /opencode_stop, ardından /opencode_start.",
+  "opencode_update.failed_with_error": "🔴 OpenCode güncellenemedi\n\nHata: {error}",
   "usage.title": "OpenCode Go",
   "usage.workspace": "Çalışma alanı: {name}",
   "usage.window.rolling": "5 saat",
