@@ -35,6 +35,7 @@ export const ja: I18nDictionary = {
   "cmd.description.skills": "スキル一覧",
   "cmd.description.mcps": "MCPサーバー",
   "cmd.description.opencode_start": "OpenCodeサーバーを起動",
+  "cmd.description.opencode_update": "OpenCode CLIを更新",
   "cmd.description.opencode_stop": "OpenCodeサーバーを停止",
   "cmd.description.reload": "OpenCodeの設定を再読み込み",
   "cmd.description.goal": "自動で続行するセッションのゴールを設定",
@@ -361,6 +362,12 @@ export const ja: I18nDictionary = {
   "opencode_stop.success": "✅ OpenCodeサーバーを停止しました",
   "opencode_stop.error":
     "🔴 サーバーの停止中にエラーが発生しました。\n\n詳細はアプリケーションのログを確認してください。",
+  "opencode_update.updating": "🔄 OpenCodeを更新しています...",
+  "opencode_update.remote_configured":
+    "⚠️ /opencode_update はローカルのOpenCodeサーバーでのみ使えます。",
+  "opencode_update.success":
+    "✅ OpenCodeを更新しました\n\nバージョン: {version}\n\n新しいバージョンを使うにはサーバーを再起動してください: /opencode_stop、次に /opencode_start。",
+  "opencode_update.failed_with_error": "🔴 OpenCodeの更新に失敗しました\n\nエラー: {error}",
   "usage.title": "OpenCode Go",
   "usage.workspace": "ワークスペース: {name}",
   "usage.window.rolling": "5時間",

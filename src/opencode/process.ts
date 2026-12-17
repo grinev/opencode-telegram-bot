@@ -279,6 +279,33 @@ export async function readLocalOpencodeVersion(): Promise<string | null> {
   }
 }
 
+const UPGRADE_TIMEOUT_MS = 180_000;
+const UPGRADE_OUTPUT_TAIL = 1500;
+
+/**
+ * Runs `opencode upgrade` with the same executable the bot starts its local server
+ * with. `output` is the tail of the CLI's stdout and stderr: the verdict and the
+ * error text land there, and the chat only needs that part.
+ */
+export async function upgradeLocalOpencode(): Promise<{ ok: boolean; output: string }> {
+  const command = createOpencodeCommand(["upgrade"]);
+  try {
+    const { stdout, stderr } = await execFileAsync(command.command, command.args, {
+      timeout: UPGRADE_TIMEOUT_MS,
+      windowsHide: command.windowsHide,
+    });
+    return {
+      ok: true,
+      output: [stdout, stderr].filter(Boolean).join("\n").trim().slice(-UPGRADE_OUTPUT_TAIL),
+    };
+  } catch (error) {
+    const failure = error as { stdout?: string; stderr?: string; message?: string };
+    const output =
+      [failure.stdout, failure.stderr].filter(Boolean).join("\n").trim() || failure.message || "";
+    return { ok: false, output: output.slice(-UPGRADE_OUTPUT_TAIL) };
+  }
+}
+
 export function startLocalOpencodeServer(
   target: LocalOpencodeTarget,
   version: OpencodeServerVersion,
