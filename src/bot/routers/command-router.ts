@@ -4,6 +4,7 @@ import { config } from "../../config.js";
 import { settingsCommand } from "../commands/settings-command.js";
 import { opencodeStartCommand } from "../commands/opencode-start-command.js";
 import { opencodeStopCommand } from "../commands/opencode-stop-command.js";
+import { opencodeUpdateCommand } from "../commands/opencode-update-command.js";
 import { reloadCommand } from "../commands/reload-command.js";
 import { goalCommand } from "../commands/goal-command.js";
 import { projectsCommand } from "../commands/projects-command.js";
@@ -94,6 +95,7 @@ export function registerCommandRouter(bot: Bot<Context>, deps: CommandRouterDeps
     bot.command("usage", usageCommand);
   }
   bot.command("settings", (ctx) => settingsCommand(ctx, container));
+  bot.command("opencode_update", (ctx) => opencodeUpdateCommand(ctx));
   bot.command("opencode_start", (ctx) => opencodeStartCommand(ctx, container));
   bot.command("opencode_stop", (ctx) => opencodeStopCommand(ctx, container));
   if (isKnownCommand("reload")) {

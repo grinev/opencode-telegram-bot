@@ -28,6 +28,7 @@ export const ru: I18nDictionary = {
   "cmd.description.skills": "Каталог скиллов",
   "cmd.description.mcps": "MCP серверы",
   "cmd.description.opencode_start": "Запустить OpenCode сервер",
+  "cmd.description.opencode_update": "Обновить OpenCode CLI",
   "cmd.description.opencode_stop": "Остановить OpenCode сервер",
   "cmd.description.reload": "Перезагрузить конфигурацию OpenCode",
   "cmd.description.ls": "Список содержимого каталога",
@@ -347,6 +348,12 @@ export const ru: I18nDictionary = {
   "opencode_stop.success": "✅ OpenCode Server успешно остановлен",
   "opencode_stop.error":
     "🔴 Произошла ошибка при остановке сервера.\n\nПроверьте логи приложения для подробностей.",
+  "opencode_update.updating": "🔄 Обновляю OpenCode...",
+  "opencode_update.remote_configured":
+    "⚠️ /opencode_update работает только с локальным OpenCode Server.",
+  "opencode_update.success":
+    "✅ OpenCode обновлён\n\nВерсия: {version}\n\nПерезапустите сервер, чтобы использовать новую версию: /opencode_stop, затем /opencode_start.",
+  "opencode_update.failed_with_error": "🔴 Не удалось обновить OpenCode\n\nОшибка: {error}",
   "usage.title": "OpenCode Go",
   "usage.workspace": "Воркспейс: {name}",
   "usage.window.rolling": "За 5 часов",

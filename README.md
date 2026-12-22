@@ -164,6 +164,7 @@ opencode-telegram config
 | `/tasklist`       | Browse, delete and enable or disable recurring scheduled tasks |
 | `/opencode_start` | Start the local OpenCode server on the bot machine      |
 | `/opencode_stop`  | Stop the local OpenCode server, including during a run  |
+| `/opencode_update` | Run `opencode upgrade` for the local CLI; the running server picks the new version up after `/opencode_stop` and `/opencode_start` |
 | `/reload`         | Reload the OpenCode configuration without restarting the server (V2 only) |
 | `/goal`           | Enter a goal in the next message; view it and pause, continue or delete it from the bottom keyboard (V2 only) |
 | `/help`           | Show available commands                                 |
@@ -607,7 +608,7 @@ These need the bot process to see host project paths or to spawn/stop `opencode`
 
 - `/open` — directory browser to add a project
 - `/ls` — project file browser / download / attach
-- `/opencode_start` and `/opencode_stop`
+- `/opencode_start`, `/opencode_stop` and `/opencode_update`
 - `/worktree`
 
 `/projects`, `/sessions`, prompts, and live updates still go through the OpenCode HTTP API and work as usual.
