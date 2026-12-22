@@ -332,6 +332,11 @@ export const ar: I18nDictionary = {
   "opencode_stop.still_running": "لا يزال الخادم يستجيب بعد طلب الإيقاف.",
   "opencode_stop.success": "✅ تم إيقاف خادم OpenCode بنجاح",
   "opencode_stop.error": "🔴 حدث خطأ أثناء إيقاف الخادم.\n\nراجع سجلات التطبيق للتفاصيل.",
+  "opencode_update.busy": "⏳ التحديث جارٍ بالفعل.",
+  "opencode_update.confirm": "⚠️ قد يتم تثبيت OpenCode V2. البوت مضبوط على V1 ويحتاج إلى تعديل الإعدادات لتشغيل V2. للمتابعة أرسل /opencode_update confirm",
+  "opencode_update.current": "✅ لديك أحدث إصدار من OpenCode وهو {version}.",
+  "opencode_update.unverified": "⚠️ تعذّر تأكيد تغيّر الإصدار. تحقّق من مسار CLI وإصداره قبل إيقاف الخادم.",
+  "opencode_update.mismatch": "⚠️ يحتاج OpenCode {version} إلى إعدادات مختلفة. جهّز OPENCODE_API_URL وكلمة المرور OPENCODE_SERVER_PASSWORD (إلزامية في V2). أوقف الخادم القديم أولاً، ثم طبّق الإعدادات مع OPENCODE_SERVER_VERSION={api} وأعد تشغيل البوت.",
   "opencode_update.updating": "🔄 جارٍ تحديث OpenCode...",
   "opencode_update.remote_configured":
     "⚠️ يعمل /opencode_update فقط مع خادم OpenCode محلي.",

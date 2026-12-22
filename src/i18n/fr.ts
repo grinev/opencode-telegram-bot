@@ -359,6 +359,11 @@ export const fr: I18nDictionary = {
   "opencode_stop.success": "✅ Serveur OpenCode arrêté avec succès",
   "opencode_stop.error":
     "🔴 Une erreur s'est produite lors de l'arrêt du serveur.\n\nConsultez les logs de l'application pour plus de détails.",
+  "opencode_update.busy": "⏳ Une mise à jour est déjà en cours.",
+  "opencode_update.confirm": "⚠️ OpenCode V2 pourrait être installé. Le bot est configuré pour V1 et devra être reconfiguré pour démarrer V2. Pour continuer, envoyez /opencode_update confirm",
+  "opencode_update.current": "✅ OpenCode {version} est déjà à jour.",
+  "opencode_update.unverified": "⚠️ Changement de version non confirmé. Vérifiez le chemin et la version de la CLI avant d’arrêter le serveur.",
+  "opencode_update.mismatch": "⚠️ OpenCode {version} nécessite une autre configuration. Préparez OPENCODE_API_URL et OPENCODE_SERVER_PASSWORD (obligatoire pour V2). Arrêtez d’abord l’ancien serveur, puis appliquez ces paramètres avec OPENCODE_SERVER_VERSION={api} et redémarrez le bot.",
   "opencode_update.updating": "🔄 Mise à jour d'OpenCode...",
   "opencode_update.remote_configured":
     "⚠️ /opencode_update fonctionne uniquement avec un serveur OpenCode local.",

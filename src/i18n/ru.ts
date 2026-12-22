@@ -348,6 +348,11 @@ export const ru: I18nDictionary = {
   "opencode_stop.success": "✅ OpenCode Server успешно остановлен",
   "opencode_stop.error":
     "🔴 Произошла ошибка при остановке сервера.\n\nПроверьте логи приложения для подробностей.",
+  "opencode_update.busy": "⏳ Обновление уже идёт.",
+  "opencode_update.confirm": "⚠️ Может установиться OpenCode V2. Бот настроен на V1 и без изменения настроек не сможет запустить V2. Для продолжения отправьте /opencode_update confirm",
+  "opencode_update.current": "✅ Уже установлена актуальная версия OpenCode {version}.",
+  "opencode_update.unverified": "⚠️ Не удалось подтвердить, что версия CLI изменилась. Перед остановкой сервера проверьте путь к CLI и его версию.",
+  "opencode_update.mismatch": "⚠️ Для OpenCode {version} нужны другие настройки. Подготовьте адрес OPENCODE_API_URL и пароль OPENCODE_SERVER_PASSWORD (обязателен для V2). Сначала остановите старый сервер, затем примените эти настройки вместе с OPENCODE_SERVER_VERSION={api} и перезапустите бота.",
   "opencode_update.updating": "🔄 Обновляю OpenCode...",
   "opencode_update.remote_configured":
     "⚠️ /opencode_update работает только с локальным OpenCode Server.",

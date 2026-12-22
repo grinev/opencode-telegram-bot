@@ -362,6 +362,11 @@ export const ja: I18nDictionary = {
   "opencode_stop.success": "✅ OpenCodeサーバーを停止しました",
   "opencode_stop.error":
     "🔴 サーバーの停止中にエラーが発生しました。\n\n詳細はアプリケーションのログを確認してください。",
+  "opencode_update.busy": "⏳ すでに更新中です。",
+  "opencode_update.confirm": "⚠️ OpenCode V2 がインストールされる可能性があります。ボットは V1 用に設定されているため、V2 の起動には設定変更が必要です。続行するには /opencode_update confirm を送信してください。",
+  "opencode_update.current": "✅ OpenCode {version} はすでに最新です。",
+  "opencode_update.unverified": "⚠️ バージョン変更を確認できませんでした。サーバーを停止する前に CLI のパスとバージョンを確認してください。",
+  "opencode_update.mismatch": "⚠️ OpenCode {version} には設定変更が必要です。OPENCODE_API_URL と OPENCODE_SERVER_PASSWORD（V2 では必須）を準備してください。先に旧サーバーを停止し、これらの設定と OPENCODE_SERVER_VERSION={api} を適用してボットを再起動してください。",
   "opencode_update.updating": "🔄 OpenCodeを更新しています...",
   "opencode_update.remote_configured":
     "⚠️ /opencode_update はローカルのOpenCodeサーバーでのみ使えます。",

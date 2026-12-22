@@ -39,7 +39,7 @@ describe("opencode/process upgradeLocalOpencode", () => {
 
   it("runs `opencode upgrade` and keeps the tail of its output", async () => {
     mocked.execFileAsyncMock.mockResolvedValue({
-      stdout: `${"x".repeat(5000)}2.5.0 installed\n`,
+      stdout: `${"x".repeat(5000)}Upgrade complete\n`,
       stderr: "",
     });
 
@@ -50,9 +50,18 @@ describe("opencode/process upgradeLocalOpencode", () => {
       ["upgrade"],
       expect.objectContaining({ timeout: expect.any(Number) }),
     );
-    expect(result.ok).toBe(true);
+    expect(result.status).toBe("updated");
     expect(result.output.length).toBe(1500);
-    expect(result.output.endsWith("2.5.0 installed")).toBe(true);
+    expect(result.output.endsWith("Upgrade complete")).toBe(true);
+  });
+
+  it.each([
+    ["\x1b[31mUpgrade failed\x1b[0m\nEACCES\nDone", "failed"],
+    ["opencode upgrade skipped: 1.18.8 is already installed\nDone", "current"],
+    ["Done", "failed"],
+  ])("checks the CLI verdict even on exit 0: %s", async (stderr, status) => {
+    mocked.execFileAsyncMock.mockResolvedValue({ stdout: "", stderr });
+    expect((await upgradeLocalOpencode()).status).toBe(status);
   });
 
   it("reports the CLI's error output when the upgrade fails", async () => {
@@ -64,7 +73,7 @@ describe("opencode/process upgradeLocalOpencode", () => {
 
     const result = await upgradeLocalOpencode();
 
-    expect(result.ok).toBe(false);
+    expect(result.status).toBe("failed");
     expect(result.output).toBe("Resolving...\nnpm ERR! code EACCES");
   });
 });

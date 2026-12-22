@@ -340,6 +340,11 @@ export const id: I18nDictionary = {
   "opencode_stop.still_running": "Server masih merespons meski sudah diminta berhenti.",
   "opencode_stop.success": "✅ Server OpenCode berhasil dihentikan",
   "opencode_stop.error": "🔴 Gagal menghentikan server.\n\nPeriksa log aplikasi untuk detailnya.",
+  "opencode_update.busy": "⏳ Pembaruan sedang berlangsung.",
+  "opencode_update.confirm": "⚠️ OpenCode V2 mungkin akan terpasang. Bot dikonfigurasi untuk V1 dan perlu diatur ulang untuk menjalankan V2. Untuk melanjutkan, kirim /opencode_update confirm",
+  "opencode_update.current": "✅ OpenCode {version} sudah versi terbaru.",
+  "opencode_update.unverified": "⚠️ Perubahan versi belum terkonfirmasi. Periksa lokasi dan versi CLI sebelum menghentikan server.",
+  "opencode_update.mismatch": "⚠️ OpenCode {version} memerlukan pengaturan lain. Siapkan OPENCODE_API_URL dan OPENCODE_SERVER_PASSWORD (wajib untuk V2). Hentikan server lama terlebih dahulu, lalu terapkan pengaturan bersama OPENCODE_SERVER_VERSION={api} dan mulai ulang bot.",
   "opencode_update.updating": "🔄 Memperbarui OpenCode...",
   "opencode_update.remote_configured":
     "⚠️ /opencode_update hanya berfungsi dengan Server OpenCode lokal.",

@@ -348,6 +348,11 @@ export const ko: I18nDictionary = {
   "opencode_stop.success": "✅ OpenCode 서버가 성공적으로 중지되었습니다",
   "opencode_stop.error":
     "🔴 서버 중지 중 오류가 발생했습니다.\n\n자세한 내용은 애플리케이션 로그를 확인해 주세요.",
+  "opencode_update.busy": "⏳ 이미 업데이트 중입니다.",
+  "opencode_update.confirm": "⚠️ OpenCode V2가 설치될 수 있습니다. 봇이 V1으로 설정되어 있어 V2를 시작하려면 설정을 변경해야 합니다. 계속하려면 /opencode_update confirm 을 보내세요.",
+  "opencode_update.current": "✅ OpenCode {version}은 이미 최신 버전입니다.",
+  "opencode_update.unverified": "⚠️ 버전 변경을 확인할 수 없습니다. 서버를 중지하기 전에 CLI 경로와 버전을 확인하세요.",
+  "opencode_update.mismatch": "⚠️ OpenCode {version}에 맞게 설정을 변경해야 합니다. OPENCODE_API_URL 및 OPENCODE_SERVER_PASSWORD(V2 필수)를 준비하세요. 먼저 기존 서버를 중지한 다음 이 설정과 OPENCODE_SERVER_VERSION={api}을 적용하고 봇을 다시 시작하세요.",
   "opencode_update.updating": "🔄 OpenCode 업데이트 중...",
   "opencode_update.remote_configured":
     "⚠️ /opencode_update는 로컬 OpenCode 서버에서만 동작합니다.",

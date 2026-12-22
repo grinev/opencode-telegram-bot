@@ -11,7 +11,7 @@ import {
 } from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { promisify } from "node:util";
+import { promisify, stripVTControlCharacters } from "node:util";
 import { config, type OpencodeServerMode, type OpencodeServerVersion } from "../config.js";
 import { logger } from "../utils/logger.js";
 
@@ -287,22 +287,27 @@ const UPGRADE_OUTPUT_TAIL = 1500;
  * with. `output` is the tail of the CLI's stdout and stderr: the verdict and the
  * error text land there, and the chat only needs that part.
  */
-export async function upgradeLocalOpencode(): Promise<{ ok: boolean; output: string }> {
+export async function upgradeLocalOpencode(): Promise<{
+  status: "updated" | "current" | "failed";
+  output: string;
+}> {
   const command = createOpencodeCommand(["upgrade"]);
   try {
     const { stdout, stderr } = await execFileAsync(command.command, command.args, {
       timeout: UPGRADE_TIMEOUT_MS,
       windowsHide: command.windowsHide,
     });
-    return {
-      ok: true,
-      output: [stdout, stderr].filter(Boolean).join("\n").trim().slice(-UPGRADE_OUTPUT_TAIL),
-    };
+    // V1 can print "Upgrade failed" and still exit with code zero.
+    const text = stripVTControlCharacters(`${stdout}\n${stderr}`).trim();
+    const output = text.slice(-UPGRADE_OUTPUT_TAIL);
+    if (/upgrade failed/i.test(text)) return { status: "failed", output };
+    if (/upgrade skipped:.*already installed/i.test(text)) return { status: "current", output };
+    return { status: /upgrade complete/i.test(text) ? "updated" : "failed", output };
   } catch (error) {
     const failure = error as { stdout?: string; stderr?: string; message?: string };
     const output =
       [failure.stdout, failure.stderr].filter(Boolean).join("\n").trim() || failure.message || "";
-    return { ok: false, output: output.slice(-UPGRADE_OUTPUT_TAIL) };
+    return { status: "failed", output: stripVTControlCharacters(output).slice(-UPGRADE_OUTPUT_TAIL) };
   }
 }
 

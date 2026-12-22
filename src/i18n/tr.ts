@@ -339,6 +339,11 @@ export const tr: I18nDictionary = {
   "opencode_stop.success": "✅ OpenCode Sunucusu başarıyla durduruldu",
   "opencode_stop.error":
     "🔴 Sunucu durdurulurken bir hata oluştu.\n\nAyrıntılar için uygulama günlüklerini kontrol edin.",
+  "opencode_update.busy": "⏳ Güncelleme zaten devam ediyor.",
+  "opencode_update.confirm": "⚠️ OpenCode V2 yüklenebilir. Bot V1 için ayarlı ve V2’yi başlatmak için yeniden yapılandırılmalı. Devam etmek için /opencode_update confirm gönderin.",
+  "opencode_update.current": "✅ OpenCode {version} zaten güncel.",
+  "opencode_update.unverified": "⚠️ Sürüm değişikliği doğrulanamadı. Sunucuyu durdurmadan önce CLI yolunu ve sürümünü kontrol edin.",
+  "opencode_update.mismatch": "⚠️ OpenCode {version} farklı ayarlar gerektiriyor. OPENCODE_API_URL ve OPENCODE_SERVER_PASSWORD (V2 için zorunlu) değerlerini hazırlayın. Önce eski sunucuyu durdurun, ardından ayarları OPENCODE_SERVER_VERSION={api} ile uygulayıp botu yeniden başlatın.",
   "opencode_update.updating": "🔄 OpenCode güncelleniyor...",
   "opencode_update.remote_configured":
     "⚠️ /opencode_update yalnızca yerel bir OpenCode Sunucusu ile çalışır.",

@@ -18,6 +18,7 @@ export async function resetSingletonState(): Promise<void> {
     loggerModule,
     attachServiceModule,
     settingsModule,
+    { setUpgradeRunning },
   ] = await Promise.all([
     import("../../src/opencode/events.js"),
     import("../../src/app/services/session-cache-service.js"),
@@ -37,6 +38,7 @@ export async function resetSingletonState(): Promise<void> {
     import("../../src/utils/logger.js"),
     import("../../src/app/services/attach-service.js"),
     import("../../src/app/stores/settings-store.js"),
+    import("../../src/opencode/upgrade-lock.js"),
   ]);
 
   stopEventListening();
@@ -50,6 +52,7 @@ export async function resetSingletonState(): Promise<void> {
   __resetSessionDirectoryCacheForTests();
   __resetServerHealthStateForTests();
   __resetOpencodeServerTargetForTests();
+  setUpgradeRunning(false);
 
   if ("flushSettings" in settingsModule && typeof settingsModule.flushSettings === "function") {
     await settingsModule.flushSettings();

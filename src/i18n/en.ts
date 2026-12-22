@@ -345,6 +345,11 @@ export const en = {
   "opencode_stop.success": "✅ OpenCode Server stopped successfully",
   "opencode_stop.error":
     "🔴 An error occurred while stopping server.\n\nCheck application logs for details.",
+  "opencode_update.busy": "⏳ An update is already in progress.",
+  "opencode_update.confirm": "⚠️ This may install OpenCode V2. The bot is configured for V1 and will need reconfiguration to start V2. To proceed, send /opencode_update confirm",
+  "opencode_update.current": "✅ OpenCode {version} is already up to date.",
+  "opencode_update.unverified": "⚠️ Could not verify that the CLI version changed. Check the executable and version before stopping the server.",
+  "opencode_update.mismatch": "⚠️ OpenCode {version} requires different settings. Prepare the new OPENCODE_API_URL and OPENCODE_SERVER_PASSWORD (required for V2). Stop the old server first, then apply those settings with OPENCODE_SERVER_VERSION={api} and restart the bot.",
   "opencode_update.updating": "🔄 Updating OpenCode...",
   "opencode_update.remote_configured":
     "⚠️ /opencode_update works only with a local OpenCode Server.",

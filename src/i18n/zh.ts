@@ -309,6 +309,11 @@ export const zh: I18nDictionary = {
   "opencode_stop.still_running": "停止请求后服务器仍在响应。",
   "opencode_stop.success": "✅ OpenCode 服务器已成功停止",
   "opencode_stop.error": "🔴 停止服务器时发生错误。\n\n请查看应用日志了解详情。",
+  "opencode_update.busy": "⏳ 更新正在进行中。",
+  "opencode_update.confirm": "⚠️ 可能会安装 OpenCode V2。机器人当前配置为 V1，需要更改配置才能启动 V2。如要继续，请发送 /opencode_update confirm",
+  "opencode_update.current": "✅ OpenCode {version} 已是最新版本。",
+  "opencode_update.unverified": "⚠️ 无法确认 CLI 版本是否已更改。请在停止服务器前检查 CLI 路径和版本。",
+  "opencode_update.mismatch": "⚠️ OpenCode {version} 需要更改配置。请准备好 OPENCODE_API_URL 和 OPENCODE_SERVER_PASSWORD（V2 必需）。先停止旧服务器，再应用这些设置和 OPENCODE_SERVER_VERSION={api}，然后重启机器人。",
   "opencode_update.updating": "🔄 正在更新 OpenCode...",
   "opencode_update.remote_configured": "⚠️ /opencode_update 仅适用于本地 OpenCode 服务器。",
   "opencode_update.success":

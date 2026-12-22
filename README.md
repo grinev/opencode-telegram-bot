@@ -164,7 +164,7 @@ opencode-telegram config
 | `/tasklist`       | Browse, delete and enable or disable recurring scheduled tasks |
 | `/opencode_start` | Start the local OpenCode server on the bot machine      |
 | `/opencode_stop`  | Stop the local OpenCode server, including during a run  |
-| `/opencode_update` | Run `opencode upgrade` for the local CLI; the running server picks the new version up after `/opencode_stop` and `/opencode_start` |
+| `/opencode_update` | Update the local CLI. On V1, send `/opencode_update confirm` to allow a possible upgrade to V2. Check compatibility before restarting the server. |
 | `/reload`         | Reload the OpenCode configuration without restarting the server (V2 only) |
 | `/goal`           | Enter a goal in the next message; view it and pause, continue or delete it from the bottom keyboard (V2 only) |
 | `/help`           | Show available commands                                 |
