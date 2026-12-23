@@ -311,6 +311,24 @@ describe("bot/handlers/voice-handler", () => {
     });
   });
 
+  it("keeps the STT note on a voice prompt that requests an audio reply", async () => {
+    mocked.getTtsModeMock.mockReturnValue("auto");
+    vi.stubEnv("STT_NOTE_PROMPT", "transcribed from voice");
+    const { handleVoiceMessage } = await loadVoiceModule();
+    const { ctx } = createVoiceContext();
+    const { deps, processPromptMock } = createVoiceDeps();
+
+    await handleVoiceMessage(ctx, deps);
+
+    expect(processPromptMock).toHaveBeenCalledWith(
+      ctx,
+      "[Note: transcribed from voice]\nrun tests",
+      deps,
+      [],
+      { responseMode: "text_and_tts" },
+    );
+  });
+
   it.each(["", "false", "0", "   "])(
     "does not add STT note when STT_NOTE_PROMPT is %j",
     async (notePrompt) => {

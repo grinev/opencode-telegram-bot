@@ -1,7 +1,8 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Bot, Context } from "grammy";
 import type { FilePartInput } from "@opencode-ai/sdk/v2";
 import {
+  admitHandedOverPromptToInbox,
   admitPromptToInbox,
   getPromptResponseMode,
   processUserPrompt as processIncomingPrompt,
@@ -529,6 +530,232 @@ describe("bot/handlers/prompt", () => {
 
     expect(handled).toBe(true);
     expect(getPromptResponseMode("session-1")).toBe("text_only");
+  });
+
+  describe("TTS note prompt", () => {
+    const note = "Your reply will be converted to speech.";
+    const originalTts = { ...config.tts };
+
+    beforeEach(() => {
+      config.tts.provider = "openai";
+      config.tts.apiUrl = "https://api.openai.com/v1";
+      config.tts.apiKey = "sk-test-key";
+      config.tts.notePrompt = note;
+    });
+
+    afterEach(() => {
+      Object.assign(config.tts, originalTts);
+    });
+
+    it("appends the note when TTS mode is all", async () => {
+      mocked.getTtsModeMock.mockReturnValue("all");
+      const deps = createDeps();
+
+      const handled = await processUserPrompt(createContext(), "Review README", deps);
+      await getScheduledBackgroundTask().task();
+
+      expect(handled).toBe(true);
+      expect(mocked.sessionPromptAsyncMock).toHaveBeenCalledWith(
+        expect.objectContaining({
+          parts: [{ type: "text", text: `Review README\n[Note: ${note}]` }],
+        }),
+      );
+      expect(mocked.suppressionRegisterMock).toHaveBeenCalledWith(
+        "session-1",
+        `Review README\n[Note: ${note}]`,
+      );
+    });
+
+    it("does not append the note to text prompts when TTS mode is auto", async () => {
+      mocked.getTtsModeMock.mockReturnValue("auto");
+
+      await processUserPrompt(createContext(), "Review README", createDeps());
+      await getScheduledBackgroundTask().task();
+
+      expect(mocked.sessionPromptAsyncMock).toHaveBeenCalledWith(
+        expect.objectContaining({
+          parts: [{ type: "text", text: "Review README" }],
+        }),
+      );
+    });
+
+    it("does not append the note when TTS mode is off", async () => {
+      mocked.getTtsModeMock.mockReturnValue("off");
+
+      await processUserPrompt(createContext(), "Review README", createDeps());
+      await getScheduledBackgroundTask().task();
+
+      expect(mocked.sessionPromptAsyncMock).toHaveBeenCalledWith(
+        expect.objectContaining({
+          parts: [{ type: "text", text: "Review README" }],
+        }),
+      );
+    });
+
+    it("does not append the note when TTS is not configured", async () => {
+      mocked.getTtsModeMock.mockReturnValue("all");
+      config.tts.apiUrl = "";
+      config.tts.apiKey = "";
+
+      await processUserPrompt(createContext(), "Review README", createDeps());
+      await getScheduledBackgroundTask().task();
+
+      expect(mocked.sessionPromptAsyncMock).toHaveBeenCalledWith(
+        expect.objectContaining({
+          parts: [{ type: "text", text: "Review README" }],
+        }),
+      );
+    });
+
+    it("appends the note for an explicit text_and_tts response mode", async () => {
+      mocked.getTtsModeMock.mockReturnValue("auto");
+
+      await processUserPrompt(createContext(), "run tests", createDeps(), [], {
+        responseMode: "text_and_tts",
+      });
+      await getScheduledBackgroundTask().task();
+
+      expect(mocked.sessionPromptAsyncMock).toHaveBeenCalledWith(
+        expect.objectContaining({
+          parts: [{ type: "text", text: `run tests\n[Note: ${note}]` }],
+        }),
+      );
+    });
+
+    it("does not append the note for an explicit text_only response mode in all mode", async () => {
+      mocked.getTtsModeMock.mockReturnValue("all");
+
+      await processUserPrompt(createContext(), "run tests", createDeps(), [], {
+        responseMode: "text_only",
+      });
+      await getScheduledBackgroundTask().task();
+
+      expect(mocked.sessionPromptAsyncMock).toHaveBeenCalledWith(
+        expect.objectContaining({
+          parts: [{ type: "text", text: "run tests" }],
+        }),
+      );
+    });
+
+    it.each(["", "false", "0", "   "])(
+      "does not append the note when TTS_NOTE_PROMPT is %j",
+      async (notePrompt) => {
+        mocked.getTtsModeMock.mockReturnValue("all");
+        config.tts.notePrompt = notePrompt;
+
+        await processUserPrompt(createContext(), "Review README", createDeps());
+        await getScheduledBackgroundTask().task();
+
+        expect(mocked.sessionPromptAsyncMock).toHaveBeenCalledWith(
+          expect.objectContaining({
+            parts: [{ type: "text", text: "Review README" }],
+          }),
+        );
+      },
+    );
+
+    it("keeps STT and TTS notes around the prompt text", async () => {
+      mocked.getTtsModeMock.mockReturnValue("off");
+
+      await processUserPrompt(
+        createContext(),
+        "[Note: transcribed from voice]\nrun tests",
+        createDeps(),
+        [],
+        {
+          responseMode: "text_and_tts",
+        },
+      );
+      await getScheduledBackgroundTask().task();
+
+      expect(mocked.sessionPromptAsyncMock).toHaveBeenCalledWith(
+        expect.objectContaining({
+          parts: [
+            {
+              type: "text",
+              text: `[Note: transcribed from voice]\nrun tests\n[Note: ${note}]`,
+            },
+          ],
+        }),
+      );
+    });
+
+    it("appends the note to an inbox prompt with its response mode", async () => {
+      mocked.getTtsModeMock.mockReturnValue("off");
+      mocked.v2InboxPromptMock.mockResolvedValue({
+        data: { inboxID: "inbox-1" },
+        error: null,
+      });
+
+      const admitted = await admitPromptToInbox(
+        createContext(),
+        { ...createIncomingPrompt("Next task"), responseMode: "text_and_tts" },
+        createDeps(),
+        "queue",
+      );
+
+      expect(admitted).toEqual({ sessionId: "session-1", inboxId: "inbox-1" });
+      expect(mocked.suppressionRegisterMock).toHaveBeenCalledWith(
+        "session-1",
+        `Next task\n[Note: ${note}]`,
+      );
+      expect(mocked.v2InboxPromptMock).toHaveBeenCalledWith(
+        expect.objectContaining({
+          parts: [{ type: "text", text: `Next task\n[Note: ${note}]` }],
+        }),
+      );
+    });
+
+    it("registers a handed-over inbox prompt text for suppression", async () => {
+      mocked.getTtsModeMock.mockReturnValue("all");
+      mocked.v2InboxPromptMock.mockResolvedValue({
+        data: { inboxID: "inbox-2" },
+        error: null,
+      });
+
+      const inboxId = await admitHandedOverPromptToInbox(
+        createContext().api,
+        createIncomingPrompt("Handed over"),
+        { id: "session-1", directory: "D:\\Projects\\Repo" },
+        { agent: "build", providerID: "openai", modelID: "gpt-5" },
+        "queue",
+        createDeps(),
+      );
+
+      expect(inboxId).toBe("inbox-2");
+      expect(mocked.suppressionRegisterMock).toHaveBeenCalledWith(
+        "session-1",
+        `Handed over\n[Note: ${note}]`,
+      );
+      expect(mocked.v2InboxPromptMock).toHaveBeenCalledWith(
+        expect.objectContaining({
+          parts: [{ type: "text", text: `Handed over\n[Note: ${note}]` }],
+        }),
+      );
+    });
+
+    it("does not append the note to a file-only prompt", async () => {
+      mocked.getTtsModeMock.mockReturnValue("all");
+
+      await processUserPrompt(createContext(), "", createDeps(), [
+        {
+          type: "file",
+          mime: "image/png",
+          url: "data:image/png;base64,Zmlyc3Q=",
+        } as never,
+      ]);
+      await getScheduledBackgroundTask().task();
+
+      expect(mocked.sessionPromptAsyncMock).toHaveBeenCalledWith(
+        expect.objectContaining({
+          parts: [
+            { type: "text", text: "See attached file" },
+            expect.objectContaining({ type: "file", mime: "image/png" }),
+          ],
+        }),
+      );
+      expect(mocked.suppressionRegisterMock).not.toHaveBeenCalled();
+    });
   });
 
   it("uses plural placeholder text for multiple file-only prompts", async () => {

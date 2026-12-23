@@ -22,6 +22,7 @@ import { isOpencodeNotFoundError } from "../../utils/opencode-error.js";
 import {
   admitHandedOverPromptToInbox,
   prepareHandedOverPrompt,
+  resolvePromptResponseMode,
   type ProcessPromptDeps,
 } from "./prompt.js";
 
@@ -76,6 +77,7 @@ export async function handOverPromptQueue(session: SessionInfo): Promise<void> {
       fileParts: item.fileParts,
       photos: item.photos,
       selection,
+      ...(item.responseMode ? { responseMode: item.responseMode } : {}),
     });
   }
 
@@ -105,6 +107,7 @@ export async function handOverPreparedPrompt(
       fileParts: [...input.fileParts],
       photos: [...input.photos],
       selection: record.selection,
+      ...(input.responseMode ? { responseMode: input.responseMode } : {}),
     });
     startDeliveryLoop(record.sessionId);
     return true;
@@ -295,6 +298,7 @@ async function sendHandedOverPrompt(
       session,
       prompt.selection,
       deps,
+      resolvePromptResponseMode(prompt.responseMode),
     );
     if (!promptOptions) {
       logger.warn(`[PromptHandover] Handed-over prompt has nothing to send: session=${session.id}`);
@@ -302,6 +306,13 @@ async function sendHandedOverPrompt(
     }
     if (!isLive(record)) {
       return false;
+    }
+
+    if (prompt.text.trim().length > 0) {
+      const textPart = promptOptions.parts.find((part) => part.type === "text");
+      if (textPart && textPart.type === "text") {
+        deps.externalUserInputSuppressionManager.register(session.id, textPart.text);
+      }
     }
 
     logger.info(`[PromptHandover] Sending handed-over prompt: session=${session.id}`);

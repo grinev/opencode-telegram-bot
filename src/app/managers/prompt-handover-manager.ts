@@ -13,6 +13,7 @@ export interface HandoverSelection {
 /** A V1 prompt the bot still holds for a detached session. */
 export interface HandedOverPrompt extends IncomingPrompt {
   selection: HandoverSelection;
+  responseMode?: "text_only" | "text_and_tts";
 }
 
 /** What waits for one session the bot was detached from. */

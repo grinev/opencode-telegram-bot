@@ -111,6 +111,7 @@ describe("bot/handlers/prompt-queue-dispatch on OpenCode V2", () => {
     );
     expect(promptQueue.findByInboxId("msg-1")).toMatchObject({
       displayText: "Also check the tests",
+      responseMode: "text_only",
       inbox: { sessionId: "ses-1", inboxId: "msg-1", delivery: "steer" },
     });
     expect(replyMock).toHaveBeenCalledWith(
@@ -225,8 +226,28 @@ describe("bot/handlers/prompt-queue-dispatch on OpenCode V2", () => {
     await tryEnqueuePrompt(makeContext(), createIncomingPrompt("Picked up at once"));
 
     expect(promptQueue.size()).toBe(0);
-    expect(mocked.startInboxPromptRun).toHaveBeenCalledWith(SESSION, DEPS, undefined);
+    expect(mocked.startInboxPromptRun).toHaveBeenCalledWith(SESSION, DEPS, "text_only");
     expect(replyMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps the prompt's response mode when it waits in OpenCode", async () => {
+    mocked.admitPromptToInbox.mockImplementation(async () => {
+      promptQueue.rememberDeliveredInboxId("msg-1");
+      return { sessionId: "ses-1", inboxId: "msg-1" };
+    });
+
+    await tryEnqueuePrompt(makeContext(), {
+      ...createIncomingPrompt("voiced"),
+      responseMode: "text_and_tts",
+    });
+
+    expect(mocked.admitPromptToInbox).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ text: "voiced", responseMode: "text_and_tts" }),
+      DEPS,
+      "steer",
+    );
+    expect(mocked.startInboxPromptRun).toHaveBeenCalledWith(SESSION, DEPS, "text_and_tts");
   });
 
   it("does not open a second run when one is already open for a prompt delivered first", async () => {
@@ -250,7 +271,7 @@ describe("bot/handlers/prompt-queue-dispatch on OpenCode V2", () => {
 
     await tryEnqueuePrompt(makeContext(), createIncomingPrompt("Mid-turn"));
 
-    expect(mocked.startInboxPromptRun).toHaveBeenCalledWith(SESSION, DEPS, undefined);
+    expect(mocked.startInboxPromptRun).toHaveBeenCalledWith(SESSION, DEPS, "text_only");
   });
 
   it("does not apply the queued media cap to prompts that wait in OpenCode", async () => {

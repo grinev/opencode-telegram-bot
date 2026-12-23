@@ -12,6 +12,7 @@ const mocked = vi.hoisted(() => ({
   cancelInboxPromptMock: vi.fn(),
   getCurrentSessionMock: vi.fn(),
   getPromptQueueModeMock: vi.fn(),
+  getTtsModeMock: vi.fn(),
   admitHandedOverPromptToInboxMock: vi.fn(),
 }));
 
@@ -44,6 +45,7 @@ vi.mock("../../../src/app/services/session-service.js", () => ({
 
 vi.mock("../../../src/app/stores/settings-store.js", () => ({
   getPromptQueueMode: mocked.getPromptQueueModeMock,
+  getTtsMode: mocked.getTtsModeMock,
 }));
 
 vi.mock("../../../src/bot/handlers/prompt.js", async (importOriginal) => ({
@@ -110,6 +112,7 @@ describe("bot/handlers/prompt-handover", () => {
     mocked.cancelInboxPromptMock.mockReset().mockResolvedValue(undefined);
     mocked.getCurrentSessionMock.mockReset().mockReturnValue(null);
     mocked.getPromptQueueModeMock.mockReset().mockReturnValue("steer");
+    mocked.getTtsModeMock.mockReset().mockReturnValue("off");
     mocked.admitHandedOverPromptToInboxMock.mockReset().mockResolvedValue("msg-9");
     sendMessageMock = vi.fn().mockResolvedValue(undefined);
     onDrainedMock = vi.fn<() => Promise<void>>().mockResolvedValue(undefined);

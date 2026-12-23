@@ -21,6 +21,7 @@ import { formatErrorDetails } from "../../utils/error-format.js";
 import { logger } from "../../utils/logger.js";
 import { t } from "../../i18n/index.js";
 import { formatSessionTitle } from "../../app/formatters/session-title-formatter.js";
+import { isTtsConfigured } from "../../app/services/tts-service.js";
 import type { AppContainer } from "../../app/bootstrap/app-container.js";
 import {
   attachToSession,
@@ -52,6 +53,10 @@ let chatIdInstance: number | null = null;
 const promptResponseModes = new Map<string, PromptResponseMode>();
 
 export type PromptResponseMode = "text_only" | "text_and_tts";
+
+export function resolvePromptResponseMode(responseMode?: PromptResponseMode): PromptResponseMode {
+  return responseMode ?? (getTtsMode() === "all" ? "text_and_tts" : "text_only");
+}
 
 type ProcessPromptOptions = {
   responseMode?: PromptResponseMode;
@@ -184,8 +189,7 @@ export async function processUserPrompt(
     interactionManager,
     keyboardManager,
   } = deps;
-  const responseMode =
-    options.responseMode ?? (getTtsMode() === "all" ? "text_and_tts" : "text_only");
+  const responseMode = resolvePromptResponseMode(options.responseMode);
 
   if (
     input.text.trim().length === 0 &&
@@ -304,7 +308,7 @@ export async function processUserPrompt(
   }
 
   try {
-    const prepared = await preparePromptRequest(ctx, input, deps, currentSession);
+    const prepared = await preparePromptRequest(ctx, input, deps, currentSession, responseMode);
     if (!prepared) {
       return false;
     }
@@ -446,6 +450,7 @@ async function preparePromptRequest(
   input: IncomingPrompt,
   deps: ProcessPromptDeps,
   currentSession: { id: string; directory: string },
+  responseMode: PromptResponseMode,
 ): Promise<PreparedPromptRequest | null> {
   const currentAgent = await resolveProjectAgent(getStoredAgent());
   const storedModel = (deps.getStoredModel ?? getStoredModel)();
@@ -477,10 +482,16 @@ async function preparePromptRequest(
     await consumePendingAttachment(ctx, deps, pendingAttachment);
   }
 
-  const promptOptions = buildPromptOptions(currentSession, preparedInput, attachmentPart, {
-    agent: currentAgent,
-    ...storedModel,
-  });
+  const promptOptions = buildPromptOptions(
+    currentSession,
+    preparedInput,
+    attachmentPart,
+    {
+      agent: currentAgent,
+      ...storedModel,
+    },
+    responseMode,
+  );
 
   // Counted from `parts` rather than `fileParts`: a file attached through /ls is among
   // them and would otherwise be missing from the logs.
@@ -490,7 +501,10 @@ async function preparePromptRequest(
     promptOptions,
     storedModel,
     currentAgent,
-    preparedText: preparedInput.text,
+    preparedText:
+      preparedInput.text.trim().length > 0
+        ? appendTtsNote(preparedInput.text, responseMode)
+        : preparedInput.text,
     promptErrorLogContext: {
       sessionId: currentSession.id,
       directory: currentSession.directory,
@@ -512,12 +526,25 @@ type PromptSelection = {
   variant?: string | undefined;
 };
 
+function appendTtsNote(text: string, responseMode: PromptResponseMode): string {
+  if (responseMode !== "text_and_tts" || !isTtsConfigured()) {
+    return text;
+  }
+  const notePrompt = config.tts.notePrompt.trim();
+  if (!notePrompt || notePrompt.toLowerCase() === "false" || notePrompt === "0") {
+    return text;
+  }
+  const note = `[Note: ${notePrompt}]`;
+  return text.trim().length > 0 ? `${text}\n${note}` : note;
+}
+
 /** Text first, then files; files without text get a minimal placeholder prompt. */
 function buildPromptOptions(
   session: { id: string; directory: string },
   input: IncomingPrompt,
   attachmentPart: FilePartInput | null,
   selection: PromptSelection,
+  responseMode: PromptResponseMode,
 ): PromptRequestOptions {
   const parts: Array<TextPartInput | FilePartInput> = [];
   if (input.text.trim().length > 0) {
@@ -532,6 +559,14 @@ function buildPromptOptions(
     const attachmentText =
       input.fileParts.length === 1 ? "See attached file" : "See attached files";
     parts.unshift({ type: "text", text: attachmentText });
+  }
+
+  if (input.text.trim().length > 0) {
+    const textIndex = parts.findIndex((part) => part.type === "text");
+    if (textIndex >= 0) {
+      const textPart = parts[textIndex] as TextPartInput;
+      parts[textIndex] = { ...textPart, text: appendTtsNote(textPart.text, responseMode) };
+    }
   }
 
   const promptOptions: PromptRequestOptions = {
@@ -590,7 +625,7 @@ export async function startInboxPromptRun(
     agent,
     providerID: model.providerID,
     modelID: model.modelID,
-    responseMode: responseMode ?? (getTtsMode() === "all" ? "text_and_tts" : "text_only"),
+    responseMode: resolvePromptResponseMode(responseMode),
   });
 }
 
@@ -601,7 +636,7 @@ export async function startInboxPromptRun(
  */
 export async function admitPromptToInbox(
   ctx: Context,
-  input: IncomingPrompt,
+  input: IncomingPrompt & { responseMode?: PromptResponseMode },
   deps: ProcessPromptDeps,
   delivery: V2InboxDelivery,
 ): Promise<{ sessionId: string; inboxId: string } | null> {
@@ -617,9 +652,19 @@ export async function admitPromptToInbox(
   }
 
   try {
-    const prepared = await preparePromptRequest(ctx, input, deps, currentSession);
+    const prepared = await preparePromptRequest(
+      ctx,
+      input,
+      deps,
+      currentSession,
+      resolvePromptResponseMode(input.responseMode),
+    );
     if (!prepared) {
       return null;
+    }
+
+    if (prepared.preparedText.trim().length > 0) {
+      deps.externalUserInputSuppressionManager.register(currentSession.id, prepared.preparedText);
     }
 
     logger.info(
@@ -665,7 +710,10 @@ async function sendToSessionInbox(
   return data.inboxID;
 }
 
-type HandedOverPromptDeps = Pick<ProcessPromptDeps, "downloadFile" | "getModelCapabilities">;
+type HandedOverPromptDeps = Pick<
+  ProcessPromptDeps,
+  "downloadFile" | "getModelCapabilities" | "externalUserInputSuppressionManager"
+>;
 
 /**
  * Turns a prompt handed over at /detach into the OpenCode request for that session, with
@@ -679,13 +727,20 @@ export async function prepareHandedOverPrompt(
   session: { id: string; directory: string },
   selection: HandoverSelection,
   deps: HandedOverPromptDeps,
+  responseMode?: PromptResponseMode,
 ): Promise<PromptRequestOptions | null> {
   const preparedInput = await prepareTelegramPhotos(api, input, deps, selection, null);
   if (!preparedInput) {
     return null;
   }
 
-  const promptOptions = buildPromptOptions(session, preparedInput, null, selection);
+  const promptOptions = buildPromptOptions(
+    session,
+    preparedInput,
+    null,
+    selection,
+    resolvePromptResponseMode(responseMode),
+  );
   return promptOptions.parts.length > 0 ? promptOptions : null;
 }
 
@@ -695,16 +750,30 @@ export async function prepareHandedOverPrompt(
  */
 export async function admitHandedOverPromptToInbox(
   api: Context["api"],
-  input: IncomingPrompt,
+  input: IncomingPrompt & { responseMode?: PromptResponseMode },
   session: { id: string; directory: string },
   selection: HandoverSelection,
   delivery: V2InboxDelivery,
   deps: HandedOverPromptDeps,
 ): Promise<string | null> {
   try {
-    const promptOptions = await prepareHandedOverPrompt(api, input, session, selection, deps);
+    const promptOptions = await prepareHandedOverPrompt(
+      api,
+      input,
+      session,
+      selection,
+      deps,
+      input.responseMode,
+    );
     if (!promptOptions) {
       return null;
+    }
+
+    if (input.text.trim().length > 0) {
+      const textPart = promptOptions.parts.find((part) => part.type === "text");
+      if (textPart && textPart.type === "text") {
+        deps.externalUserInputSuppressionManager.register(session.id, textPart.text);
+      }
     }
 
     logger.info(

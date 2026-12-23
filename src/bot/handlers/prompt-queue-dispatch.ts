@@ -23,6 +23,7 @@ import { isReplyKeyboardButtonText } from "../message-patterns.js";
 import {
   admitPromptToInbox,
   processUserPrompt,
+  resolvePromptResponseMode,
   startInboxPromptRun,
   type ProcessPromptDeps,
 } from "./prompt.js";
@@ -157,7 +158,8 @@ async function sendPromptToInbox(
     return;
   }
 
-  const admitted = await admitPromptToInbox(ctx, input, deps, delivery);
+  const responseMode = resolvePromptResponseMode(input.responseMode);
+  const admitted = await admitPromptToInbox(ctx, { ...input, responseMode }, deps, delivery);
   if (!admitted) {
     promptQueue.releaseReservation(reservationId);
     promptQueue.releaseHandedOverReservation(reservationId);
@@ -181,7 +183,7 @@ async function sendPromptToInbox(
     if (!deps.assistantRunState.hasBotRun(admitted.sessionId)) {
       const session = getCurrentSession();
       if (session?.id === admitted.sessionId) {
-        await startInboxPromptRun(session, deps, input.responseMode);
+        await startInboxPromptRun(session, deps, responseMode);
       }
     }
     await replyInboxAdmission(ctx, delivery);
@@ -191,7 +193,7 @@ async function sendPromptToInbox(
   const item = promptQueue.confirmReservation(reservationId, {
     displayText: input.displayText ?? input.text,
     inbox,
-    ...(input.responseMode ? { responseMode: input.responseMode } : {}),
+    responseMode,
   });
   if (!item) {
     // Cleared by /abort or a session change while the prompt was on its way.
