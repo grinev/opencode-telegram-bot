@@ -10,7 +10,11 @@ import {
 import { getStoredModel, selectModel } from "../../app/services/model-selection-service.js";
 import type { ModelInfo } from "../../app/types/model.js";
 import { setCurrentSession } from "../../app/services/session-service.js";
-import { markSessionReplyRead } from "../../app/services/session-reply-read-service.js";
+import {
+  captureReplyBoundary,
+  markSessionReplyRead,
+  trackObservedReply,
+} from "../../app/services/session-reply-read-service.js";
 import { applySessionSettings } from "../../app/services/session-settings-service.js";
 import type { SessionInfo } from "../../app/types/session.js";
 import type { ProjectInfo } from "../../app/types/project.js";
@@ -223,19 +227,6 @@ const LATEST_ASSISTANT_RESPONSE_MESSAGES_LIMIT = 20;
 const SESSION_PICK_PAGE_SIZE = 20;
 const SESSION_PICK_SEND_GAP_MS = 1000;
 
-type SessionMessageLike = {
-  info: {
-    role?: string;
-    summary?: boolean;
-    error?: unknown;
-    time?: {
-      created?: number;
-      completed?: number | undefined;
-    };
-  };
-  parts: Array<{ type: string; text?: string }>;
-};
-
 async function removeCallbackReplyMarkup(ctx: Context): Promise<void> {
   try {
     await ctx.editMessageReplyMarkup();
@@ -341,14 +332,16 @@ export async function selectSessionById(
   }
 
   const deliverPick = options.postSelectAction === "preview" && Boolean(ctx.chat);
-  let pickMessages: SessionPickMessage[] | null = null;
-  let pickGeneration: number | null = null;
-  let pickBusy = false;
-  if (deliverPick) {
-    pickBusy = await readSessionBusy(session.id, currentProject.worktree);
-    pickMessages = await loadSessionPickMessages(session.id, currentProject.worktree, pickBusy);
-    pickGeneration = deps.summaryAggregator.holdOutbound();
-  }
+  const deliverNoticeReply = options.postSelectAction === "latest_assistant_response" && Boolean(ctx.chat);
+  const pickMessages = deliverPick
+    ? await loadSessionPickMessages(session.id, currentProject.worktree, true)
+    : null;
+  const pickBoundary = deliverNoticeReply ? undefined : (
+    (pickMessages && findEligibleReply(pickMessages, true)?.completed) ??
+    await captureReplyBoundary(sessionInfo)
+  );
+  const busyBeforeAttach = deliverNoticeReply ? null : await readSessionBusy(session.id, currentProject.worktree);
+  const pickGeneration = deliverPick || deliverNoticeReply ? deps.summaryAggregator.holdOutbound() : null;
 
   try {
     try {
@@ -373,6 +366,42 @@ export async function selectSessionById(
         await deps.keyboardManager.sendKeyboardUpdate(ctx.chat.id);
       }
       throw err;
+    }
+    // A notice must catch completions up to attachment, not just up to the older click.
+    // Use this same captured reply as the boundary and the replay while live output is held.
+    // SSE can deliver the completion before OpenCode's busy status response gets back.
+    const heldReplyCursor = deliverNoticeReply ? deps.summaryAggregator.getHeldReplyCompletionCursor() : 0;
+    const observedBusy = deliverNoticeReply
+      ? await readSessionBusy(session.id, currentProject.worktree)
+      : busyBeforeAttach;
+    let noticeReply = deliverNoticeReply ? await loadLatestAssistantResponse(session.id, session.directory) : null;
+    let noticeIdleReplay = observedBusy === false;
+    if (observedBusy === true) {
+      const boundary = deliverNoticeReply
+        ? noticeReply?.completedBoundary ?? await captureReplyBoundary(sessionInfo)
+        : pickBoundary;
+      await trackObservedReply(session.id, boundary);
+      if (deliverNoticeReply && await readSessionBusy(session.id, currentProject.worktree) === false) {
+        // Idle alone says nothing about which reply the first snapshot contains, and
+        // another run can start after a held completion even while status is in flight.
+        const latest = await loadLatestAssistantResponse(session.id, session.directory);
+        const newerReply = latest?.shownAt != null && latest.shownAt > (boundary ?? 0);
+        if (newerReply) {
+          noticeReply = latest;
+        }
+        if (noticeReply?.shownAt != null) {
+          const laterWork = (latest?.latestWorkAt ?? 0) > noticeReply.shownAt;
+          const exactCompletion = noticeReply.messageId !== undefined &&
+            deps.summaryAggregator.completedHeldReplyAfter(noticeReply.messageId, heldReplyCursor);
+          const uninterrupted = !deps.summaryAggregator.hasHeldTurnBoundaryAfter(heldReplyCursor);
+          noticeIdleReplay = latest !== null && !laterWork &&
+            (exactCompletion || (newerReply && uninterrupted));
+          if (newerReply && !noticeIdleReplay) {
+            // Still replay what is available; it cannot clear the observation of later work.
+            await trackObservedReply(session.id, noticeReply.shownAt);
+          }
+        }
+      }
     }
 
     if (previousSession?.id === session.id && modelChanged) {
@@ -417,19 +446,23 @@ export async function selectSessionById(
           session.id,
           session.directory,
           pickMessages,
-          pickBusy,
+          observedBusy !== false,
         );
       }
 
-      if (options.postSelectAction === "latest_assistant_response") {
-        safeBackgroundTask({
-          taskName: "sessions.sendLatestAssistantResponse",
-          task: () => sendLatestAssistantResponse(ctx.api, chatId, session.id, session.directory),
-        });
+      if (noticeReply) {
+        try {
+          const shown = await sendLatestAssistantResponse(ctx.api, chatId, session.id, session.directory, noticeReply, noticeIdleReplay);
+          if (shown && noticeReply.messageId) {
+            deps.summaryAggregator.markAssistantReplyReplayed(session.id, noticeReply.messageId);
+          }
+        } catch (error) {
+          logger.error("[Sessions] Failed to replay the notice reply:", error);
+        }
       }
     }
   } finally {
-    if (deliverPick && pickGeneration !== null) {
+    if (pickGeneration !== null) {
       releaseSessionPickHold(deps.summaryAggregator, pickGeneration);
     }
   }
@@ -724,17 +757,18 @@ function releaseSessionPickHold(
   });
 }
 
-async function readSessionBusy(sessionId: string, directory: string): Promise<boolean> {
+async function readSessionBusy(sessionId: string, directory: string): Promise<boolean | null> {
   try {
     const { data, error } = await opencodeClient.session.status({ directory });
     if (error || !data) {
       logger.warn("[Sessions] Failed to read session status for pick:", error);
-      return true;
+      return null;
     }
-    return data[sessionId]?.type === "busy";
+    const status = data[sessionId]?.type;
+    return status === "busy" || status === "retry";
   } catch (err) {
     logger.warn("[Sessions] Failed to read session status for pick:", err);
-    return true;
+    return null;
   }
 }
 
@@ -901,8 +935,8 @@ async function sendSessionPickTranscript(
 
   // The reply is in the chat now: its session stops carrying the unread mark. A send that threw
   // above leaves the mark where it was, and so does a reply that has not finished yet.
-  if (reply.completed !== undefined) {
-    markSessionReplyRead(sessionId, reply.completed);
+  if (reply.completed !== undefined && parts.length > 0) {
+    markSessionReplyRead(sessionId, reply.completed, !busy);
   }
 
   // A message sent after the shown reply started is still waiting for its own reply: show it
@@ -914,10 +948,18 @@ async function sendSessionPickTranscript(
   }
 }
 
+type NoticeReply = {
+  text: string;
+  messageId?: string | undefined;
+  shownAt: number | null;
+  completedBoundary?: number | undefined;
+  latestWorkAt: number;
+};
+
 async function loadLatestAssistantResponse(
   sessionId: string,
   directory: string,
-): Promise<{ text: string; shownAt: number | null } | null> {
+): Promise<NoticeReply | null> {
   try {
     const { data: messages, error } = await opencodeClient.session.messages({
       sessionID: sessionId,
@@ -930,9 +972,10 @@ async function loadLatestAssistantResponse(
       return null;
     }
 
-    const latestResponse = (messages as SessionMessageLike[]).reduce<{
+    const latestResponse = (messages as SessionPickMessage[]).reduce<{
       text: string;
       created: number;
+      messageId?: string | undefined;
       completedAt?: number | undefined;
       errored: boolean;
     } | null>((latest, message) => {
@@ -950,6 +993,7 @@ async function loadLatestAssistantResponse(
         return {
           text,
           created,
+          messageId: message.info.id,
           completedAt: message.info.time?.completed,
           errored: Boolean(message.info.error),
         };
@@ -966,7 +1010,14 @@ async function loadLatestAssistantResponse(
     // streaming is shown as it is, and clears nothing.
     return {
       text: latestResponse.text,
+      messageId: latestResponse.messageId,
       shownAt: latestResponse.errored ? null : (latestResponse.completedAt ?? null),
+      // The replay and observation must use the same history snapshot.
+      completedBoundary: findEligibleReply(messages as SessionPickMessage[], true)?.completed,
+      latestWorkAt: (messages as SessionPickMessage[]).reduce((latest, { info }) =>
+        info.role === "user" || (info.role === "assistant" && !info.summary)
+          ? Math.max(latest, info.time?.created ?? 0)
+          : latest, 0),
     };
   } catch (err) {
     logger.error("[Sessions] Error loading latest assistant response:", err);
@@ -979,12 +1030,9 @@ async function sendLatestAssistantResponse(
   chatId: number,
   sessionId: string,
   directory: string,
-): Promise<void> {
-  const response = await loadLatestAssistantResponse(sessionId, directory);
-  if (!response) {
-    return;
-  }
-
+  response: NoticeReply,
+  idle: boolean,
+): Promise<boolean> {
   const prepared = await prepareAssistantDocuments(
     response.text,
     directory,
@@ -1009,7 +1057,9 @@ async function sendLatestAssistantResponse(
 
   // The notification showed the reply itself, so the session stops carrying its mark; a failed
   // send threw above and leaves the mark standing.
-  if (response.shownAt !== null) {
-    markSessionReplyRead(sessionId, response.shownAt);
+  if (response.shownAt !== null && parts.length > 0) {
+    markSessionReplyRead(sessionId, response.shownAt, idle);
+    return true;
   }
+  return false;
 }

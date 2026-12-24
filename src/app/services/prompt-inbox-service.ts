@@ -1,10 +1,11 @@
-import { opencodeV2Client } from "../../opencode/client.js";
+import { opencodeServerVersion, opencodeV2Client, readInboxReceipts } from "../../opencode/client.js";
 import { logger } from "../../utils/logger.js";
 import {
   promptQueue,
   type QueuedPrompt,
   type QueuedPromptInbox,
 } from "../managers/prompt-queue-manager.js";
+import { getReplyInbox, recordReplyInboxReceipt } from "./session-reply-read-service.js";
 
 export type InboxWithdrawResult = "removed" | "gone" | "failed";
 
@@ -113,5 +114,27 @@ export async function reconcileInboxPrompts(sessionId: string): Promise<void> {
     }
   } catch (err) {
     logger.warn(`[PromptInbox] Failed to reconcile inbox: session=${sessionId}`, err);
+  }
+}
+
+/** Reconcile durable bell provenance without changing queue mirrors or sending pickup quotes. */
+export async function reconcileReplyInbox(sessionId: string): Promise<void> {
+  if (opencodeServerVersion !== "v2") return;
+  const pending = Object.entries(getReplyInbox(sessionId))
+    .filter(([, pickup]) => pickup === null)
+    .map(([inputId]) => inputId);
+  if (pending.length === 0) return;
+
+  try {
+    const waiting = await opencodeV2Client.session.inbox.list({ sessionID: sessionId });
+    const missing = pending.filter((inputId) => !waiting.data?.includes(inputId));
+    if (missing.length === 0) return;
+    const { data, error } = await readInboxReceipts(sessionId, missing);
+    if (error) {
+      logger.warn(`[ReplyRead] Could not reconcile inbox receipts for ${sessionId}:`, error);
+    }
+    for (const receipt of data ?? []) recordReplyInboxReceipt(sessionId, receipt);
+  } catch (error) {
+    logger.warn(`[ReplyRead] Could not check the inbox for ${sessionId}:`, error);
   }
 }

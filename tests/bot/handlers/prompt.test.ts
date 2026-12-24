@@ -51,6 +51,8 @@ vi.mock("../../../src/opencode/client.js", () => ({
     },
   },
   opencodeV2Client: { session: { promptAsync: mocked.v2InboxPromptMock } },
+  opencodeServerVersion: "v1",
+  submitTrackedV2Prompt: mocked.v2InboxPromptMock,
 }));
 
 vi.mock("../../../src/app/services/session-service.js", () => ({
@@ -68,6 +70,7 @@ vi.mock("../../../src/app/stores/settings-store.js", () => ({
   getCurrentProject: vi.fn(() => mocked.currentProject),
   getCurrentSession: vi.fn(() => mocked.currentSession),
   getTtsMode: mocked.getTtsModeMock,
+  getSessionReplyReadState: () => undefined,
 }));
 
 vi.mock("../../../src/app/services/agent-selection-service.js", () => ({

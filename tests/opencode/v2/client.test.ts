@@ -26,6 +26,7 @@ const fake = vi.hoisted(() => ({
       diff: vi.fn(),
       form: { reply: vi.fn(), cancel: vi.fn(), get: vi.fn() },
       inbox: { list: vi.fn(), cancel: vi.fn() },
+      log: vi.fn(),
       message: { get: vi.fn() },
     },
     message: { list: vi.fn() },
@@ -177,6 +178,63 @@ describe("opencode/v2/client", () => {
       baseUrl: "http://127.0.0.1:49374",
       headers: { Authorization: "Basic abc" },
     });
+  });
+
+  it("uses the reserved prompt ID on the actual V2 request", async () => {
+    const client = createClient() as unknown as V2ClientExtension;
+    const beforeDispatch = vi.fn(async () => {
+      expect(fake.client.session.prompt).not.toHaveBeenCalled();
+    });
+    fake.client.session.prompt.mockImplementation(async ({ id }: { id: string }) => ({ id }));
+
+    const result = await client.session.promptAsync({
+      sessionID: "ses-1", parts: [{ type: "text", text: "hello" }], delivery: "steer", beforeDispatch,
+    });
+
+    expect(fake.client.session.prompt).toHaveBeenCalledWith(
+      expect.objectContaining({ id: result.data?.inboxID, delivery: "steer" }),
+    );
+    expect(beforeDispatch).toHaveBeenCalledWith(result.data?.inboxID);
+    expect(result.data?.inboxID).toMatch(/^msg_/);
+  });
+
+  it("reads only matching durable pickup and withdrawal evidence", async () => {
+    const client = createClient() as unknown as V2ClientExtension;
+    fake.client.session.log.mockImplementation(async function* () {
+      yield { type: "session.inbox.delivered", data: { inboxID: "other" } };
+      yield { type: "session.inbox.cancelled", data: { inboxID: "withdrawn" } };
+      yield { type: "session.inbox.delivered", data: { inboxID: "taken" }, created: 1000, durable: { seq: 7 } };
+      yield { type: "log.synced" };
+    });
+
+    expect((await client.session.inbox.receipts("ses-1", ["withdrawn", "taken", "unknown"])).data)
+      .toEqual([
+        { kind: "cancelled", inputId: "withdrawn" },
+        { kind: "delivered", inputId: "taken", at: 1000, sequence: 7 },
+      ]);
+    expect(fake.client.session.log).toHaveBeenCalledWith(
+      { sessionID: "ses-1", follow: false }, { signal: expect.any(AbortSignal) },
+    );
+  });
+
+  it("does not reserve command tracking before preparation and gives skills their own inbox ID", async () => {
+    const client = createClient() as unknown as V2ClientExtension;
+    const beforeDispatch = vi.fn();
+    const params = { sessionID: "ses-1", command: "inspect", beforeDispatch };
+    fake.client.skill.list.mockRejectedValueOnce(new Error("not available"));
+    expect((await client.session.command(params)).error).toBeInstanceOf(Error);
+    expect(beforeDispatch).not.toHaveBeenCalled();
+
+    await client.session.command(params);
+    expect(beforeDispatch).toHaveBeenNthCalledWith(1);
+    expect(fake.client.session.command).toHaveBeenCalledTimes(1);
+
+    fake.client.skill.list.mockResolvedValueOnce({ data: [{ id: "inspect" }] });
+    await client.session.command(params);
+    expect(beforeDispatch).toHaveBeenNthCalledWith(2, expect.stringMatching(/^msg_/));
+    expect(fake.client.session.prompt).toHaveBeenCalledWith(
+      expect.objectContaining({ id: beforeDispatch.mock.calls[1]?.[0], skills: [{ id: "inspect" }] }),
+    );
   });
 
   it("returns the V2 inbox identity and reads a real compaction result through that id", async () => {
@@ -1214,6 +1272,8 @@ describe("opencode/v2/client", () => {
             yield { id: "evt-3", type: "server.connected", data: {} };
             yield {
               id: "evt-4",
+              created: 2000,
+              durable: { aggregateID: "ses-1", seq: 6, version: 1 },
               type: "session.inbox.delivered",
               data: { sessionID: "ses-1", inboxID: "msg-user" },
               ...located,
@@ -1237,7 +1297,7 @@ describe("opencode/v2/client", () => {
       if (target === "replacement server") {
         switchOpencodeServer({ url: "http://127.0.0.1:65432" });
         try {
-          expect((await read()).map((item) => item.type)).toEqual(["server.connected"]);
+          expect((await read()).map((item) => item.type)).toEqual(["server.connected", "prompt_inbox.receipt"]);
         } finally {
           __resetOpencodeServerTargetForTests();
         }
@@ -1247,10 +1307,11 @@ describe("opencode/v2/client", () => {
       const afterReconnect = await read();
       expect(afterReconnect.map((item) => item.type)).toEqual([
         "server.connected",
+        "prompt_inbox.receipt",
         "message.updated",
         "message.part.updated",
       ]);
-      expect(afterReconnect[1]).toMatchObject({
+      expect(afterReconnect[2]).toMatchObject({
         properties: { info: { id: "msg-user", role: "user" } },
       });
     },

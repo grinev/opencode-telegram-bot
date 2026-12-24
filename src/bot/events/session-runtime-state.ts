@@ -100,11 +100,10 @@ export class SessionRuntimeState {
   private readonly isMinimalWorkBlocked: SessionRuntimeStateOptions["isMinimalWorkBlocked"];
   private runningToolHooks: RunningToolHooks | null = null;
   private readonly assistantStreamModes = new Map<string, ResponseStreamingMode>();
-  // Full text of each streamed reply, and how much of it was already sent
-  // early, before a question or permission prompt. Both are prefixes of the
-  // message's full text.
+  // An early send can suppress a duplicate without proving that it reached Telegram.
   private readonly assistantLatestTexts = new Map<string, string>();
   private readonly assistantDeliveredTexts = new Map<string, string>();
+  private readonly assistantConfirmedPrefixes = new Map<string, string>();
   private readonly assistantDocumentOccurrences = new Map<string, Map<string, number>>();
   private readonly replyDocumentGates = new Map<
     string,
@@ -329,7 +328,7 @@ export class SessionRuntimeState {
   ) {
     const result =
       mode === "off"
-        ? { streamed: false, telegramMessageIds: [] }
+        ? { streamed: false, delivered: false, telegramMessageIds: [] }
         : await this.getAssistantStreamer(mode).complete(sessionId, messageId, payload, options);
     this.deleteAssistantResponseRecords(sessionId, messageId);
     return result;
@@ -348,7 +347,7 @@ export class SessionRuntimeState {
   ) {
     this.captureAssistantStreamMode(sessionId, messageId);
     const mode = this.getAssistantStreamMode(sessionId, messageId);
-    if (mode === "off") return { streamed: false, telegramMessageIds: [] };
+    if (mode === "off") return { streamed: false, delivered: false, telegramMessageIds: [] };
     return this.getAssistantStreamer(mode).complete(sessionId, messageId, payload, options);
   }
 
@@ -356,7 +355,7 @@ export class SessionRuntimeState {
     this.assistantLatestTexts.set(sessionKey(sessionId, messageId), text);
   }
 
-  /** Marks a reply's text as sent early; returns what was marked before. */
+  /** Suppresses a duplicate early send; this is not proof of Telegram delivery. */
   markAssistantTextDelivered(
     sessionId: string,
     messageId: string,
@@ -370,6 +369,20 @@ export class SessionRuntimeState {
       this.assistantDeliveredTexts.set(key, text);
     }
     return previousText;
+  }
+
+  confirmAssistantTextPrefix(sessionId: string, messageId: string, text: string): void {
+    this.assistantConfirmedPrefixes.set(sessionKey(sessionId, messageId), text);
+  }
+
+  wasSkippedAssistantTextShown(
+    sessionId: string,
+    messageId: string,
+    text: string,
+    remainingText: string,
+  ): boolean {
+    const skipped = text.slice(0, text.length - remainingText.length).trimEnd();
+    return (this.assistantConfirmedPrefixes.get(sessionKey(sessionId, messageId)) ?? "").startsWith(skipped);
   }
 
   /** Select each occurrence once across early delivery and final completion. */
@@ -447,7 +460,7 @@ export class SessionRuntimeState {
     return drafts;
   }
 
-  /** The part of a reply's full text that was not sent early. */
+  /** The part of a reply's full text that is not suppressed by an early send attempt. */
   stripDeliveredAssistantText(sessionId: string, messageId: string, text: string): string {
     const deliveredText = this.assistantDeliveredTexts.get(sessionKey(sessionId, messageId));
     if (!deliveredText) {
@@ -480,6 +493,7 @@ export class SessionRuntimeState {
     deleteSessionKeys(this.assistantStreamModes, sessionId);
     deleteSessionKeys(this.assistantLatestTexts, sessionId);
     deleteSessionKeys(this.assistantDeliveredTexts, sessionId);
+    deleteSessionKeys(this.assistantConfirmedPrefixes, sessionId);
     deleteSessionKeys(this.assistantDocumentOccurrences, sessionId);
     for (const keys of [
       this.assistantCompletionsStarted,
@@ -829,6 +843,7 @@ export class SessionRuntimeState {
     else if (previousSessionId !== null) deleteSessionKeys(this.assistantStreamModes, previousSessionId);
     this.assistantLatestTexts.clear();
     this.assistantDeliveredTexts.clear();
+    this.assistantConfirmedPrefixes.clear();
     this.assistantDocumentOccurrences.clear();
     for (const gate of this.replyDocumentGates.values()) gate.release();
     this.replyDocumentGates.clear();
@@ -861,6 +876,7 @@ export class SessionRuntimeState {
     this.assistantStreamModes.delete(key);
     this.assistantLatestTexts.delete(key);
     this.assistantDeliveredTexts.delete(key);
+    this.assistantConfirmedPrefixes.delete(key);
     this.begunReplies.delete(key);
   }
 

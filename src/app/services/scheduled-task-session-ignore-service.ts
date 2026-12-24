@@ -17,7 +17,9 @@ function pruneExpiredIgnores(
   ignores: ScheduledTaskSessionIgnoreInfo[],
   nowMs: number,
 ): ScheduledTaskSessionIgnoreInfo[] {
-  return ignores.filter((ignore) => isFreshIgnore(ignore, nowMs));
+  return ignores.filter(
+    (ignore) => ignore.retainedForReplyBell !== false || isFreshIgnore(ignore, nowMs),
+  );
 }
 
 async function mutateIgnores<T>(
@@ -25,11 +27,15 @@ async function mutateIgnores<T>(
     ignores: ScheduledTaskSessionIgnoreInfo[];
     result: T;
   },
+  confirmed = false,
 ): Promise<T> {
   const runMutation = async (): Promise<T> => {
     const currentIgnores = getScheduledTaskSessionIgnores();
     const { ignores, result } = mutator(currentIgnores);
-    await setScheduledTaskSessionIgnores(ignores);
+    const changed =
+      ignores.length !== currentIgnores.length ||
+      ignores.some((ignore, index) => ignore !== currentIgnores[index]);
+    if (changed) await setScheduledTaskSessionIgnores(ignores, confirmed);
     return result;
   };
 
@@ -45,6 +51,12 @@ export function isScheduledTaskSessionIgnored(sessionId: string, now = new Date(
   );
 }
 
+export function isScheduledTaskSessionExcludedFromReplyBell(sessionId: string): boolean {
+  return getScheduledTaskSessionIgnores().some(
+    (ignore) => ignore.sessionId === sessionId && ignore.retainedForReplyBell !== false,
+  );
+}
+
 export async function registerScheduledTaskSessionIgnore(
   sessionId: string,
   createdAt = new Date(),
@@ -56,15 +68,31 @@ export async function registerScheduledTaskSessionIgnore(
     );
 
     return {
-      ignores: [...nextIgnores, { sessionId, createdAt: createdAt.toISOString() }],
+      ignores: [
+        ...nextIgnores,
+        { sessionId, createdAt: createdAt.toISOString(), retainedForReplyBell: true },
+      ],
       result: undefined,
     };
-  });
+  }, true);
 }
 
 export async function removeScheduledTaskSessionIgnore(sessionId: string): Promise<void> {
   await mutateIgnores((ignores) => ({
     ignores: ignores.filter((ignore) => ignore.sessionId !== sessionId),
+    result: undefined,
+  }));
+}
+
+/** A deleted session still has its original background-notice suppression window. */
+export async function markScheduledTaskSessionDeleted(sessionId: string): Promise<void> {
+  await mutateIgnores((ignores) => ({
+    ignores: pruneExpiredIgnores(
+      ignores.map((ignore) =>
+        ignore.sessionId === sessionId ? { ...ignore, retainedForReplyBell: false } : ignore,
+      ),
+      Date.now(),
+    ),
     result: undefined,
   }));
 }

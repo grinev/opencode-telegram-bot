@@ -12,6 +12,7 @@ function event(type: string, data: Record<string, unknown>, located = true): Ope
     created: 1000,
     type,
     data,
+    durable: { aggregateID: SESSION, seq: 10, version: 1 },
     ...(located ? { location: { directory: DIRECTORY } } : {}),
   } as unknown as OpenCodeEvent;
 }
@@ -308,9 +309,12 @@ describe("opencode/v2/events", () => {
       event("session.inbox.delivered", { sessionID: SESSION, inboxID: "msg-user" }),
     ]);
 
-    expect(result.map((item) => item.type)).toEqual(["message.updated", "message.part.updated"]);
-    expect(result[0]).toMatchObject({ properties: { info: { id: "msg-user", role: "user" } } });
-    expect(result[1]).toMatchObject({ properties: { part: { text: "hello" } } });
+    expect(result.map((item) => item.type)).toEqual(["prompt_inbox.receipt", "message.updated", "message.part.updated"]);
+    expect(result[0]).toMatchObject({
+      properties: { receipt: { kind: "delivered", inputId: "msg-user", at: 1000, sequence: 10 } },
+    });
+    expect(result[1]).toMatchObject({ properties: { info: { id: "msg-user", role: "user" } } });
+    expect(result[2]).toMatchObject({ properties: { part: { text: "hello" } } });
   });
 
   it("signals an exact manual compaction without turning it into a user prompt", () => {
@@ -324,6 +328,7 @@ describe("opencode/v2/events", () => {
 
     expect(result).toMatchObject([
       { type: "manual_compaction.changed", properties: { inputID: "msg-start", phase: "started" } },
+      { type: "prompt_inbox.receipt", properties: { receipt: { kind: "cancelled", inputId: "msg-cancelled" } } },
       { type: "manual_compaction.changed", properties: { inputID: "msg-cancelled", phase: "cancelled" } },
       { type: "session.compacted", properties: { sessionID: SESSION } },
     ]);
@@ -343,9 +348,9 @@ describe("opencode/v2/events", () => {
 
       const result = payloads(createV2EventTranslator({ inbox }), [delivered]);
 
-      expect(result.map((item) => item.type)).toEqual(["message.updated", "message.part.updated"]);
-      expect(result[0]).toMatchObject({ properties: { info: { id: "msg-user", role: "user" } } });
-      expect(result[1]).toMatchObject({ properties: { part: { text: "hello" } } });
+      expect(result.map((item) => item.type)).toEqual(["prompt_inbox.receipt", "message.updated", "message.part.updated"]);
+      expect(result[1]).toMatchObject({ properties: { info: { id: "msg-user", role: "user" } } });
+      expect(result[2]).toMatchObject({ properties: { part: { text: "hello" } } });
       expect(inbox.size).toBe(0);
     });
 
@@ -359,13 +364,14 @@ describe("opencode/v2/events", () => {
       ]);
 
       expect(inbox.size).toBe(0);
-      expect(payloads(translate, [delivered])).toEqual([]);
+      expect(payloads(translate, [delivered]).map((item) => item.type)).toEqual(["prompt_inbox.receipt"]);
     });
 
     it("keeps the items to one subscription when none are passed in", () => {
       payloads(createV2EventTranslator(), [enqueued]);
 
-      expect(payloads(createV2EventTranslator(), [delivered])).toEqual([]);
+      expect(payloads(createV2EventTranslator(), [delivered]).map((item) => item.type))
+        .toEqual(["prompt_inbox.receipt"]);
     });
   });
 

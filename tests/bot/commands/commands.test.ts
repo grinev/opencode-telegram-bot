@@ -50,6 +50,7 @@ const mocked = vi.hoisted(() => ({
 
 vi.mock("../../../src/app/stores/settings-store.js", () => ({
   getCurrentProject: vi.fn(() => mocked.currentProject),
+  getSessionReplyReadState: () => undefined,
 }));
 
 vi.mock("../../../src/app/services/session-service.js", () => ({
@@ -70,6 +71,10 @@ vi.mock("../../../src/app/services/session-cache-service.js", () => ({
 }));
 
 vi.mock("../../../src/opencode/client.js", () => ({
+  submitTrackedCommand: async (params: unknown, beforeDispatch: () => Promise<(() => void) | void>) => {
+    (await beforeDispatch())?.();
+    return mocked.sessionCommandMock(params);
+  },
   opencodeClient: {
     command: {
       list: mocked.commandListMock,

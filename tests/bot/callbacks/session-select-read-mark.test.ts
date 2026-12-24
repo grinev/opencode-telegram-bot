@@ -1,9 +1,12 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import type { Event } from "@opencode-ai/sdk/v2";
+import { SummaryAggregator } from "../../../src/app/managers/summary-aggregation-manager.js";
 import {
   selectSessionById,
   type BackgroundSessionOpenDeps,
   type SessionSelectDeps,
 } from "../../../src/bot/callbacks/session-callback-handler.js";
+import { deferred } from "../../helpers/deferred.js";
 
 const mocked = vi.hoisted(() => ({
   getSession: vi.fn(),
@@ -16,6 +19,14 @@ const mocked = vi.hoisted(() => ({
   resolveProjectAgent: vi.fn(),
   getStoredModel: vi.fn(),
   markRead: vi.fn(),
+  captureBoundary: vi.fn(),
+  trackObserved: vi.fn(),
+  holdOutbound: vi.fn(),
+  drainOutbound: vi.fn(),
+  heldReplyCompletionCursor: vi.fn(),
+  completedHeldReplyAfter: vi.fn(),
+  hasHeldTurnBoundaryAfter: vi.fn(),
+  markAssistantReplyReplayed: vi.fn(),
   sendBotText: vi.fn(),
   sendRenderedBotPart: vi.fn(),
   getCurrentProject: vi.fn(),
@@ -45,6 +56,8 @@ vi.mock("../../../src/app/services/session-settings-service.js", () => ({
 }));
 vi.mock("../../../src/app/services/session-reply-read-service.js", () => ({
   markSessionReplyRead: mocked.markRead,
+  captureReplyBoundary: mocked.captureBoundary,
+  trackObservedReply: mocked.trackObserved,
 }));
 vi.mock("../../../src/app/services/agent-selection-service.js", () => ({
   getStoredAgent: () => "build",
@@ -112,9 +125,13 @@ function deps(): BackgroundSessionOpenDeps {
       getKeyboard: () => undefined,
     } as unknown as SessionSelectDeps["keyboardManager"],
     summaryAggregator: {
-      holdOutbound: () => 1,
+      holdOutbound: mocked.holdOutbound,
       hasDeferredOutbound: () => false,
-      drainOutbound: vi.fn(),
+      drainOutbound: mocked.drainOutbound,
+      getHeldReplyCompletionCursor: mocked.heldReplyCompletionCursor,
+      completedHeldReplyAfter: mocked.completedHeldReplyAfter,
+      hasHeldTurnBoundaryAfter: mocked.hasHeldTurnBoundaryAfter,
+      markAssistantReplyReplayed: mocked.markAssistantReplyReplayed,
     } as unknown as SessionSelectDeps["summaryAggregator"],
   };
 }
@@ -134,6 +151,14 @@ describe("clearing the unread reply mark on session selection", () => {
     mocked.resolveProjectAgent.mockReset().mockResolvedValue("build");
     mocked.getStoredModel.mockReset().mockReturnValue({ providerID: "p", modelID: "m" });
     mocked.markRead.mockReset();
+    mocked.captureBoundary.mockReset().mockResolvedValue(null);
+    mocked.trackObserved.mockReset();
+    mocked.holdOutbound.mockReset().mockReturnValue(1);
+    mocked.drainOutbound.mockReset().mockResolvedValue(undefined);
+    mocked.heldReplyCompletionCursor.mockReset().mockReturnValue(4);
+    mocked.completedHeldReplyAfter.mockReset().mockReturnValue(false);
+    mocked.hasHeldTurnBoundaryAfter.mockReset().mockReturnValue(false);
+    mocked.markAssistantReplyReplayed.mockReset();
     mocked.sendBotText.mockReset().mockResolvedValue(undefined);
     mocked.sendRenderedBotPart.mockReset().mockResolvedValue(undefined);
     mocked.getCurrentProject.mockReset().mockReturnValue({ id: "p1", worktree: "/repo", name: "repo" });
@@ -148,7 +173,21 @@ describe("clearing the unread reply mark on session selection", () => {
     });
 
     expect(mocked.sendRenderedBotPart).toHaveBeenCalledTimes(1);
-    expect(mocked.markRead).toHaveBeenCalledWith("s1", 250);
+    expect(mocked.markRead).toHaveBeenCalledWith("s1", 250, true);
+    expect(mocked.trackObserved).not.toHaveBeenCalled();
+  });
+
+  it("tracks a busy selection before replay and does not clear it with the older preview", async () => {
+    mocked.status.mockResolvedValue({ data: { s1: { type: "busy" } }, error: null });
+    mocked.sendRenderedBotPart.mockImplementation(async () => {
+      expect(mocked.trackObserved).toHaveBeenCalledWith("s1", 250);
+    });
+
+    await selectSessionById(context() as never, deps(), "s1", {
+      source: "menu", deleteCallbackMessage: true, removeCallbackReplyMarkup: false, postSelectAction: "preview",
+    });
+
+    expect(mocked.markRead).toHaveBeenCalledWith("s1", 250, false);
   });
 
   it("leaves the mark when the reply never reaches the chat", async () => {
@@ -177,6 +216,11 @@ describe("clearing the unread reply mark on session selection", () => {
   });
 
   it("marks the session read after the notification's own latest-reply send", async () => {
+    mocked.sendRenderedBotPart.mockImplementation(async () => {
+      expect(mocked.holdOutbound).toHaveBeenCalledOnce();
+      expect(mocked.drainOutbound).not.toHaveBeenCalled();
+      expect(mocked.markRead).not.toHaveBeenCalled();
+    });
     await selectSessionById(context() as never, deps(), "s1", {
       source: "background_notification",
       deleteCallbackMessage: false,
@@ -184,7 +228,178 @@ describe("clearing the unread reply mark on session selection", () => {
       postSelectAction: "latest_assistant_response",
     });
 
-    await vi.waitFor(() => expect(mocked.markRead).toHaveBeenCalledWith("s1", 250));
+    expect(mocked.markRead).toHaveBeenCalledWith("s1", 250, true);
+    expect(mocked.markAssistantReplyReplayed).toHaveBeenCalledWith("s1", "m1");
+    await vi.waitFor(() => expect(mocked.drainOutbound).toHaveBeenCalledOnce());
+  });
+
+  it("uses the same history for a busy notice observation and its replay", async () => {
+    mocked.status.mockImplementation(async () => {
+      mocked.messages.mockResolvedValue({
+        data: [{ info: { role: "assistant", time: { created: 290, completed: 300 } }, parts: [{ type: "text", text: "newer desktop answer" }] }],
+      });
+      return { data: { s1: { type: "busy" } }, error: null };
+    });
+
+    await selectSessionById(context() as never, deps(), "s1", {
+      source: "background_notification", deleteCallbackMessage: false, removeCallbackReplyMarkup: true,
+      postSelectAction: "latest_assistant_response",
+    });
+
+    expect(mocked.messages).toHaveBeenCalledOnce();
+    expect(mocked.trackObserved).toHaveBeenCalledWith("s1", 300);
+    expect(mocked.markRead).toHaveBeenCalledWith("s1", 300, false);
+  });
+
+  it("replays the latest notice reply when a new one finishes by the idle status check", async () => {
+    mocked.status.mockImplementation(async () => {
+      mocked.messages.mockResolvedValue({
+        data: [{ info: { role: "assistant", time: { created: 290, completed: 300 } }, parts: [{ type: "text", text: "answer just finished" }] }],
+      });
+      return { data: {}, error: null };
+    });
+
+    await selectSessionById(context() as never, deps(), "s1", {
+      source: "background_notification", deleteCallbackMessage: false, removeCallbackReplyMarkup: true,
+      postSelectAction: "latest_assistant_response",
+    });
+
+    expect(mocked.attachToSession).toHaveBeenCalledBefore(mocked.messages);
+    expect(mocked.sendRenderedBotPart).toHaveBeenCalledWith(expect.objectContaining({
+      part: { text: "answer just finished" },
+    }));
+    expect(mocked.markRead).toHaveBeenCalledWith("s1", 300, true);
+    expect(mocked.trackObserved).not.toHaveBeenCalled();
+  });
+
+  it("keeps the observation if the run goes idle but the notice still only shows the previous reply", async () => {
+    mocked.status.mockResolvedValueOnce({ data: { s1: { type: "busy" } }, error: null });
+    await selectSessionById(context() as never, deps(), "s1", {
+      source: "background_notification", deleteCallbackMessage: false, removeCallbackReplyMarkup: true,
+      postSelectAction: "latest_assistant_response",
+    });
+
+    expect(mocked.status).toHaveBeenCalledTimes(2);
+    expect(mocked.trackObserved).toHaveBeenCalledWith("s1", 250);
+    expect(mocked.markRead).toHaveBeenCalledWith("s1", 250, false);
+  });
+
+  it("shows a newer completion confirmed after the observed busy run goes idle", async () => {
+    mocked.status.mockResolvedValueOnce({ data: { s1: { type: "busy" } }, error: null });
+    mocked.messages.mockResolvedValueOnce({ data: replyMessages, error: null }).mockResolvedValueOnce({
+      data: [{ info: { id: "m2", role: "assistant", time: { created: 290, completed: 300 } }, parts: [{ type: "text", text: "new answer" }] }],
+      error: null,
+    });
+
+    await selectSessionById(context() as never, deps(), "s1", {
+      source: "background_notification", deleteCallbackMessage: false, removeCallbackReplyMarkup: true,
+      postSelectAction: "latest_assistant_response",
+    });
+
+    expect(mocked.trackObserved).toHaveBeenCalledWith("s1", 250);
+    expect(mocked.markRead).toHaveBeenCalledWith("s1", 300, true);
+    expect(mocked.markAssistantReplyReplayed).toHaveBeenCalledWith("s1", "m2");
+  });
+
+  it("uses the matching held completion as positive evidence when the snapshot already contains it", async () => {
+    mocked.status.mockResolvedValueOnce({ data: { s1: { type: "busy" } }, error: null });
+    mocked.completedHeldReplyAfter.mockReturnValue(true);
+
+    await selectSessionById(context() as never, deps(), "s1", {
+      source: "background_notification", deleteCallbackMessage: false, removeCallbackReplyMarkup: true,
+      postSelectAction: "latest_assistant_response",
+    });
+
+    expect(mocked.completedHeldReplyAfter).toHaveBeenCalledWith("m1", 4);
+    expect(mocked.markRead).toHaveBeenCalledWith("s1", 250, true);
+  });
+
+  it.each([true, false])(
+    "counts an exact SSE completion during the first status request, not before it (%s)",
+    async (duringStatusRequest) => {
+      const status = deferred<{ data: { s1: { type: "busy" } }; error: null }>();
+      const completionCursor = 5;
+      let heldCursor = duringStatusRequest ? 4 : completionCursor;
+      mocked.status.mockReturnValueOnce(status.promise);
+      mocked.heldReplyCompletionCursor.mockImplementation(() => heldCursor);
+      mocked.completedHeldReplyAfter.mockImplementation(
+        (id: string, cursor: number) => id === "m1" && completionCursor > cursor,
+      );
+
+      const selection = selectSessionById(context() as never, deps(), "s1", {
+        source: "background_notification",
+        deleteCallbackMessage: false,
+        removeCallbackReplyMarkup: true,
+        postSelectAction: "latest_assistant_response",
+      });
+      await vi.waitFor(() => expect(mocked.status).toHaveBeenCalledOnce());
+      heldCursor = completionCursor;
+      status.resolve({ data: { s1: { type: "busy" } }, error: null });
+      await selection;
+
+      expect(mocked.trackObserved).toHaveBeenCalledWith("s1", 250);
+      expect(mocked.markRead).toHaveBeenCalledWith("s1", 250, duringStatusRequest);
+    },
+  );
+
+  it("does not use a matching completion during status when a new busy turn then ends without text", async () => {
+    const status = deferred<{ data: { s1: { type: "busy" } }; error: null }>();
+    const aggregator = new SummaryAggregator();
+    const selectionDeps = { ...deps(), summaryAggregator: aggregator };
+    mocked.attachToSession.mockImplementation(async () => { aggregator.setSession("s1"); });
+    mocked.status.mockReturnValueOnce(status.promise);
+    const selection = selectSessionById(context() as never, selectionDeps, "s1", {
+      source: "background_notification",
+      deleteCallbackMessage: false,
+      removeCallbackReplyMarkup: true,
+      postSelectAction: "latest_assistant_response",
+    });
+    await vi.waitFor(() => expect(mocked.status).toHaveBeenCalledOnce());
+    const cursor = aggregator.getHeldReplyCompletionCursor();
+    const emit = (type: string, properties: object) =>
+      aggregator.processEvent({ type, properties } as Event);
+    const busy = () => emit("session.status", { sessionID: "s1", status: { type: "busy" } });
+    const idle = () => emit("session.idle", { sessionID: "s1" });
+    busy();
+    emit("message.updated", { info: { id: "m1", sessionID: "s1", role: "assistant", time: { created: 200 } } });
+    emit("message.part.updated", {
+      part: { id: "p1", sessionID: "s1", messageID: "m1", type: "text", text: "the answer" },
+    });
+    emit("message.updated", {
+      info: { id: "m1", sessionID: "s1", role: "assistant", time: { created: 200, completed: 250 } },
+    });
+    expect(aggregator.completedHeldReplyAfter("m1", cursor)).toBe(true);
+
+    idle();
+    busy();
+    status.resolve({ data: { s1: { type: "busy" } }, error: null });
+    idle();
+    await selection;
+
+    expect(aggregator.completedHeldReplyAfter("m1", cursor)).toBe(false);
+    expect(mocked.trackObserved).toHaveBeenCalledWith("s1", 250);
+    expect(mocked.markRead).toHaveBeenCalledWith("s1", 250, false);
+  });
+
+  it("keeps observing when OpenCode history confirms newer work despite a matching held completion", async () => {
+    mocked.status.mockResolvedValueOnce({ data: { s1: { type: "busy" } }, error: null });
+    mocked.completedHeldReplyAfter.mockReturnValue(true);
+    mocked.messages.mockResolvedValue({
+      data: [
+        ...replyMessages,
+        { info: { id: "next", role: "user", time: { created: 300 } }, parts: [{ type: "text", text: "next run" }] },
+      ],
+    });
+
+    await selectSessionById(context() as never, deps(), "s1", {
+      source: "background_notification",
+      deleteCallbackMessage: false,
+      removeCallbackReplyMarkup: true,
+      postSelectAction: "latest_assistant_response",
+    });
+
+    expect(mocked.trackObserved).toHaveBeenCalledWith("s1", 250);
+    expect(mocked.markRead).toHaveBeenCalledWith("s1", 250, false);
   });
 
   it("leaves the mark when the notification's reply send fails", async () => {
@@ -199,6 +414,7 @@ describe("clearing the unread reply mark on session selection", () => {
 
     await vi.waitFor(() => expect(mocked.error).toHaveBeenCalled());
     expect(mocked.markRead).not.toHaveBeenCalled();
+    expect(mocked.markAssistantReplyReplayed).not.toHaveBeenCalled();
   });
 
   it("leaves the mark when the reply the notification shows had failed", async () => {

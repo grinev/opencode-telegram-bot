@@ -52,6 +52,39 @@ export const opencodeClient = createClient();
 /** The V2-only operations of the same client; use only when `opencodeServerVersion` is "v2". */
 export const opencodeV2Client = opencodeClient as unknown as V2ClientExtension;
 
+export type InboxReceipt =
+  | { kind: "delivered"; inputId: string; at: number; sequence: number }
+  | { kind: "cancelled"; inputId: string };
+
+/** Run just before dispatch. A caller-supplied V2 inbox ID can be verified after a lost ack. */
+export type BeforeTrackedDispatch = (inputId?: string) => Promise<(() => void) | void>;
+
+export function submitTrackedV2Prompt(
+  params: Parameters<V2ClientExtension["session"]["promptAsync"]>[0],
+  beforeDispatch: BeforeTrackedDispatch,
+) {
+  return opencodeV2Client.session.promptAsync({ ...params, beforeDispatch });
+}
+
+export async function submitTrackedCommand(
+  params: Parameters<typeof opencodeClient.session.command>[0] & { command: string },
+  beforeDispatch: BeforeTrackedDispatch,
+) {
+  if (opencodeServerVersion === "v2") {
+    return opencodeV2Client.session.command({ ...params, beforeDispatch });
+  }
+  const begin = await beforeDispatch();
+  begin?.();
+  return opencodeClient.session.command(params);
+}
+
+/** An absent receipt is unresolved, not evidence that an input was cancelled. */
+export function readInboxReceipts(sessionId: string, inputIds: string[]) {
+  return opencodeServerVersion === "v2"
+    ? opencodeV2Client.session.inbox.receipts(sessionId, inputIds)
+    : Promise.resolve({ data: [], error: undefined });
+}
+
 export type OpencodeServerProbe =
   | { kind: "found"; version: OpencodeServerVersion; serverVersion: string; pid?: number }
   | { kind: "unauthorized" }

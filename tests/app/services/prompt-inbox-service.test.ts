@@ -1,14 +1,23 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const inboxMock = vi.hoisted(() => ({ list: vi.fn(), cancel: vi.fn() }));
+const inboxMock = vi.hoisted(() => ({
+  list: vi.fn(), cancel: vi.fn(), receipts: vi.fn(), tracked: vi.fn(), record: vi.fn(),
+}));
 
 vi.mock("../../../src/opencode/client.js", () => ({
+  opencodeServerVersion: "v2",
   opencodeV2Client: { session: { inbox: inboxMock } },
+  readInboxReceipts: inboxMock.receipts,
+}));
+vi.mock("../../../src/app/services/session-reply-read-service.js", () => ({
+  getReplyInbox: inboxMock.tracked,
+  recordReplyInboxReceipt: inboxMock.record,
 }));
 
 import { promptQueue, type QueuedPrompt } from "../../../src/app/managers/prompt-queue-manager.js";
 import {
   reconcileInboxPrompts,
+  reconcileReplyInbox,
   withdrawInboxPrompt,
   withdrawPromptQueue,
 } from "../../../src/app/services/prompt-inbox-service.js";
@@ -27,6 +36,9 @@ describe("app/services/prompt-inbox-service", () => {
     promptQueue.__resetForTests();
     inboxMock.list.mockReset().mockResolvedValue({ data: [], error: undefined });
     inboxMock.cancel.mockReset().mockResolvedValue({ data: true, error: undefined });
+    inboxMock.tracked.mockReset().mockReturnValue({});
+    inboxMock.receipts.mockReset().mockResolvedValue({ data: [], error: undefined });
+    inboxMock.record.mockReset();
   });
 
   describe("withdrawInboxPrompt", () => {
@@ -117,5 +129,20 @@ describe("app/services/prompt-inbox-service", () => {
 
       expect(inboxMock.list).not.toHaveBeenCalled();
     });
+  });
+
+  it("only releases durable receipts for submitted IDs no longer listed as waiting", async () => {
+    const delivered = { kind: "delivered", inputId: "taken", at: 1000, sequence: 10 };
+    const cancelled = { kind: "cancelled", inputId: "withdrawn" };
+    inboxMock.tracked.mockReturnValue({ taken: null, waiting: null, withdrawn: null, unknown: null });
+    inboxMock.list.mockResolvedValue({ data: ["waiting"] });
+    inboxMock.receipts.mockResolvedValue({ data: [delivered, cancelled] });
+    mirror("waiting");
+
+    await reconcileReplyInbox("ses-1");
+
+    expect(inboxMock.receipts).toHaveBeenCalledWith("ses-1", ["taken", "withdrawn", "unknown"]);
+    expect(inboxMock.record.mock.calls).toEqual([["ses-1", delivered], ["ses-1", cancelled]]);
+    expect(promptQueue.list().map((item) => item.inbox?.inboxId)).toEqual(["waiting"]);
   });
 });

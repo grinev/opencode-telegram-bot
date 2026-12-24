@@ -5,6 +5,7 @@ import { logger } from "../../utils/logger.js";
 import type { GoalManager } from "../managers/goal-manager.js";
 import type { GoalNotice, GoalState } from "../types/goal.js";
 import { isNoActiveGoalReason, localizeGoalReason } from "../formatters/goal-text.js";
+import { dispatchTrackedReply } from "./session-reply-read-service.js";
 
 export type GoalReadResult =
   | { kind: "goal"; goal: GoalState }
@@ -77,6 +78,7 @@ export class GoalService {
       model: { providerID: string; modelID: string };
       variant?: string;
     },
+    trackReply = false,
   ): Promise<GoalCommandResult> {
     if (!this.available()) {
       return { kind: "unsupported" };
@@ -84,7 +86,12 @@ export class GoalService {
 
     let error: unknown;
     try {
-      ({ error } = await opencodeV2Client.goal.command({ sessionID: sessionId, directory, text, ...selection }));
+      const request = { sessionID: sessionId, directory, text, ...selection };
+      ({ error } = await (trackReply
+        ? dispatchTrackedReply({ id: sessionId, directory }, (beforeDispatch) =>
+            opencodeV2Client.goal.command({ ...request, beforeDispatch }),
+          )
+        : opencodeV2Client.goal.command(request)));
     } catch (caught) {
       if (isUnsupported(caught, "command")) {
         this.capability = "unsupported";

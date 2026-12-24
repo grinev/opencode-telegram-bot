@@ -20,6 +20,7 @@ import type { InteractionState } from "../../app/types/interaction.js";
 import { DEFAULT_ALLOWED_INTERACTION_COMMANDS } from "../../app/managers/interaction-manager.js";
 import { getStoredAgent, resolveProjectAgent } from "../../app/services/agent-selection-service.js";
 import { getStoredModel } from "../../app/services/model-selection-service.js";
+import { dispatchTrackedReply } from "../../app/services/session-reply-read-service.js";
 import { safeBackgroundTask } from "../../utils/safe-background-task.js";
 import { logger } from "../../utils/logger.js";
 import { t } from "../../i18n/index.js";
@@ -37,7 +38,7 @@ import {
   markAttachedSessionBusy,
   markAttachedSessionIdle,
 } from "../../app/services/attach-service.js";
-import { opencodeClient } from "../../opencode/client.js";
+import { opencodeClient, submitTrackedCommand } from "../../opencode/client.js";
 import {
   buildCommandsConfirmKeyboard,
   buildCommandsListKeyboard,
@@ -342,7 +343,7 @@ export async function executeCommand(
   safeBackgroundTask({
     taskName: "session.command",
     task: () =>
-      opencodeClient.session.command({
+      dispatchTrackedReply(session, (beforeDispatch) => submitTrackedCommand({
         sessionID: session.id,
         directory: session.directory,
         command: params.commandName,
@@ -350,7 +351,7 @@ export async function executeCommand(
         agent: currentAgent,
         ...(model !== undefined ? { model } : {}),
         ...(storedModel.variant !== undefined ? { variant: storedModel.variant } : {}),
-      }),
+      }, beforeDispatch)),
     onSuccess: ({ error }) => {
       if (error) {
         deps.foregroundSessionState.markIdle(session.id);

@@ -6,6 +6,7 @@ import { extractErrorMessage } from "../../utils/opencode-error.js";
 import { checkFolderPresence } from "./folder-presence-service.js";
 import {
   cleanupScheduledTaskSessionIgnores,
+  markScheduledTaskSessionDeleted,
   registerScheduledTaskSessionIgnore,
 } from "./scheduled-task-session-ignore-service.js";
 import type { AssistantRunStep } from "../formatters/assistant-run-footer-formatter.js";
@@ -627,7 +628,9 @@ export async function executeScheduledTask(
   } finally {
     if (sessionId && deleteTemporarySession) {
       try {
-        await opencodeClient.session.delete({ sessionID: sessionId });
+        const { data, error } = await opencodeClient.session.delete({ sessionID: sessionId });
+        if (error || data !== true) throw error || new Error("Session deletion was not confirmed");
+        await markScheduledTaskSessionDeleted(sessionId);
       } catch (error) {
         logger.warn(
           `[ScheduledTaskExecutor] Failed to delete temporary session: sessionId=${sessionId}`,

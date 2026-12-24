@@ -1,5 +1,6 @@
 import type { AssistantMessage, Event, Part, Session, ToolState } from "@opencode-ai/sdk/v2";
 import type { FormInfo, OpenCodeEvent, SessionInboxItem } from "@opencode/client";
+import type { InboxReceipt } from "../client.js";
 import { isGoalInternalMetadata } from "./goal-message.js";
 import {
   toolContentText,
@@ -33,6 +34,20 @@ function manualCompactionSignal(
 
 function liveToolActivitySignal(id: string, sessionID: string, callID: string): Event {
   return { id, type: "tool.live_activity", properties: { sessionID, callID } } as unknown as Event;
+}
+
+function inboxReceiptSignal(
+  event: Extract<OpenCodeEvent, { type: "session.inbox.delivered" | "session.inbox.cancelled" }>,
+): Event {
+  const { sessionID, inboxID: inputId } = event.data;
+  const receipt: InboxReceipt = event.type === "session.inbox.delivered"
+    ? { kind: "delivered", inputId, at: event.created, sequence: event.durable.seq }
+    : { kind: "cancelled", inputId };
+  return {
+    id: `${event.id}:receipt`,
+    type: "prompt_inbox.receipt",
+    properties: { sessionID, receipt },
+  } as unknown as Event;
 }
 
 type ToolInput = Record<string, unknown>;
@@ -445,22 +460,25 @@ export function createV2EventTranslator(options: V2EventTranslatorOptions = {}) 
       case "session.inbox.cancelled": {
         const item = inbox.get(event.data.inboxID);
         inbox.delete(event.data.inboxID);
+        const receipt = inboxReceiptSignal(event);
         return !item || item.type === "compaction"
-          ? [manualCompactionSignal(event.id, event.data.sessionID, event.data.inboxID, "cancelled")]
-          : [];
+          ? [receipt, manualCompactionSignal(event.id, event.data.sessionID, event.data.inboxID, "cancelled")]
+          : [receipt];
       }
 
       case "session.inbox.delivered": {
         const item = inbox.get(event.data.inboxID);
         inbox.delete(event.data.inboxID);
+        const receipt = inboxReceiptSignal(event);
         if (item?.type === "compaction") {
-          return [manualCompactionSignal(event.id, event.data.sessionID, event.data.inboxID, "delivered")];
+          return [receipt, manualCompactionSignal(event.id, event.data.sessionID, event.data.inboxID, "delivered")];
         }
         if (!item || item.type !== "user" || isGoalInternalMetadata(item.payload.metadata)) {
-          return [];
+          return [receipt];
         }
         const { sessionID, inboxID } = event.data;
         return [
+          receipt,
           {
             id: `${event.id}:message`,
             type: "message.updated",

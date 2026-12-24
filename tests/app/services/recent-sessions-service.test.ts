@@ -17,6 +17,7 @@ vi.mock("../../../src/opencode/client.js", () => ({ opencodeServerVersion: "v2",
 } }));
 vi.mock("../../../src/app/stores/settings-store.js", () => ({ getCurrentSession: () => mocked.attached }));
 vi.mock("../../../src/app/services/session-reply-read-service.js", () => ({ loadUnreadReplySessionIds: mocked.unread }));
+vi.mock("../../../src/app/services/prompt-inbox-service.js", () => ({ reconcileReplyInbox: vi.fn() }));
 vi.mock("../../../src/utils/logger.js", () => ({ logger: { debug: vi.fn(), info: vi.fn(), warn: mocked.warn, error: vi.fn() } }));
 
 const session = (id: string, directory: string, updated: number) => ({
@@ -299,6 +300,16 @@ describe("cross-project recent session snapshot", () => {
     const rows = await loadRecentSessions(10);
 
     expect(rows.map((row) => row.status)).toEqual(["question", "permission", "running", "unread"]);
+  });
+
+  it("does not render a bell if a row became the current session during the snapshot", async () => {
+    mocked.list.mockResolvedValue({ data: [session("s", "/one", 1)], error: null });
+    mocked.unread.mockImplementation(async () => {
+      mocked.attached = { id: "s", directory: "/one" };
+      return new Set(["s"]);
+    });
+
+    expect((await loadRecentSessions(10))[0]?.status).toBe("idle");
   });
 
   it("lists the folders the recent menu would show without asking for their statuses", async () => {

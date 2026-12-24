@@ -14,6 +14,8 @@ import {
   type SessionInfo,
 } from "@opencode/client";
 import { Service } from "@opencode/client/service";
+import { randomUUID } from "node:crypto";
+import type { BeforeTrackedDispatch, InboxReceipt } from "../client.js";
 import type { V2CompactionState } from "../manual-compaction.js";
 import { getOpencodeServerTargetRevision } from "../server-target.js";
 import { createV2EventTranslator, type V1GlobalEvent } from "./events.js";
@@ -53,6 +55,7 @@ interface PromptParams {
   parts: Array<TextPartInput | FilePartInput>;
   /** Where the prompt waits while the session is busy; the default is `queue`. */
   delivery?: V2InboxDelivery;
+  beforeDispatch?: BeforeTrackedDispatch;
 }
 
 /**
@@ -71,10 +74,12 @@ export interface V2ClientExtension {
     promptAsync: (
       params: PromptParams & { directory?: string; delivery: V2InboxDelivery },
     ) => Promise<Result<{ inboxID: string }>>;
+    command: (params: CommandParams) => Promise<Result<undefined>>;
     inbox: {
       /** Ids of the messages still waiting in the session inbox. */
       list: (params: { sessionID: string }) => Promise<Result<string[]>>;
       cancel: (params: { sessionID: string; inboxID: string }) => Promise<Result<true>>;
+      receipts: (sessionId: string, inputIds: string[]) => Promise<Result<InboxReceipt[]>>;
     };
     /** The net session diff, or null if OpenCode rejects a range spanning a location change. */
     dashboardDiff: (sessionID: string) => Promise<Result<SnapshotFileDiff[] | null>>;
@@ -119,6 +124,7 @@ export interface V2ClientExtension {
       agent?: string;
       model?: { providerID: string; modelID: string };
       variant?: string;
+      beforeDispatch?: BeforeTrackedDispatch;
     }) => Promise<Result<true>>;
   };
 }
@@ -130,6 +136,7 @@ interface CommandParams {
   agent?: string;
   model?: string;
   variant?: string;
+  beforeDispatch?: BeforeTrackedDispatch;
 }
 
 const HEARTBEAT_INTERVAL_MS = 10_000;
@@ -396,8 +403,12 @@ export function createV2OpencodeClient(options: V2ClientOptions): OpencodeClient
       params.variant,
     );
     const { text, files } = toV2PromptInput(params.parts);
+    const id = params.beforeDispatch ? `msg_${randomUUID()}` : undefined;
+    const begin = await params.beforeDispatch?.(id);
+    begin?.();
     return client.session.prompt({
       sessionID: params.sessionID,
+      ...(id !== undefined ? { id } : {}),
       text: params.system ? `${params.system}\n\n${text}` : text,
       ...(files.length > 0 ? { files } : {}),
       delivery: params.delivery ?? "queue",
@@ -495,14 +506,20 @@ export function createV2OpencodeClient(options: V2ClientOptions): OpencodeClient
     const skills = await client.skill.list();
     const text = params.arguments ?? "";
     if (skills.data.some((skill) => skill.id === params.command)) {
+      const id = params.beforeDispatch ? `msg_${randomUUID()}` : undefined;
+      const begin = await params.beforeDispatch?.(id);
+      begin?.();
       await client.session.prompt({
         sessionID: params.sessionID,
+        ...(id !== undefined ? { id } : {}),
         text: text || `/${params.command}`,
         skills: [{ id: params.command }],
         delivery: "queue",
       });
       return;
     }
+    const begin = await params.beforeDispatch?.();
+    begin?.();
     await client.session.command({
       sessionID: params.sessionID,
       name: params.command,
@@ -854,6 +871,24 @@ export function createV2OpencodeClient(options: V2ClientOptions): OpencodeClient
             });
             return true as const;
           }),
+        receipts: (sessionId: string, inputIds: string[]) =>
+          run(async () => {
+            const remaining = new Set(inputIds);
+            const receipts: InboxReceipt[] = [];
+            if (remaining.size === 0) return receipts;
+            const options = { signal: AbortSignal.timeout(3_000) };
+            for await (const event of client.session.log({ sessionID: sessionId, follow: false }, options)) {
+              if (event.type === "log.synced") break;
+              if (event.type !== "session.inbox.delivered" && event.type !== "session.inbox.cancelled") continue;
+              const inputId = event.data.inboxID;
+              if (!remaining.delete(inputId)) continue;
+              receipts.push(event.type === "session.inbox.delivered"
+                ? { kind: "delivered", inputId, at: event.created, sequence: event.durable.seq }
+                : { kind: "cancelled", inputId });
+              if (remaining.size === 0) break;
+            }
+            return receipts;
+          }),
       },
       manualCompaction: {
         start: (sessionID: string, id: string) =>
@@ -1049,6 +1084,7 @@ export function createV2OpencodeClient(options: V2ClientOptions): OpencodeClient
         agent?: string;
         model?: { providerID: string; modelID: string };
         variant?: string;
+        beforeDispatch?: BeforeTrackedDispatch;
       }) => {
         try {
           await applySelection(
@@ -1063,6 +1099,8 @@ export function createV2OpencodeClient(options: V2ClientOptions): OpencodeClient
           return { data: undefined, error: { name: "GoalSelectionError", cause: error } };
         }
         try {
+          const begin = await params.beforeDispatch?.();
+          begin?.();
           await client.session.command({
             sessionID: params.sessionID,
             name: "goal",

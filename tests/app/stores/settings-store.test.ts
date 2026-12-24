@@ -21,6 +21,7 @@ import {
   getShowConnectionNotices,
   getShowThinkingContent,
   getScheduledTasks,
+  getScheduledTaskSessionIgnores,
   getTtsMode,
   loadSettings,
   setCurrentProject,
@@ -492,11 +493,17 @@ describe("app/stores/settings-store", () => {
     expect(state?.baselineAt).toBeGreaterThanOrEqual(before);
   });
 
-  it("keeps the unread reply baseline and positions across a restart", async () => {
+  it("drops legacy unread marks on upgrade but keeps read positions and new tracking", async () => {
     await writeFile(
       path.join(tempHome, "settings.json"),
       JSON.stringify({
-        sessionReplyReadState: { baselineAt: 1000, sessions: { s: { readAt: 2000, unreadAt: 3000 } } },
+        sessionReplyReadState: {
+          baselineAt: 1000,
+          sessions: {
+            legacy: { readAt: 2000, unreadAt: 3000 },
+            tracked: { subscriptions: [{ after: null }], unreadAt: 3500, inbox: { waiting: null } },
+          },
+        },
       }),
     );
 
@@ -504,8 +511,31 @@ describe("app/stores/settings-store", () => {
 
     expect(getSessionReplyReadState()).toEqual({
       baselineAt: 1000,
-      sessions: { s: { readAt: 2000, unreadAt: 3000 } },
+      sessions: {
+        legacy: { readAt: 2000 },
+        tracked: { subscriptions: [{ after: null }], unreadAt: 3500, inbox: { waiting: null } },
+      },
     });
+    await flushSettings();
+    expect(JSON.parse(await readFile(path.join(tempHome, "settings.json"), "utf-8")).sessionReplyReadState)
+      .toEqual(getSessionReplyReadState());
+  });
+
+  it("migrates still-known scheduled IDs without re-retaining a confirmed-deleted one", async () => {
+    const createdAt = "2026-03-16T10:00:00.000Z";
+    await writeFile(path.join(tempHome, "settings.json"), JSON.stringify({
+      scheduledTaskSessionIgnores: [
+        { sessionId: "legacy", createdAt },
+        { sessionId: "deleted", createdAt, retainedForReplyBell: false },
+      ],
+    }));
+
+    await loadSettings();
+
+    expect(getScheduledTaskSessionIgnores()).toEqual([
+      { sessionId: "legacy", createdAt, retainedForReplyBell: true },
+      { sessionId: "deleted", createdAt, retainedForReplyBell: false },
+    ]);
   });
 
   it("persists the unread reply state to settings.json", async () => {

@@ -137,6 +137,7 @@ export async function handleGoalCallback(ctx: Context, deps: GoalCallbackDeps): 
     confirmation.directory,
     text,
     selection,
+    true,
   );
   if (getCurrentSession()?.id !== confirmation.sessionId) return true;
   if (ran.kind === "unsupported") {
