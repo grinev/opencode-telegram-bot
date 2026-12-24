@@ -333,7 +333,10 @@ class EventSubscriptionService implements BotEventSubscriptionService {
     if (session) {
       this.reconcileTitle(session, true);
       logger.debug(`[Bot] Reconciling the session inbox after reconnect: session=${session.id}`);
-      reconcileInboxPrompts(session.id).catch((error) => {
+      reconcileInboxPrompts(
+        session.id,
+        this.deps.externalUserInputSuppressionManager,
+      ).catch((error) => {
         logger.warn("[Bot] Failed to reconcile the session inbox after reconnect:", error);
       });
       this.deps.goalService.forgetCapability();

@@ -1,5 +1,5 @@
 import { logger } from "../../utils/logger.js";
-import type { IncomingPrompt } from "../types/prompt.js";
+import type { IncomingPrompt, PromptResponseMode } from "../types/prompt.js";
 import type { QueuedPromptInbox } from "./prompt-queue-manager.js";
 
 /** Agent, model and variant the chat had when the session was detached. */
@@ -13,7 +13,7 @@ export interface HandoverSelection {
 /** A V1 prompt the bot still holds for a detached session. */
 export interface HandedOverPrompt extends IncomingPrompt {
   selection: HandoverSelection;
-  responseMode?: "text_only" | "text_and_tts";
+  responseMode?: PromptResponseMode;
 }
 
 /** What waits for one session the bot was detached from. */

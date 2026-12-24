@@ -25,7 +25,15 @@ export type AbortCommandDeps = Pick<
   | "interruptSubagents"
   | "keyboardManager"
   | "resetInteractions"
-> & Partial<Pick<AppContainer, "manualCompaction" | "captureMinimalProgressEnd">>;
+> &
+  Partial<
+    Pick<
+      AppContainer,
+      | "manualCompaction"
+      | "captureMinimalProgressEnd"
+      | "externalUserInputSuppressionManager"
+    >
+  >;
 
 interface AbortCurrentOperationOptions {
   notifyUser?: boolean;
@@ -102,7 +110,7 @@ export async function abortCurrentOperation(
     }
     // Awaited: a prompt still waiting in the OpenCode V2 inbox must not start a new turn
     // once the current one is interrupted.
-    await withdrawPromptQueue("abort_command");
+    await withdrawPromptQueue("abort_command", deps.externalUserInputSuppressionManager);
     // The interactions reset drops the waiting mode, so the attachment has to go with it -
     // otherwise it would ride along on the next, unrelated prompt with no confirmation left.
     promptAttachment.clear("abort_command");

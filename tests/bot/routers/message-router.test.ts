@@ -311,7 +311,10 @@ describe("bot/routers/message-router", () => {
 
         await handler(ctx, vi.fn());
 
-        expect(withdrawInboxPromptMock).toHaveBeenCalledWith(item);
+        expect(withdrawInboxPromptMock).toHaveBeenCalledWith(
+          item,
+          expect.objectContaining({ clearInbox: expect.any(Function) }),
+        );
         expect(ctx.reply).toHaveBeenCalledWith(t(replyKey), expect.anything());
       },
     );

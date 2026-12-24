@@ -178,6 +178,35 @@ describe("bot/commands/messages", () => {
     });
   });
 
+  it("shows only the original user text when a stored prompt has a TTS note", async () => {
+    const note = "Your reply will be converted to speech.";
+    const originalNote = config.tts.notePrompt;
+    config.tts.notePrompt = note;
+    try {
+      const created = new Date(2026, 4, 30, 14, 5).getTime();
+      mocked.sessionMessagesMock.mockResolvedValue({
+        data: [makeUserMessage("m1", `Review README\n[Note: ${note}]`, created)],
+        error: null,
+      });
+
+      const ctx = createCommandContext(201);
+      await messagesCommand(ctx as never, testDeps);
+
+      const [, options] = defined((ctx.reply as ReturnType<typeof vi.fn>).mock.calls[0]) as [
+        string,
+        { reply_markup: { inline_keyboard: Array<Array<{ text: string }>> } },
+      ];
+      expect(options.reply_markup.inline_keyboard[0]?.[0]?.text).toContain("Review README");
+      expect(options.reply_markup.inline_keyboard[0]?.[0]?.text).not.toContain(note);
+      const state = container.interactionManager.getSnapshot();
+      expect(state?.metadata.messages).toEqual([
+        { id: "m1", text: "Review README", created },
+      ]);
+    } finally {
+      config.tts.notePrompt = originalNote;
+    }
+  });
+
   it("asks to select project when project is missing", async () => {
     mocked.currentProject = null;
 

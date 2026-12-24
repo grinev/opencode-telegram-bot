@@ -665,6 +665,7 @@ export function registerAssistantResponseHandlers(deps: AssistantResponseDeps): 
       // A V2 user message carries the inbox id it waited under.
       const mirrored = promptQueue.findByInboxId(messageId);
       if (mirrored) {
+        deps.externalUserInputSuppressionManager.clearInbox(sessionId, messageId);
         const minimalClosed = endMinimal?.();
         if (minimalClosed) await minimalClosed;
         promptQueue.removeById(mirrored.id);
@@ -675,6 +676,10 @@ export function registerAssistantResponseHandlers(deps: AssistantResponseDeps): 
       promptQueue.rememberDeliveredInboxId(messageId);
       // A prompt handed over at /detach can no longer be withdrawn once picked up.
       promptHandover.forgetInboxId(messageId);
+      const suppressedInbox = deps.externalUserInputSuppressionManager.consumeInbox(
+        sessionId,
+        messageId,
+      );
 
       const destination = policy.getDestination(sessionId);
       if (!destination) {
@@ -689,6 +694,7 @@ export function registerAssistantResponseHandlers(deps: AssistantResponseDeps): 
           sessionId,
           text: messageText,
           consumeSuppressedInput: (incomingSessionId, incomingText) =>
+            suppressedInbox ||
             deps.externalUserInputSuppressionManager.consume(incomingSessionId, incomingText),
         });
       } catch (err) {

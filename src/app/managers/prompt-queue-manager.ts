@@ -1,5 +1,5 @@
 import { logger } from "../../utils/logger.js";
-import type { IncomingPrompt } from "../types/prompt.js";
+import type { IncomingPrompt, PromptResponseMode } from "../types/prompt.js";
 
 export const MAX_QUEUED_PROMPTS = 5;
 /** Maximum raw Telegram media bytes retained by all queued prompts. */
@@ -18,7 +18,7 @@ export interface QueuedPromptInbox {
 export interface QueuedPrompt extends IncomingPrompt {
   id: string;
   displayText: string;
-  responseMode?: "text_only" | "text_and_tts";
+  responseMode?: PromptResponseMode;
   mediaBytes: number;
   /** Set when the prompt waits in OpenCode rather than in the bot: this item only mirrors it. */
   inbox?: QueuedPromptInbox;
@@ -26,13 +26,13 @@ export interface QueuedPrompt extends IncomingPrompt {
 
 export interface InboxPromptInput {
   displayText: string;
-  responseMode?: "text_only" | "text_and_tts";
+  responseMode?: PromptResponseMode;
   inbox: QueuedPromptInbox;
 }
 
 export interface QueuedPromptInput extends IncomingPrompt {
   displayText?: string;
-  responseMode?: "text_only" | "text_and_tts";
+  responseMode?: PromptResponseMode;
   /** Raw media bytes from Telegram file_size metadata, before base64 encoding. */
   mediaBytes?: number;
 }

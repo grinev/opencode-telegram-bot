@@ -1,5 +1,6 @@
 import { t } from "../../i18n/index.js";
 import { truncateExternalUserInputText } from "./external-user-input-service.js";
+import { stripTtsNoteForDisplay } from "./tts-note-service.js";
 import { buildQuotedNotification, type QuotedNotification } from "./quoted-notification.js";
 
 export interface SessionPickPart {
@@ -37,6 +38,11 @@ function extractText(parts: SessionPickPart[]): string | null {
     .map((part) => part.text ?? "")
     .join("");
   return text.trim().length > 0 ? text : null;
+}
+
+function extractUserText(parts: SessionPickPart[]): string | null {
+  const text = extractText(parts);
+  return text ? stripTtsNoteForDisplay(text) : null;
 }
 
 function fileLines(parts: SessionPickPart[]): string[] {
@@ -92,7 +98,7 @@ export function findLatestUserPrompt(messages: SessionPickMessage[]): SessionPic
     if (message.info.role !== "user") {
       continue;
     }
-    if (!extractText(message.parts) && fileLines(message.parts).length === 0) {
+    if (!extractUserText(message.parts) && fileLines(message.parts).length === 0) {
       continue;
     }
 
@@ -131,7 +137,7 @@ export function findPendingUserPrompt(
 }
 
 export function buildSessionPickQuote(message: SessionPickMessage): QuotedNotification | null {
-  const text = extractText(message.parts);
+  const text = extractUserText(message.parts);
   const body = text ?? fileLines(message.parts).join("\n");
   const normalized = body.replace(/\r\n/g, "\n").trim();
   if (!normalized) {

@@ -19,6 +19,7 @@ export async function resetSingletonState(): Promise<void> {
     attachServiceModule,
     settingsModule,
     { setUpgradeRunning },
+    { setActiveExternalUserInputSuppressionManager },
   ] = await Promise.all([
     import("../../src/opencode/events.js"),
     import("../../src/app/services/session-cache-service.js"),
@@ -39,6 +40,7 @@ export async function resetSingletonState(): Promise<void> {
     import("../../src/app/services/attach-service.js"),
     import("../../src/app/stores/settings-store.js"),
     import("../../src/opencode/upgrade-lock.js"),
+    import("../../src/app/managers/external-input-suppression-manager.js"),
   ]);
 
   stopEventListening();
@@ -53,6 +55,7 @@ export async function resetSingletonState(): Promise<void> {
   __resetServerHealthStateForTests();
   __resetOpencodeServerTargetForTests();
   setUpgradeRunning(false);
+  setActiveExternalUserInputSuppressionManager(null);
 
   if ("flushSettings" in settingsModule && typeof settingsModule.flushSettings === "function") {
     await settingsModule.flushSettings();

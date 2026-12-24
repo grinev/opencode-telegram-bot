@@ -223,7 +223,10 @@ describe("bot/commands/opencode-stop-command", () => {
 
     await opencodeStopCommand(ctx as never, createDeps());
 
-    expect(withdrawPromptQueueMock).toHaveBeenCalledWith("opencode_stop");
+    expect(withdrawPromptQueueMock).toHaveBeenCalledWith(
+      "opencode_stop",
+      expect.anything(),
+    );
     expect(withdrawAllHandedOverPromptsMock).toHaveBeenCalledWith("opencode_stop");
     expect(order).toEqual(["withdraw", "withdraw_handed_over", "kill"]);
   });

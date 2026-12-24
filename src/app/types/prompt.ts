@@ -1,5 +1,7 @@
 import type { FilePartInput } from "@opencode-ai/sdk/v2";
 
+export type PromptResponseMode = "text_only" | "text_and_tts";
+
 export type TelegramPhotoSource = "standalone" | "album" | "rich";
 
 export interface TelegramPhotoInput {

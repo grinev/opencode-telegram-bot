@@ -21,7 +21,6 @@ import { formatErrorDetails } from "../../utils/error-format.js";
 import { logger } from "../../utils/logger.js";
 import { t } from "../../i18n/index.js";
 import { formatSessionTitle } from "../../app/formatters/session-title-formatter.js";
-import { isTtsConfigured } from "../../app/services/tts-service.js";
 import type { AppContainer } from "../../app/bootstrap/app-container.js";
 import {
   attachToSession,
@@ -44,7 +43,8 @@ import {
   getModelCapabilities,
   supportsInput,
 } from "../../app/services/model-capabilities-service.js";
-import type { IncomingPrompt } from "../../app/types/prompt.js";
+import type { IncomingPrompt, PromptResponseMode } from "../../app/types/prompt.js";
+import { appendTtsNote } from "../../app/services/tts-note-service.js";
 import type { HandoverSelection } from "../../app/managers/prompt-handover-manager.js";
 
 /** Module-level references for async callbacks that don't have ctx. */
@@ -52,7 +52,7 @@ let botInstance: Bot<Context> | null = null;
 let chatIdInstance: number | null = null;
 const promptResponseModes = new Map<string, PromptResponseMode>();
 
-export type PromptResponseMode = "text_only" | "text_and_tts";
+export type { PromptResponseMode } from "../../app/types/prompt.js";
 
 export function resolvePromptResponseMode(responseMode?: PromptResponseMode): PromptResponseMode {
   return responseMode ?? (getTtsMode() === "all" ? "text_and_tts" : "text_only");
@@ -307,13 +307,13 @@ export async function processUserPrompt(
     return false;
   }
 
+  let registeredWireText: string | null = null;
   try {
     const prepared = await preparePromptRequest(ctx, input, deps, currentSession, responseMode);
     if (!prepared) {
       return false;
     }
-    const { promptOptions, storedModel, currentAgent, preparedText, promptErrorLogContext } =
-      prepared;
+    const { promptOptions, storedModel, currentAgent, wireText, promptErrorLogContext } = prepared;
 
     logger.info(
       `[Bot] Calling session.promptAsync (start-only) with agent=${currentAgent}, fileCount=${promptErrorLogContext.fileCount}...`,
@@ -326,8 +326,9 @@ export async function processUserPrompt(
       responseMode,
     });
 
-    if (preparedText.trim().length > 0) {
-      externalUserInputSuppressionManager.register(currentSession.id, preparedText);
+    if (wireText.trim().length > 0) {
+      externalUserInputSuppressionManager.register(currentSession.id, wireText);
+      registeredWireText = wireText;
     }
 
     // CRITICAL: Use the async prompt start endpoint here.
@@ -344,6 +345,9 @@ export async function processUserPrompt(
           void markAttachedSessionIdle(currentSession.id, deps);
           assistantRunState.clearRun(currentSession.id, "session_prompt_api_error");
           clearPromptResponseMode(currentSession.id);
+          if (registeredWireText) {
+            externalUserInputSuppressionManager.clearText(currentSession.id, registeredWireText);
+          }
           const details = formatErrorDetails(error, 6000);
           logger.error(
             "[Bot] OpenCode API returned an error for session.promptAsync",
@@ -366,6 +370,9 @@ export async function processUserPrompt(
         void markAttachedSessionIdle(currentSession.id, deps);
         assistantRunState.clearRun(currentSession.id, "session_prompt_background_error");
         clearPromptResponseMode(currentSession.id);
+        if (registeredWireText) {
+          externalUserInputSuppressionManager.clearText(currentSession.id, registeredWireText);
+        }
         const details = formatErrorDetails(error, 6000);
         logger.error("[Bot] session.promptAsync background task failed", promptErrorLogContext);
         logger.error("[Bot] session.promptAsync background failure details:", details);
@@ -382,6 +389,9 @@ export async function processUserPrompt(
       foregroundSessionState.markIdle(currentSession.id);
       await markAttachedSessionIdle(currentSession.id, deps);
       assistantRunState.clearRun(currentSession.id, "session_prompt_handler_error");
+      if (registeredWireText) {
+        externalUserInputSuppressionManager.clearText(currentSession.id, registeredWireText);
+      }
     }
     logger.error("Error in prompt handler:", err);
     if (interactionManager.getSnapshot()) {
@@ -405,7 +415,7 @@ interface PreparedPromptRequest {
   promptOptions: PromptRequestOptions;
   storedModel: { providerID: string; modelID: string; variant?: string | undefined };
   currentAgent: string | undefined;
-  preparedText: string;
+  wireText: string;
   promptErrorLogContext: Record<string, string | number>;
 }
 
@@ -497,14 +507,13 @@ async function preparePromptRequest(
   // them and would otherwise be missing from the logs.
   const filePartCount = promptOptions.parts.filter((part) => part.type === "file").length;
 
+  const wireText = getPromptWireText(promptOptions.parts);
+
   return {
     promptOptions,
     storedModel,
     currentAgent,
-    preparedText:
-      preparedInput.text.trim().length > 0
-        ? appendTtsNote(preparedInput.text, responseMode)
-        : preparedInput.text,
+    wireText,
     promptErrorLogContext: {
       sessionId: currentSession.id,
       directory: currentSession.directory,
@@ -512,7 +521,7 @@ async function preparePromptRequest(
       modelProvider: storedModel.providerID || "default",
       modelId: storedModel.modelID || "default",
       variant: storedModel.variant || "default",
-      promptLength: preparedInput.text.length,
+      promptLength: wireText.length,
       fileCount: filePartCount,
     },
   };
@@ -526,16 +535,11 @@ type PromptSelection = {
   variant?: string | undefined;
 };
 
-function appendTtsNote(text: string, responseMode: PromptResponseMode): string {
-  if (responseMode !== "text_and_tts" || !isTtsConfigured()) {
-    return text;
-  }
-  const notePrompt = config.tts.notePrompt.trim();
-  if (!notePrompt || notePrompt.toLowerCase() === "false" || notePrompt === "0") {
-    return text;
-  }
-  const note = `[Note: ${notePrompt}]`;
-  return text.trim().length > 0 ? `${text}\n${note}` : note;
+function getPromptWireText(parts: Array<TextPartInput | FilePartInput>): string {
+  return parts
+    .filter((part): part is TextPartInput => part.type === "text")
+    .map((part) => part.text)
+    .join("");
 }
 
 /** Text first, then files; files without text get a minimal placeholder prompt. */
@@ -555,18 +559,16 @@ function buildPromptOptions(
     parts.push(attachmentPart);
   }
 
-  if (!parts.some((part) => part.type === "text") && input.fileParts.length > 0) {
-    const attachmentText =
-      input.fileParts.length === 1 ? "See attached file" : "See attached files";
+  const fileCount = parts.filter((part) => part.type === "file").length;
+  if (!parts.some((part) => part.type === "text") && fileCount > 0) {
+    const attachmentText = fileCount === 1 ? "See attached file" : "See attached files";
     parts.unshift({ type: "text", text: attachmentText });
   }
 
-  if (input.text.trim().length > 0) {
-    const textIndex = parts.findIndex((part) => part.type === "text");
-    if (textIndex >= 0) {
-      const textPart = parts[textIndex] as TextPartInput;
-      parts[textIndex] = { ...textPart, text: appendTtsNote(textPart.text, responseMode) };
-    }
+  const textIndex = parts.findIndex((part) => part.type === "text");
+  if (textIndex >= 0) {
+    const textPart = parts[textIndex] as TextPartInput;
+    parts[textIndex] = { ...textPart, text: appendTtsNote(textPart.text, responseMode) };
   }
 
   const promptOptions: PromptRequestOptions = {
@@ -663,18 +665,27 @@ export async function admitPromptToInbox(
       return null;
     }
 
-    if (prepared.preparedText.trim().length > 0) {
-      deps.externalUserInputSuppressionManager.register(currentSession.id, prepared.preparedText);
+    const suppression = deps.externalUserInputSuppressionManager;
+    const hasWireText = prepared.wireText.trim().length > 0;
+    if (hasWireText) {
+      suppression.register(currentSession.id, prepared.wireText);
     }
 
-    logger.info(
-      `[Bot] Sending prompt to the session inbox: session=${currentSession.id}, delivery=${delivery}, fileCount=${prepared.promptErrorLogContext.fileCount}`,
-    );
-    const inboxId = await sendToSessionInbox(
-      prepared.promptOptions,
-      delivery,
-      prepared.promptErrorLogContext,
-    );
+    let inboxId: string | null = null;
+    try {
+      logger.info(
+        `[Bot] Sending prompt to the session inbox: session=${currentSession.id}, delivery=${delivery}, fileCount=${prepared.promptErrorLogContext.fileCount}`,
+      );
+      inboxId = await sendToSessionInbox(
+        prepared.promptOptions,
+        delivery,
+        prepared.promptErrorLogContext,
+      );
+    } finally {
+      if (hasWireText) {
+        suppression.clearText(currentSession.id, prepared.wireText);
+      }
+    }
     if (!inboxId) {
       if (deps.attachManager.isAttachedSession(currentSession.id)) {
         await ctx.reply(t("bot.prompt_send_error"));
@@ -682,6 +693,7 @@ export async function admitPromptToInbox(
       return null;
     }
 
+    suppression.registerInbox(currentSession.id, inboxId);
     return { sessionId: currentSession.id, inboxId };
   } catch (err) {
     logger.error(`[Bot] Failed to send prompt to the inbox: session=${currentSession.id}`, err);
@@ -757,29 +769,43 @@ export async function admitHandedOverPromptToInbox(
   deps: HandedOverPromptDeps,
 ): Promise<string | null> {
   try {
+    const requestedResponseMode = resolvePromptResponseMode(input.responseMode);
+    const activeResponseMode =
+      delivery === "steer" ? getPromptResponseMode(session.id) : null;
     const promptOptions = await prepareHandedOverPrompt(
       api,
       input,
       session,
       selection,
       deps,
-      input.responseMode,
+      activeResponseMode ?? requestedResponseMode,
     );
     if (!promptOptions) {
       return null;
     }
 
-    if (input.text.trim().length > 0) {
-      const textPart = promptOptions.parts.find((part) => part.type === "text");
-      if (textPart && textPart.type === "text") {
-        deps.externalUserInputSuppressionManager.register(session.id, textPart.text);
-      }
+    const suppression = deps.externalUserInputSuppressionManager;
+    const wireText = getPromptWireText(promptOptions.parts);
+    const hasWireText = wireText.trim().length > 0;
+    if (hasWireText) {
+      suppression.register(session.id, wireText);
     }
 
-    logger.info(
-      `[Bot] Sending handed-over prompt to the session inbox: session=${session.id}, delivery=${delivery}`,
-    );
-    return await sendToSessionInbox(promptOptions, delivery, { sessionId: session.id });
+    let inboxId: string | null = null;
+    try {
+      logger.info(
+        `[Bot] Sending handed-over prompt to the session inbox: session=${session.id}, delivery=${delivery}`,
+      );
+      inboxId = await sendToSessionInbox(promptOptions, delivery, { sessionId: session.id });
+    } finally {
+      if (hasWireText) {
+        suppression.clearText(session.id, wireText);
+      }
+    }
+    if (inboxId) {
+      suppression.registerInbox(session.id, inboxId);
+    }
+    return inboxId;
   } catch (err) {
     logger.error(`[Bot] Failed to send handed-over prompt to the inbox: session=${session.id}`, err);
     return null;

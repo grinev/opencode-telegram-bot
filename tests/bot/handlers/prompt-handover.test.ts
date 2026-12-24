@@ -219,6 +219,19 @@ describe("bot/handlers/prompt-handover", () => {
       );
     });
 
+    it("clears the suppression text when a handed-over prompt is refused", async () => {
+      mocked.status = "idle";
+      mocked.promptAsyncMock.mockResolvedValueOnce({ error: { name: "BadRequest" } });
+      const clearSpy = vi.spyOn(deps.externalUserInputSuppressionManager, "clearText");
+      promptQueue.add(createIncomingPrompt("fails"));
+
+      await handOverPromptQueue(SESSION);
+      await vi.advanceTimersByTimeAsync(0);
+
+      expect(clearSpy).toHaveBeenCalledWith("ses-1", "fails");
+      clearSpy.mockRestore();
+    });
+
     it("posts nothing about a failed prompt while detached", async () => {
       mocked.status = "idle";
       mocked.promptAsyncMock.mockResolvedValueOnce({ error: { name: "BadRequest" } });
@@ -331,6 +344,7 @@ describe("bot/handlers/prompt-handover", () => {
       expect(mocked.cancelInboxPromptMock).toHaveBeenCalledWith(
         { sessionId: "ses-1", inboxId: "msg-1", delivery: "steer" },
         "opencode_stop",
+        deps.externalUserInputSuppressionManager,
       );
     });
 

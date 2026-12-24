@@ -222,12 +222,16 @@ function getEventDispatcher(): (event: unknown, directory?: string) => void {
   return (event, directory = "D:/repo") => handler({ directory, event });
 }
 
-function emitExternalUserMessage(aggregator: Aggregator, text: string): void {
+function emitExternalUserMessage(
+  aggregator: Aggregator,
+  text: string,
+  messageId = "user-message-1",
+): void {
   aggregator.processEvent({
     type: "message.updated",
     properties: {
       info: {
-        id: "user-message-1",
+        id: messageId,
         sessionID: "session-1",
         role: "user",
         time: { created: Date.now() },
@@ -239,9 +243,9 @@ function emitExternalUserMessage(aggregator: Aggregator, text: string): void {
     type: "message.part.updated",
     properties: {
       part: {
-        id: "user-text-1",
+        id: `user-text-${messageId}`,
         sessionID: "session-1",
-        messageID: "user-message-1",
+        messageID: messageId,
         type: "text",
         text,
       },
@@ -1624,6 +1628,49 @@ describe("bot/services/event-subscription-service lifecycle", () => {
 
       expect(findFooterCalls(api)).toHaveLength(1);
       expect(assistantRunState.isResponseCompleted("session-1")).toBe(false);
+    }, 30_000);
+
+    it("clears inbox suppression on pickup so the same TUI text is quoted afterwards", async () => {
+      const { api, summaryAggregator } = await setupService({
+        startAssistantRun: true,
+        showAssistantRunFooter: true,
+      });
+      const suppression = activeContainer.externalUserInputSuppressionManager;
+      suppression.registerInbox("session-1", "user-message-1");
+      await mirrorInboxPrompt("steer");
+
+      emitExternalUserMessage(summaryAggregator, "photo caption", "user-message-1");
+      await vi.waitFor(
+        () => expect(collectSentTexts(api).some((text) => text.includes("photo caption"))).toBe(true),
+        { timeout: STREAM_WAIT_TIMEOUT_MS },
+      );
+      expect(suppression.consumeInbox("session-1", "user-message-1")).toBe(false);
+
+      const sendsBefore = api.sendMessage.mock.calls.length;
+      emitExternalUserMessage(summaryAggregator, "photo caption", "tui-message-2");
+      await vi.waitFor(
+        () => expect(api.sendMessage.mock.calls.length).toBeGreaterThan(sendsBefore),
+        { timeout: STREAM_WAIT_TIMEOUT_MS },
+      );
+      expect(String(api.sendMessage.mock.calls.at(-1)?.[1])).toContain("photo caption");
+    }, 30_000);
+
+    it("suppresses only the bot prompt's own inbox id and quotes TUI input with another id", async () => {
+      const { api, summaryAggregator } = await setupService();
+      const suppression = activeContainer.externalUserInputSuppressionManager;
+      suppression.registerInbox("session-1", "user-message-1");
+
+      emitExternalUserMessage(summaryAggregator, "same text", "user-message-1");
+      await settle();
+      expect(api.sendMessage).not.toHaveBeenCalled();
+      expect(suppression.consumeInbox("session-1", "user-message-1")).toBe(false);
+
+      emitExternalUserMessage(summaryAggregator, "same text", "tui-message-2");
+      await vi.waitFor(
+        () => expect(api.sendMessage).toHaveBeenCalledTimes(1),
+        { timeout: STREAM_WAIT_TIMEOUT_MS },
+      );
+      expect(String(api.sendMessage.mock.calls[0]?.[1])).toContain("same text");
     }, 30_000);
 
     it("remembers a user message that matches no waiting prompt", async () => {

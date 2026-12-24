@@ -130,7 +130,11 @@ export async function handOverPreparedPrompt(
   const inbox = { sessionId: record.sessionId, inboxId, delivery } as const;
   if (!promptHandover.addInboxEntry(inbox)) {
     // Withdrawn by /abort or /opencode_stop while the prompt was on its way.
-    await cancelInboxPrompt(inbox, "withdrawn_during_handover");
+    await cancelInboxPrompt(
+      inbox,
+      "withdrawn_during_handover",
+      handoverDeps.externalUserInputSuppressionManager,
+    );
   }
   return true;
 }
@@ -140,7 +144,11 @@ export async function withdrawHandedOverPrompts(sessionId: string, reason: strin
   promptQueue.withdrawHandedOverReservations(sessionId);
   const inboxEntries = promptHandover.withdraw(sessionId, reason);
   wakers.get(sessionId)?.();
-  await Promise.all(inboxEntries.map((inbox) => cancelInboxPrompt(inbox, reason)));
+  await Promise.all(
+    inboxEntries.map((inbox) =>
+      cancelInboxPrompt(inbox, reason, handoverDeps?.externalUserInputSuppressionManager),
+    ),
+  );
 }
 
 /** /opencode_stop: everything handed over to any session is withdrawn. */
@@ -150,7 +158,11 @@ export async function withdrawAllHandedOverPrompts(reason: string): Promise<void
   for (const wake of wakers.values()) {
     wake();
   }
-  await Promise.all(inboxEntries.map((inbox) => cancelInboxPrompt(inbox, reason)));
+  await Promise.all(
+    inboxEntries.map((inbox) =>
+      cancelInboxPrompt(inbox, reason, handoverDeps?.externalUserInputSuppressionManager),
+    ),
+  );
 }
 
 /** A session went idle or failed: its delivery loop checks the status now. */
@@ -291,6 +303,7 @@ async function sendHandedOverPrompt(
   }
 
   const session = { id: record.sessionId, directory: record.directory };
+  let registeredWireText: string | null = null;
   try {
     const promptOptions = await prepareHandedOverPrompt(
       deps.bot.api,
@@ -308,11 +321,11 @@ async function sendHandedOverPrompt(
       return false;
     }
 
-    if (prompt.text.trim().length > 0) {
-      const textPart = promptOptions.parts.find((part) => part.type === "text");
-      if (textPart && textPart.type === "text") {
-        deps.externalUserInputSuppressionManager.register(session.id, textPart.text);
-      }
+    const textPart = promptOptions.parts.find((part) => part.type === "text");
+    const wireText = textPart && textPart.type === "text" ? textPart.text : "";
+    if (wireText.trim().length > 0) {
+      deps.externalUserInputSuppressionManager.register(session.id, wireText);
+      registeredWireText = wireText;
     }
 
     logger.info(`[PromptHandover] Sending handed-over prompt: session=${session.id}`);
@@ -321,6 +334,9 @@ async function sendHandedOverPrompt(
       return true;
     }
 
+    if (registeredWireText) {
+      deps.externalUserInputSuppressionManager.clearText(session.id, registeredWireText);
+    }
     logger.error(
       `[PromptHandover] OpenCode refused the handed-over prompt: session=${session.id}`,
       formatErrorDetails(error, 6000),
@@ -329,6 +345,9 @@ async function sendHandedOverPrompt(
       promptHandover.withdraw(session.id, "session_not_found");
     }
   } catch (err) {
+    if (registeredWireText) {
+      deps.externalUserInputSuppressionManager.clearText(session.id, registeredWireText);
+    }
     logger.error(`[PromptHandover] Failed to send handed-over prompt: session=${session.id}`, err);
   }
 

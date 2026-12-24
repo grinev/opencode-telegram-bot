@@ -1,5 +1,6 @@
 import { opencodeClient } from "../../opencode/client.js";
 import { logger } from "../../utils/logger.js";
+import { stripTtsNoteForDisplay } from "./tts-note-service.js";
 
 const LATEST_ASSISTANT_RESPONSE_MESSAGES_LIMIT = 20;
 
@@ -68,7 +69,8 @@ export async function loadUserMessages(
         return null;
       }
 
-      const text = extractTextParts(message.parts);
+      const rawText = extractTextParts(message.parts);
+      const text = rawText ? stripTtsNoteForDisplay(rawText).trim() : null;
       if (!text) {
         return null;
       }

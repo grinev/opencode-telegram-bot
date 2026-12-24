@@ -3,6 +3,7 @@ import { config } from "../../config.js";
 import { logger } from "../../utils/logger.js";
 import textToSpeech from "@google-cloud/text-to-speech";
 import { synthesizeWithEdgeTts, EDGE_DEFAULT_VOICE } from "./edge-tts.js";
+import type { PromptResponseMode } from "../types/prompt.js";
 
 const TTS_REQUEST_TIMEOUT_MS = 60_000;
 const MAX_TTS_INPUT_CHARS = 4_000;
@@ -14,8 +15,6 @@ export interface TtsResult {
   filename: string;
   mimeType: string;
 }
-
-type PromptResponseMode = "text_only" | "text_and_tts";
 
 interface PrepareTtsResponseParams {
   sessionId: string;

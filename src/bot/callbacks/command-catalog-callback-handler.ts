@@ -334,10 +334,8 @@ export async function executeCommand(
     configuredProviderID: storedModel.providerID,
     configuredModelID: storedModel.modelID,
   });
-  deps.externalUserInputSuppressionManager.register(
-    session.id,
-    args ? `/${params.commandName} ${args}` : `/${params.commandName}`,
-  );
+  const wireText = args ? `/${params.commandName} ${args}` : `/${params.commandName}`;
+  deps.externalUserInputSuppressionManager.register(session.id, wireText);
 
   safeBackgroundTask({
     taskName: "session.command",
@@ -356,6 +354,7 @@ export async function executeCommand(
         deps.foregroundSessionState.markIdle(session.id);
         void markAttachedSessionIdle(session.id, deps);
         deps.assistantRunState.clearRun(session.id, "session_command_api_error");
+        deps.externalUserInputSuppressionManager.clearText(session.id, wireText);
         logger.error("[Commands] OpenCode API returned an error for session.command", {
           sessionId: session.id,
           command: params.commandName,
@@ -376,6 +375,7 @@ export async function executeCommand(
       deps.foregroundSessionState.markIdle(session.id);
       void markAttachedSessionIdle(session.id, deps);
       deps.assistantRunState.clearRun(session.id, "session_command_background_error");
+      deps.externalUserInputSuppressionManager.clearText(session.id, wireText);
       logger.error("[Commands] session.command background task failed", {
         sessionId: session.id,
         command: params.commandName,

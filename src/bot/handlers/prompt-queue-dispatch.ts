@@ -22,6 +22,7 @@ import { sendBotText } from "../messages/telegram-text.js";
 import { isReplyKeyboardButtonText } from "../message-patterns.js";
 import {
   admitPromptToInbox,
+  getPromptResponseMode,
   processUserPrompt,
   resolvePromptResponseMode,
   startInboxPromptRun,
@@ -158,7 +159,11 @@ async function sendPromptToInbox(
     return;
   }
 
-  const responseMode = resolvePromptResponseMode(input.responseMode);
+  const requestedResponseMode = resolvePromptResponseMode(input.responseMode);
+  const currentSession = getCurrentSession();
+  const activeResponseMode =
+    delivery === "steer" && currentSession ? getPromptResponseMode(currentSession.id) : null;
+  const responseMode = activeResponseMode ?? requestedResponseMode;
   const admitted = await admitPromptToInbox(ctx, { ...input, responseMode }, deps, delivery);
   if (!admitted) {
     promptQueue.releaseReservation(reservationId);
@@ -177,6 +182,7 @@ async function sendPromptToInbox(
   // OpenCode may deliver the prompt before the send returns (the turn had just ended):
   // the pickup has already been shown, so there is no button, only the run to open.
   if (promptQueue.wasInboxIdDelivered(admitted.inboxId)) {
+    deps.externalUserInputSuppressionManager.clearInbox(admitted.sessionId, admitted.inboxId);
     if (!promptQueue.releaseReservation(reservationId)) {
       return;
     }
@@ -197,7 +203,11 @@ async function sendPromptToInbox(
   });
   if (!item) {
     // Cleared by /abort or a session change while the prompt was on its way.
-    await cancelInboxPrompt(inbox, "withdrawn_during_admission");
+    await cancelInboxPrompt(
+      inbox,
+      "withdrawn_during_admission",
+      deps.externalUserInputSuppressionManager,
+    );
     return;
   }
 
@@ -287,7 +297,7 @@ export async function dispatchNextQueuedPrompt(): Promise<void> {
   if (usesOpencodeInbox()) {
     const session = getCurrentSession();
     if (session) {
-      await reconcileInboxPrompts(session.id);
+      await reconcileInboxPrompts(session.id, promptDeps?.externalUserInputSuppressionManager);
     }
     return;
   }
