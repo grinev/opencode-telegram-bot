@@ -6,7 +6,7 @@ import { config } from "../../config.js";
 import { promptAttachment } from "../managers/prompt-attachment-manager.js";
 import { logger } from "../../utils/logger.js";
 import { isFileSizeAllowed } from "./file-download-service.js";
-import { isWithinProjectRootSafe } from "./file-browser-service.js";
+import { checkProjectRoot } from "./file-browser-service.js";
 
 // OpenCode resolves a file: part by reading the path with its own read tool, but only when
 // the MIME type is exactly this - anything else takes the binary branch.
@@ -59,17 +59,20 @@ export async function resolvePendingAttachment(worktree: string): Promise<FilePa
     return null;
   }
 
-  if (!(await isWithinProjectRootSafe(absolutePath))) {
-    logger.warn(`[PromptAttachment] Dropping attachment: outside project root: ${absolutePath}`);
-    promptAttachment.clear("outside_project_root");
+  const boundary = await checkProjectRoot(absolutePath);
+  if (boundary.kind !== "allowed") {
+    logger.warn(`[PromptAttachment] Dropping attachment: failed project boundary check: ${absolutePath}`);
+    promptAttachment.clear(boundary.kind === "outside" ? "outside_project_root" : "file_unavailable");
     return null;
   }
 
+  // A file URL collapses parent components before encoding, unlike a POSIX filesystem read.
+  const urlPath = absolutePath.split(path.sep).includes("..") ? boundary.canonicalPath : absolutePath;
   return {
     type: "file",
     mime: OPENCODE_TEXT_MIME,
     filename: toRelativePath(absolutePath, worktree),
-    url: pathToFileURL(absolutePath).href,
+    url: pathToFileURL(urlPath).href,
   };
 }
 

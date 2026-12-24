@@ -2,17 +2,30 @@ import { describe, expect, it, vi, beforeEach, afterEach } from "vitest";
 import os from "node:os";
 import path from "node:path";
 import { promises as fs } from "node:fs";
-import { mkdtemp, rm, mkdir } from "node:fs/promises";
+import { mkdtemp, rm, mkdir, symlink, writeFile } from "node:fs/promises";
+import { config } from "../../../src/config.js";
 import {
+  getFileDetails,
   getHomeDirectory,
   pathToDisplayPath,
   scanDirectory,
+  scanLsDirectory,
   buildEntryLabel,
   buildTreeHeader,
   isScanError,
+  isWithinAllowedRootSafe,
+  isWithinProjectRootSafe,
   MAX_ENTRIES_PER_PAGE,
 } from "../../../src/app/services/file-browser-service.js";
+import { t } from "../../../src/i18n/index.js";
 import { defined } from "../../helpers/defined.js";
+
+const mocked = vi.hoisted(() => ({ worktree: "" }));
+
+vi.mock("../../../src/app/stores/settings-store.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../../src/app/stores/settings-store.js")>()),
+  getCurrentProject: () => ({ worktree: mocked.worktree }),
+}));
 
 vi.mock("../../../src/utils/logger.js", () => ({
   logger: { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() },
@@ -48,9 +61,11 @@ describe("file-tree", () => {
 
     beforeEach(async () => {
       tempDir = await mkdtemp(path.join(os.tmpdir(), "file-tree-test-"));
+      config.projectFolders.include = [tempDir];
     });
 
     afterEach(async () => {
+      config.projectFolders.include = [];
       await rm(tempDir, { recursive: true, force: true });
     });
 
@@ -176,6 +191,111 @@ describe("file-tree", () => {
       expect(result.entries).toHaveLength(0);
       expect(result.totalCount).toBe(0);
     });
+  });
+
+  describe("canonical browser boundaries", () => {
+    let tempDir: string;
+    let root: string;
+    let insideLink: string;
+    let outsideLink: string;
+    let brokenLink: string;
+
+    beforeEach(async () => {
+      tempDir = await mkdtemp(path.join(os.tmpdir(), "browser-boundary-test-"));
+      const actualRoot = path.join(tempDir, "project");
+      const subdirectory = path.join(actualRoot, "docs");
+      const outside = path.join(tempDir, "other");
+      const missing = path.join(tempDir, "to-be-removed");
+      await Promise.all([
+        mkdir(subdirectory, { recursive: true }),
+        mkdir(outside),
+        mkdir(missing),
+      ]);
+      await Promise.all([
+        writeFile(path.join(subdirectory, "notes.txt"), "inside"),
+        writeFile(path.join(outside, "notes.txt"), "outside"),
+      ]);
+
+      root = path.join(tempDir, "aliased-project");
+      insideLink = path.join(root, "docs-alias");
+      outsideLink = path.join(root, "outside-alias");
+      brokenLink = path.join(root, "broken-alias");
+      const directoryLink = process.platform === "win32" ? "junction" : "dir";
+      await symlink(actualRoot, root, directoryLink);
+      await Promise.all([
+        symlink(subdirectory, insideLink, directoryLink),
+        symlink(outside, outsideLink, directoryLink),
+        symlink(missing, brokenLink, directoryLink),
+      ]);
+      await rm(missing, { recursive: true });
+
+      config.projectFolders.include = [root];
+      mocked.worktree = root;
+    });
+
+    afterEach(async () => {
+      config.projectFolders.include = [];
+      mocked.worktree = "";
+      await rm(tempDir, { recursive: true, force: true });
+    });
+
+    it("lists an aliased root and allows links that stay inside it", async () => {
+      expect(await scanDirectory(root)).toMatchObject({ currentPath: root });
+      expect(await scanDirectory(insideLink)).toMatchObject({ currentPath: insideLink });
+      expect(await scanLsDirectory(insideLink)).toMatchObject({
+        entries: [{ name: "notes.txt", type: "file" }],
+      });
+      expect(await getFileDetails(path.join(insideLink, "notes.txt"))).toMatchObject({
+        name: "notes.txt",
+        size: 6,
+      });
+    });
+
+    it("denies scans and details when an in-root link points outside", async () => {
+      expect(await scanDirectory(outsideLink)).toEqual({
+        error: t("open.access_denied"),
+        code: "EACCES",
+        outsideRoot: true,
+      });
+      expect(await scanLsDirectory(outsideLink)).toEqual({ error: t("ls.access_denied") });
+      expect(await getFileDetails(path.join(outsideLink, "notes.txt"))).toEqual({
+        error: t("ls.access_denied"),
+      });
+    });
+
+    it("fails closed on a broken link without calling it an escape", async () => {
+      expect(await isWithinAllowedRootSafe(brokenLink)).toBe(false);
+      expect(await isWithinProjectRootSafe(brokenLink)).toBe(false);
+      expect(await scanDirectory(brokenLink)).toMatchObject({ code: "ENOENT" });
+      expect(await scanLsDirectory(brokenLink)).toMatchObject({
+        error: expect.stringContaining(t("ls.scan_error")),
+      });
+    });
+
+    it.skipIf(process.platform === "win32")(
+      "opens the file listed through a parent component after a symlink",
+      async () => {
+        await mkdir(path.join(root, "docs", "sibling"));
+        await mkdir(path.join(root, "docs", "nested"));
+        const link = path.join(root, "nested-alias");
+        await symlink(path.join(root, "docs", "nested"), link, "dir");
+        await writeFile(path.join(root, "docs", "sibling", "notes.txt"), "from the scanned directory");
+        const target = `${link}${path.sep}..${path.sep}sibling`;
+
+        const listing = await scanLsDirectory(target);
+
+        expect(listing).toMatchObject({
+          currentPath: target,
+          entries: [{ fullPath: `${target}${path.sep}notes.txt` }],
+        });
+        if ("error" in listing) return;
+        const file = defined(listing.entries[0]);
+        expect(await getFileDetails(file.fullPath)).toMatchObject({
+          name: "notes.txt",
+          size: Buffer.byteLength("from the scanned directory"),
+        });
+      },
+    );
   });
 
   describe("buildEntryLabel", () => {

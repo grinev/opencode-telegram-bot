@@ -1,6 +1,6 @@
 import type { CommandContext, Context } from "grammy";
 import type { AppContainer } from "../../app/bootstrap/app-container.js";
-import { getProjectRoot, isWithinProjectRoot } from "../../app/services/file-browser-service.js";
+import { checkProjectRoot, getProjectRoot } from "../../app/services/file-browser-service.js";
 import { isForegroundBusy } from "../../app/services/run-control-service.js";
 import { t } from "../../i18n/index.js";
 import { isContainerRuntime } from "../../runtime/container.js";
@@ -42,8 +42,9 @@ export async function lsCommand(
     return;
   }
 
-  if (!isWithinProjectRoot(targetDir)) {
-    await ctx.reply(`❌ ${t("ls.access_denied")}`);
+  const boundary = await checkProjectRoot(targetDir);
+  if (boundary.kind !== "allowed") {
+    await ctx.reply(`❌ ${t(boundary.kind === "outside" ? "ls.access_denied" : "ls.scan_error")}`);
     return;
   }
 

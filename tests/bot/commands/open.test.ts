@@ -19,7 +19,7 @@ const mocked = vi.hoisted(() => ({
     (result: unknown) => typeof result === "object" && result !== null && "error" in result,
   ),
   getBrowserRootsMock: vi.fn(() => ["/home/user"]),
-  isWithinAllowedRootMock: vi.fn(() => true),
+  checkAllowedRootMock: vi.fn(),
   isAllowedRootMock: vi.fn(() => false),
   ensureActiveInlineMenuMock: vi.fn().mockResolvedValue(true),
   isForegroundBusyMock: vi.fn(() => false),
@@ -42,7 +42,7 @@ vi.mock("../../../src/app/services/file-browser-service.js", () => ({
   isScanError: mocked.isScanErrorMock,
   MAX_ENTRIES_PER_PAGE: 8,
   getBrowserRoots: mocked.getBrowserRootsMock,
-  isWithinAllowedRoot: mocked.isWithinAllowedRootMock,
+  checkAllowedRoot: mocked.checkAllowedRootMock,
   isAllowedRoot: mocked.isAllowedRootMock,
 }));
 
@@ -147,12 +147,13 @@ describe("open command", () => {
   });
 
   beforeEach(() => {
+    config.projectFolders.include = [];
     config.projectFolders.exclude = [];
     clearOpenPathIndex();
     // Reset hoisted mocks that need custom return values
     mocked.scanDirectoryMock.mockReset();
     mocked.getBrowserRootsMock.mockReset().mockReturnValue(["/home/user"]);
-    mocked.isWithinAllowedRootMock.mockReset().mockReturnValue(true);
+    mocked.checkAllowedRootMock.mockReset().mockResolvedValue({ kind: "allowed" });
     mocked.isAllowedRootMock.mockReset().mockReturnValue(false);
     mocked.ensureActiveInlineMenuMock.mockReset().mockResolvedValue(true);
     mocked.isForegroundBusyMock.mockReset().mockReturnValue(false);
@@ -227,6 +228,19 @@ describe("open command", () => {
       expect(ctx.reply).toHaveBeenCalledWith(t("open.scan_error", { error: "Permission denied" }));
     });
 
+    it.each([
+      { error: t("open.access_denied"), code: "EACCES", outsideRoot: true },
+      { error: "Directory not found: /home/user", code: "ENOENT" },
+    ])("shows the single-root scanner's $code feedback without opening a menu", async (result) => {
+      mocked.scanDirectoryMock.mockResolvedValue(result);
+      const ctx = createCommandContext();
+
+      await openCommand(ctx as never, createDeps());
+
+      expect(ctx.reply).toHaveBeenCalledExactlyOnceWith(t("open.scan_error", { error: result.error }));
+      expect(mocked.interactionStartMock).not.toHaveBeenCalled();
+    });
+
     it("should handle unexpected errors gracefully", async () => {
       mocked.scanDirectoryMock.mockRejectedValue(new Error("unexpected"));
 
@@ -243,6 +257,7 @@ describe("open command", () => {
       const ctx = createCallbackContext("open:sel:/home/user/my-project");
       expect(await handleOpenCallback(ctx, createDeps())).toBe(true);
       expect(ctx.answerCallbackQuery).toHaveBeenCalledWith({ text: t("projects.folder_filtered"), show_alert: true });
+      expect(mocked.checkAllowedRootMock).not.toHaveBeenCalled();
       expect(mocked.upsertSessionDirectoryMock).not.toHaveBeenCalled();
       expect(mocked.switchToProjectMock).not.toHaveBeenCalled();
     });
@@ -291,18 +306,40 @@ describe("open command", () => {
       expect(ctx.editMessageText).toHaveBeenCalled();
     });
 
-    it("should deny navigation to path outside allowed roots", async () => {
-      mocked.isWithinAllowedRootMock.mockReturnValue(false);
+    it.each([
+      ["open:nav:/home/user/projects", "/home/user/projects"],
+      ["open:pg:/home/user/projects|1", "/home/user/projects"],
+      ["open:sel:/home/user/projects", "/home/user/projects"],
+      ["open:roots", "/home/user"],
+    ])("denies %s when its path is outside the allowed roots", async (data, target) => {
+      mocked.checkAllowedRootMock.mockResolvedValue({ kind: "outside" });
 
-      const ctx = createCallbackContext("open:nav:/etc/passwd");
+      const ctx = createCallbackContext(data);
       const result = await handleOpenCallback(ctx, createDeps());
 
       expect(result).toBe(true);
+      expect(mocked.checkAllowedRootMock).toHaveBeenCalledExactlyOnceWith(target);
       expect(ctx.answerCallbackQuery).toHaveBeenCalledWith({
         text: t("open.access_denied"),
         show_alert: true,
       });
       expect(mocked.scanDirectoryMock).not.toHaveBeenCalled();
+      expect(mocked.upsertSessionDirectoryMock).not.toHaveBeenCalled();
+      expect(mocked.switchToProjectMock).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ["open:nav:/home/user/projects", t("open.scan_error", { error: "~/projects" })],
+      ["open:sel:/home/user/projects", t("open.select_error")],
+    ])("reports an operation error when the path for %s no longer resolves", async (data, text) => {
+      mocked.checkAllowedRootMock.mockResolvedValue({ kind: "unresolved", error: new Error() });
+      const ctx = createCallbackContext(data);
+
+      expect(await handleOpenCallback(ctx, createDeps())).toBe(true);
+
+      expect(ctx.answerCallbackQuery).toHaveBeenCalledExactlyOnceWith({ text });
+      expect(mocked.scanDirectoryMock).not.toHaveBeenCalled();
+      expect(mocked.upsertSessionDirectoryMock).not.toHaveBeenCalled();
     });
 
     it("should navigate into subdirectory on open:nav: callback", async () => {
@@ -398,6 +435,23 @@ describe("open command", () => {
       expect(ctx.answerCallbackQuery).toHaveBeenCalledWith({
         text: t("open.scan_error", { error: "/root/forbidden" }),
       });
+    });
+
+    it("keeps the modal refusal when the scanner confirms a path is outside the root", async () => {
+      mocked.scanDirectoryMock.mockResolvedValue({
+        error: t("open.access_denied"),
+        code: "EACCES",
+        outsideRoot: true,
+      });
+      const ctx = createCallbackContext("open:nav:/home/user/projects");
+
+      expect(await handleOpenCallback(ctx, createDeps())).toBe(true);
+
+      expect(ctx.answerCallbackQuery).toHaveBeenCalledExactlyOnceWith({
+        text: t("open.access_denied"),
+        show_alert: true,
+      });
+      expect(ctx.editMessageText).not.toHaveBeenCalled();
     });
 
     it("localizes and caps a scan failure for a long root selected through a compact button", async () => {

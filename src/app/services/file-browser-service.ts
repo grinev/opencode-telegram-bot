@@ -1,11 +1,12 @@
-import { promises as fs } from "node:fs";
-import { realpath } from "node:fs/promises";
+import { promises as fs, realpath as fsRealpath } from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { promisify } from "node:util";
 import { t } from "../../i18n/index.js";
 import { getCurrentProject } from "../stores/settings-store.js";
 import { logger } from "../../utils/logger.js";
 import {
+  isAbsoluteProjectFolder,
   isLocalProjectFolderPath,
   isProjectFolderWithin,
   normalizeLocalBrowserPath,
@@ -30,6 +31,7 @@ export interface DirectoryScanResult {
 export interface DirectoryScanError {
   error: string;
   code: "ENOENT" | "EACCES" | "ENOTDIR" | "UNKNOWN";
+  outsideRoot?: true;
 }
 
 export interface LsEntry {
@@ -58,6 +60,9 @@ export const MAX_ENTRIES_PER_PAGE = 8;
 
 let resolvedRoots: string[] | null = null;
 
+// Match filesystem reads when a symlink is followed by a parent component.
+const realpath = promisify(fsRealpath.native);
+
 export function getHomeDirectory(): string {
   return os.homedir();
 }
@@ -85,12 +90,18 @@ export async function scanDirectory(
     return { error: `Directory not found: ${dirPath}`, code: "ENOENT" };
   }
   try {
+    const boundary = await checkAllowedRoot(dirPath);
+    if (boundary.kind === "outside") {
+      return { error: t("open.access_denied"), code: "EACCES", outsideRoot: true };
+    }
+    if (boundary.kind === "unresolved") throw boundary.error;
+
     const entries = await fs.readdir(dirPath, { withFileTypes: true });
     const subdirs: DirectoryEntry[] = [];
 
     for (const entry of entries) {
       if (entry.isDirectory() && !entry.name.startsWith(".")) {
-        const fullPath = path.join(dirPath, entry.name);
+        const fullPath = joinPath(dirPath, entry.name);
         if (isProjectFolderAllowed(fullPath)) subdirs.push({ name: entry.name, fullPath });
       }
     }
@@ -229,22 +240,51 @@ export function getBrowserRootPaths(): string[] {
   return getBrowserRoots();
 }
 
-export function isWithinAllowedRoot(targetPath: string): boolean {
-  const useLocalRoots = getIncludedProjectFolders().length === 0;
-  const target = useLocalRoots ? normalizePath(targetPath) : targetPath;
-  return getBrowserRoots().some((root) =>
-    isProjectFolderWithin(target, useLocalRoots ? normalizePath(root) : root),
+type RootBoundary =
+  | { kind: "allowed"; canonicalPath: string }
+  | { kind: "outside" }
+  | { kind: "unresolved"; error: unknown };
+
+async function checkRootBoundary(targetPath: string, roots: string[]): Promise<RootBoundary> {
+  if (isAbsoluteProjectFolder(targetPath) && !isLocalProjectFolderPath(targetPath)) {
+    return { kind: "outside" };
+  }
+  const absoluteTarget = path.resolve(targetPath);
+  const candidates = roots.filter(
+    (root) => isLocalProjectFolderPath(root) && isProjectFolderWithin(absoluteTarget, root),
   );
+  if (candidates.length === 0) return { kind: "outside" };
+
+  let canonicalTarget: string;
+  try {
+    canonicalTarget = await realpath(targetPath);
+  } catch (error) {
+    return { kind: "unresolved", error };
+  }
+
+  let failure: RootBoundary = { kind: "outside" };
+  for (const root of candidates) {
+    try {
+      if (isProjectFolderWithin(canonicalTarget, await realpath(root))) {
+        return { kind: "allowed", canonicalPath: canonicalTarget };
+      }
+    } catch (error) {
+      failure = { kind: "unresolved", error };
+    }
+  }
+  return failure;
+}
+
+export async function checkAllowedRoot(targetPath: string): Promise<RootBoundary> {
+  const localPath = normalizeLocalBrowserPath(targetPath);
+  if (getIncludedProjectFolders().length > 0 && !isLocalProjectFolderPath(localPath)) {
+    return { kind: "outside" };
+  }
+  return checkRootBoundary(localPath, getBrowserRoots());
 }
 
 export async function isWithinAllowedRootSafe(targetPath: string): Promise<boolean> {
-  let resolved = targetPath;
-  try {
-    resolved = await realpath(targetPath);
-  } catch {
-    // Path doesn't exist yet or can't be resolved; use the original value.
-  }
-  return isWithinAllowedRoot(resolved);
+  return (await checkAllowedRoot(targetPath)).kind === "allowed";
 }
 
 export function isAllowedRoot(targetPath: string): boolean {
@@ -271,8 +311,11 @@ function getPathApi(filePath: string): typeof path.posix {
   return usesWindowsPath(filePath) ? path.win32 : path.posix;
 }
 
-export function joinPath(parentPath: string, childName: string): string {
-  return getPathApi(parentPath).join(parentPath, childName);
+function joinPath(parentPath: string, childName: string): string {
+  const pathApi = getPathApi(parentPath);
+  const hasSeparator = parentPath.endsWith("/") || parentPath.endsWith(pathApi.sep);
+  // Keep parent components in the scanned path so the button reaches the same directory.
+  return hasSeparator ? `${parentPath}${childName}` : `${parentPath}${pathApi.sep}${childName}`;
 }
 
 export function getBaseName(filePath: string): string {
@@ -301,19 +344,16 @@ export function getProjectRoot(): string | null {
   return getCurrentProject()?.worktree ?? null;
 }
 
-export function isWithinProjectRoot(targetPath: string): boolean {
+export async function checkProjectRoot(targetPath: string): Promise<RootBoundary> {
   const projectRoot = getProjectRoot();
-  return projectRoot !== null && isPathWithinDirectory(targetPath, projectRoot);
+  return checkRootBoundary(
+    normalizeLocalBrowserPath(targetPath),
+    projectRoot === null ? [] : [normalizeLocalBrowserPath(projectRoot)],
+  );
 }
 
 export async function isWithinProjectRootSafe(targetPath: string): Promise<boolean> {
-  let resolved = targetPath;
-  try {
-    resolved = await realpath(targetPath);
-  } catch {
-    // Path doesn't exist yet or can't be resolved; use the original value.
-  }
-  return isWithinProjectRoot(resolved);
+  return (await checkProjectRoot(targetPath)).kind === "allowed";
 }
 
 export function isProjectRoot(targetPath: string): boolean {
@@ -326,9 +366,11 @@ export async function scanLsDirectory(
   page: number = 0,
 ): Promise<LsDirectoryScanResult | { error: string }> {
   try {
-    if (!isWithinProjectRoot(dirPath)) {
+    const boundary = await checkProjectRoot(dirPath);
+    if (boundary.kind === "outside") {
       return { error: t("ls.access_denied") };
     }
+    if (boundary.kind === "unresolved") throw boundary.error;
 
     const dirEntries = await fs.readdir(dirPath, { withFileTypes: true });
     const entries: LsEntry[] = dirEntries
@@ -366,9 +408,11 @@ export async function scanLsDirectory(
 
 export async function getFileDetails(filePath: string): Promise<FileDetails | { error: string }> {
   try {
-    if (!isWithinProjectRoot(filePath)) {
+    const boundary = await checkProjectRoot(filePath);
+    if (boundary.kind === "outside") {
       return { error: t("ls.access_denied") };
     }
+    if (boundary.kind === "unresolved") throw boundary.error;
 
     const stat = await fs.stat(filePath);
     if (!stat.isFile()) {

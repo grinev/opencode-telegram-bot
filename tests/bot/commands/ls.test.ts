@@ -1,10 +1,18 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import path from "node:path";
 import type { Context } from "grammy";
 import { t } from "../../../src/i18n/index.js";
+
+const PROJECT_ROOT = path.resolve("/repo/project");
+const DOCS_PATH = path.join(PROJECT_ROOT, "docs");
+const README_PATH = path.join(PROJECT_ROOT, "README.md");
+const OUTSIDE_PATH = path.resolve("/other");
 
 const mocked = vi.hoisted(() => ({
   readdirMock: vi.fn(),
   statMock: vi.fn(),
+  realpathMock:
+    vi.fn<(filePath: string, callback: (error: Error | null, resolved?: string) => void) => void>(),
   isForegroundBusyMock: vi.fn(),
   replyBusyBlockedMock: vi.fn(),
   getCurrentProjectMock: vi.fn(),
@@ -23,6 +31,7 @@ vi.mock("node:fs", () => ({
     readdir: mocked.readdirMock,
     stat: mocked.statMock,
   },
+  realpath: { native: mocked.realpathMock },
 }));
 
 vi.mock("../../../src/app/services/run-control-service.js", () => ({
@@ -118,9 +127,12 @@ describe("bot/commands/ls", () => {
     });
     mocked.isForegroundBusyMock.mockReset().mockReturnValue(false);
     mocked.replyBusyBlockedMock.mockReset().mockResolvedValue(undefined);
+    mocked.realpathMock
+      .mockReset()
+      .mockImplementation((filePath, callback) => callback(null, filePath));
     mocked.getCurrentProjectMock.mockReset().mockReturnValue({
       id: "project-1",
-      worktree: "/repo/project",
+      worktree: PROJECT_ROOT,
       name: "project",
     });
     mocked.ensureActiveInlineMenuMock.mockReset().mockResolvedValue(true);
@@ -139,6 +151,7 @@ describe("bot/commands/ls", () => {
     await lsCommand(ctx as never, createDeps());
 
     expect(ctx.reply).toHaveBeenCalledWith(t("runtime.container.command_unavailable"));
+    expect(mocked.realpathMock).not.toHaveBeenCalled();
     expect(mocked.readdirMock).not.toHaveBeenCalled();
   });
 
@@ -147,9 +160,9 @@ describe("bot/commands/ls", () => {
 
     await lsCommand(ctx as never, createDeps());
 
-    expect(mocked.readdirMock).toHaveBeenCalledWith("/repo/project", { withFileTypes: true });
+    expect(mocked.readdirMock).toHaveBeenCalledWith(PROJECT_ROOT, { withFileTypes: true });
     expect(ctx.reply).toHaveBeenCalledWith(
-      expect.stringContaining("<code>/repo/project</code>"),
+      expect.stringContaining(`<code>${PROJECT_ROOT}</code>`),
       expect.objectContaining({ parse_mode: "HTML", reply_markup: expect.anything() }),
     );
     expect(mocked.interactionStartMock).toHaveBeenCalledWith(
@@ -197,15 +210,15 @@ describe("bot/commands/ls", () => {
     const ctx = {
       chat: { id: 123 },
       from: { id: 42 },
-      match: "/repo/project/docs",
+      match: DOCS_PATH,
       reply: vi.fn().mockResolvedValue({ message_id: 77 }),
     } as unknown as Context;
 
     await lsCommand(ctx as never, createDeps());
 
-    expect(mocked.readdirMock).toHaveBeenCalledWith("/repo/project/docs", { withFileTypes: true });
+    expect(mocked.readdirMock).toHaveBeenCalledWith(DOCS_PATH, { withFileTypes: true });
     expect(ctx.reply).toHaveBeenCalledWith(
-      expect.stringContaining("<code>/repo/project/docs</code>"),
+      expect.stringContaining(`<code>${DOCS_PATH}</code>`),
       expect.objectContaining({ parse_mode: "HTML", reply_markup: expect.anything() }),
     );
   });
@@ -222,6 +235,32 @@ describe("bot/commands/ls", () => {
 
     expect(mocked.readdirMock).not.toHaveBeenCalled();
     expect(ctx.reply).toHaveBeenCalledWith(`❌ ${t("ls.access_denied")}`);
+  });
+
+  it("denies an explicit directory whose resolved destination is outside the project", async () => {
+    mocked.realpathMock.mockImplementation((filePath, callback) =>
+      callback(null, filePath === DOCS_PATH ? OUTSIDE_PATH : filePath),
+    );
+    const ctx = createCommandContext();
+    Object.assign(ctx, { match: DOCS_PATH });
+
+    await lsCommand(ctx as never, createDeps());
+
+    expect(ctx.reply).toHaveBeenCalledWith(`❌ ${t("ls.access_denied")}`);
+    expect(mocked.readdirMock).not.toHaveBeenCalled();
+  });
+
+  it("reports an unresolved explicit path as a browse failure without listing", async () => {
+    mocked.realpathMock.mockImplementation((_filePath, callback) =>
+      callback(Object.assign(new Error("Cannot resolve"), { code: "ELOOP" })),
+    );
+    const ctx = createCommandContext();
+    Object.assign(ctx, { match: DOCS_PATH });
+
+    await lsCommand(ctx as never, createDeps());
+
+    expect(ctx.reply).toHaveBeenCalledWith(`❌ ${t("ls.scan_error")}`);
+    expect(mocked.readdirMock).not.toHaveBeenCalled();
   });
 
   it("shows an error when the target directory cannot be listed", async () => {
@@ -263,7 +302,7 @@ describe("bot/commands/ls", () => {
     const handled = await handleLsCallback(callbackCtx, createDeps());
 
     expect(handled).toBe(true);
-    expect(mocked.readdirMock).toHaveBeenLastCalledWith("/repo/project/docs", { withFileTypes: true });
+    expect(mocked.readdirMock).toHaveBeenLastCalledWith(DOCS_PATH, { withFileTypes: true });
     expect(callbackCtx.editMessageText).toHaveBeenCalled();
   });
 
@@ -290,12 +329,12 @@ describe("bot/commands/ls", () => {
   });
 
   it("downloads from file details view and ends the interaction", async () => {
-    const callbackCtx = createCallbackContext("ls:download:/repo/project/README.md");
+    const callbackCtx = createCallbackContext(`ls:download:${README_PATH}`);
     const handled = await handleLsCallback(callbackCtx, createDeps());
 
     expect(handled).toBe(true);
     expect(callbackCtx.answerCallbackQuery).toHaveBeenCalledWith({ text: t("commands.download.downloading") });
-    expect(mocked.sendDownloadedFileMock).toHaveBeenCalledWith(callbackCtx, "/repo/project/README.md", {
+    expect(mocked.sendDownloadedFileMock).toHaveBeenCalledWith(callbackCtx, README_PATH, {
       announce: false,
     });
     expect(mocked.clearActiveInlineMenuMock).toHaveBeenCalledWith("ls_downloaded", expect.anything());
@@ -303,12 +342,12 @@ describe("bot/commands/ls", () => {
   });
 
   it("returns to the file list from file details back button", async () => {
-    const callbackCtx = createCallbackContext("ls:back:/repo/project|0");
+    const callbackCtx = createCallbackContext(`ls:back:${PROJECT_ROOT}|0`);
     const handled = await handleLsCallback(callbackCtx, createDeps());
 
     expect(handled).toBe(true);
     expect(callbackCtx.editMessageText).toHaveBeenCalledWith(
-      expect.stringContaining("<code>/repo/project</code>"),
+      expect.stringContaining(`<code>${PROJECT_ROOT}</code>`),
       expect.objectContaining({ parse_mode: "HTML", reply_markup: expect.anything() }),
     );
   });
@@ -360,7 +399,7 @@ describe("bot/commands/ls", () => {
   it("blocks callbacks when foreground is busy", async () => {
     mocked.isForegroundBusyMock.mockReturnValue(true);
 
-    const ctx = createCallbackContext("ls:nav:/repo/project/docs");
+    const ctx = createCallbackContext(`ls:nav:${DOCS_PATH}`);
     const handled = await handleLsCallback(ctx, createDeps());
 
     expect(handled).toBe(true);
@@ -371,7 +410,7 @@ describe("bot/commands/ls", () => {
   it("ignores stale callbacks when the inline menu is inactive", async () => {
     mocked.ensureActiveInlineMenuMock.mockResolvedValue(false);
 
-    const ctx = createCallbackContext("ls:nav:/repo/project/docs");
+    const ctx = createCallbackContext(`ls:nav:${DOCS_PATH}`);
     const handled = await handleLsCallback(ctx, createDeps());
 
     expect(handled).toBe(true);
@@ -427,13 +466,51 @@ describe("bot/commands/ls", () => {
     expect(mocked.sendDownloadedFileMock).not.toHaveBeenCalled();
   });
 
+  it.each([
+    `ls:nav:${DOCS_PATH}`,
+    `ls:pg:${DOCS_PATH}|1`,
+    `ls:back:${DOCS_PATH}|0`,
+    `ls:file:${README_PATH}|0`,
+    `ls:download:${README_PATH}`,
+  ])("rejects %s when its in-project path resolves outside", async (data) => {
+    mocked.realpathMock.mockImplementation((filePath, callback) =>
+      callback(null, filePath === PROJECT_ROOT ? filePath : OUTSIDE_PATH),
+    );
+    const ctx = createCallbackContext(data);
+
+    expect(await handleLsCallback(ctx, createDeps())).toBe(true);
+
+    expect(ctx.answerCallbackQuery).toHaveBeenCalledExactlyOnceWith({
+      text: t("ls.access_denied"),
+      show_alert: true,
+    });
+    expect(mocked.readdirMock).not.toHaveBeenCalled();
+    expect(mocked.statMock).not.toHaveBeenCalled();
+    expect(mocked.sendDownloadedFileMock).not.toHaveBeenCalled();
+    expect(ctx.editMessageText).not.toHaveBeenCalled();
+  });
+
+  it("does not start a download when its path no longer resolves", async () => {
+    mocked.realpathMock.mockImplementation((_filePath, callback) =>
+      callback(Object.assign(new Error("File not found"), { code: "ENOENT" })),
+    );
+    const ctx = createCallbackContext(`ls:download:${README_PATH}`);
+
+    expect(await handleLsCallback(ctx, createDeps())).toBe(true);
+
+    expect(ctx.answerCallbackQuery).toHaveBeenCalledExactlyOnceWith({
+      text: t("commands.download.error"),
+    });
+    expect(mocked.sendDownloadedFileMock).not.toHaveBeenCalled();
+  });
+
   it("shows a back button for navigating to parent directory", async () => {
     mocked.readdirMock.mockResolvedValue([{ name: "nested.txt", isDirectory: () => false }]);
 
     const ctx = {
       chat: { id: 123 },
       from: { id: 42 },
-      match: "/repo/project/docs",
+      match: DOCS_PATH,
       reply: vi.fn().mockResolvedValue({ message_id: 77 }),
     } as unknown as Context;
 
@@ -443,7 +520,7 @@ describe("bot/commands/ls", () => {
     const flatButtons = keyboard.inline_keyboard.flat();
     expect(
       flatButtons.some(
-        (button: { callback_data?: string }) => button.callback_data === "ls:nav:/repo/project",
+        (button: { callback_data?: string }) => button.callback_data === `ls:nav:${PROJECT_ROOT}`,
       ),
     ).toBe(true);
   });
@@ -464,7 +541,7 @@ describe("bot/commands/ls", () => {
     const firstCtx = {
       chat: { id: 123 },
       from: { id: 42 },
-      match: "/repo/project/docs",
+      match: DOCS_PATH,
       reply: vi.fn().mockResolvedValue({ message_id: 77 }),
     } as unknown as Context;
 
@@ -473,7 +550,23 @@ describe("bot/commands/ls", () => {
     const secondCtx = createCommandContext();
     await lsCommand(secondCtx as never, createDeps());
 
-    expect(mocked.readdirMock).toHaveBeenLastCalledWith("/repo/project/docs", { withFileTypes: true });
+    expect(mocked.readdirMock).toHaveBeenLastCalledWith(DOCS_PATH, { withFileTypes: true });
+  });
+
+  it("rechecks a remembered directory before listing it again", async () => {
+    const firstCtx = createCommandContext();
+    Object.assign(firstCtx, { match: DOCS_PATH });
+    await lsCommand(firstCtx as never, createDeps());
+    mocked.readdirMock.mockClear();
+    mocked.realpathMock.mockImplementation((filePath, callback) =>
+      callback(null, filePath === DOCS_PATH ? OUTSIDE_PATH : filePath),
+    );
+
+    const nextCtx = createCommandContext();
+    await lsCommand(nextCtx as never, createDeps());
+
+    expect(nextCtx.reply).toHaveBeenCalledExactlyOnceWith(`❌ ${t("ls.access_denied")}`);
+    expect(mocked.readdirMock).not.toHaveBeenCalled();
   });
 
   it("falls back to the project root when cached directory is outside the current project", async () => {
@@ -484,13 +577,13 @@ describe("bot/commands/ls", () => {
 
     mocked.getCurrentProjectMock.mockReturnValue({
       id: "project-1",
-      worktree: "/repo/project",
+      worktree: PROJECT_ROOT,
       name: "project",
     });
 
     const secondCtx = createCommandContext();
     await lsCommand(secondCtx as never, createDeps());
 
-    expect(mocked.readdirMock).toHaveBeenLastCalledWith("/repo/project", { withFileTypes: true });
+    expect(mocked.readdirMock).toHaveBeenLastCalledWith(PROJECT_ROOT, { withFileTypes: true });
   });
 });

@@ -177,6 +177,8 @@ Current command set:
 - `/help` - show command help
 - `/ls` - interactive file browser for the current project directory; a text file can be attached to the next prompt from its detail view
 
+In the local `/ls` and `/open` browsers, a path and its resolved destination must stay inside the same configured root (the current project for `/ls`). A path that cannot be resolved is not opened.
+
 Project and session status, model, agent, variant, and context actions are available from the persistent bottom keyboard. The separate context button opens window usage and the latest assistant message's token breakdown and cost when a session is idle; its inline controls close the details or open a separate compaction confirmation.
 
 After confirming manual context compaction in Telegram, the bot remains responsive but refuses new prompts, media, commands and skills for that session without queueing them. `/detach`, `/abort`, `/status`, `/usage` (V2), `/help` and `/opencode_stop` remain available. `/status` shows compaction, and `/abort` reports cancellation separately without claiming an unconfirmed result. `/detach` leaves compaction running and leaves its original progress message unchanged; returning before it ends shows fresh progress, and a successful result while detached uses the ordinary other-session notice and switch button regardless of the selected project. A V2 queue admission is not a successful result.

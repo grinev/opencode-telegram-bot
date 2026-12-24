@@ -33,8 +33,6 @@ describe("app/services/prompt-attachment-service", () => {
 
   beforeEach(async () => {
     projectRoot = await mkdtemp(path.join(os.tmpdir(), "attach-test-"));
-    // The project root itself may be a symlink (/var -> /private/var on macOS); resolve it
-    // so the service's realpath check compares like with like.
     projectRoot = await fs.realpath(projectRoot);
     mocked.worktree = projectRoot;
 
@@ -80,6 +78,36 @@ describe("app/services/prompt-attachment-service", () => {
 
     expect(part!.filename).toBe(path.join("src", "bot", "index.ts"));
   });
+
+  it("accepts an attachment selected under the aliased worktree path", async () => {
+    const aliasRoot = path.join(projectRoot, "worktree-alias");
+    await fs.symlink(projectRoot, aliasRoot, process.platform === "win32" ? "junction" : "dir");
+    const aliasedFile = path.join(aliasRoot, "index.ts");
+    mocked.worktree = aliasRoot;
+    promptAttachment.set(aliasedFile, aliasRoot);
+
+    expect(await resolvePendingAttachment(aliasRoot)).toMatchObject({
+      filename: "index.ts",
+      url: pathToFileURL(aliasedFile).href,
+    });
+  });
+
+  it.skipIf(process.platform === "win32")(
+    "builds a file URL for the file actually selected through a symlink and parent component",
+    async () => {
+      const directory = path.join(projectRoot, "docs", "nested");
+      await fs.mkdir(directory, { recursive: true });
+      const selectedFile = path.join(projectRoot, "docs", "index.ts");
+      await fs.writeFile(selectedFile, "selected file");
+      const link = path.join(projectRoot, "nested-alias");
+      await fs.symlink(directory, link, "dir");
+      promptAttachment.set(`${link}${path.sep}..${path.sep}index.ts`, projectRoot);
+
+      expect(await resolvePendingAttachment(projectRoot)).toMatchObject({
+        url: pathToFileURL(selectedFile).href,
+      });
+    },
+  );
 
   it("drops the attachment when the project changed", async () => {
     promptAttachment.set(filePath, path.join(projectRoot, "other-project"));
