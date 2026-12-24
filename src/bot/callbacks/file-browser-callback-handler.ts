@@ -1,11 +1,11 @@
 import { InlineKeyboard, type Context } from "grammy";
 import type { AppContainer } from "../../app/bootstrap/app-container.js";
 import {
+  checkAllowedRoot,
+  checkProjectRoot,
   getBrowserRoots,
   getProjectRoot,
   isPathWithinDirectory,
-  isWithinAllowedRoot,
-  isWithinProjectRoot,
   pathToDisplayPath,
 } from "../../app/services/file-browser-service.js";
 import {
@@ -126,22 +126,14 @@ export async function handleOpenCallback(
 
     const navPath = decodeOpenPathFromCallback(OPEN_CALLBACK_NAV_PREFIX, data);
     if (navPath !== null) {
-      const refusal = getOpenPathRefusal(navPath);
-      if (refusal) {
-        await alert(ctx, refusal);
-        return true;
-      }
+      if (await rejectOpenPath(ctx, navPath)) return true;
       await navigateOpenTo(ctx, navPath);
       return true;
     }
 
     const pageInfo = decodeOpenPaginationCallback(data);
     if (pageInfo !== null) {
-      const refusal = getOpenPathRefusal(pageInfo.path);
-      if (refusal) {
-        await alert(ctx, refusal);
-        return true;
-      }
+      if (await rejectOpenPath(ctx, pageInfo.path)) return true;
       await navigateOpenTo(ctx, pageInfo.path, pageInfo.page);
       return true;
     }
@@ -149,11 +141,7 @@ export async function handleOpenCallback(
     const selectPath = decodeOpenPathFromCallback(OPEN_CALLBACK_SELECT_PREFIX, data);
     if (selectPath !== null) {
       const directory = normalizeLocalBrowserPath(selectPath);
-      const refusal = getOpenPathRefusal(directory);
-      if (refusal || (getIncludedProjectFolders().length > 0 && !isLocalProjectFolderPath(directory))) {
-        await alert(ctx, refusal ?? "open.access_denied");
-        return true;
-      }
+      if (await rejectOpenPath(ctx, directory, "select")) return true;
       await selectDirectory(ctx, directory, deps);
       return true;
     }
@@ -166,10 +154,35 @@ export async function handleOpenCallback(
   }
 }
 
-function getOpenPathRefusal(directory: string) {
+async function rejectOpenPath(
+  ctx: Context,
+  directory: string,
+  action: "browse" | "select" = "browse",
+): Promise<boolean> {
   const localPath = normalizeLocalBrowserPath(directory);
-  if (!isProjectFolderAllowed(localPath)) return "projects.folder_filtered";
-  return isWithinAllowedRoot(localPath) ? undefined : "open.access_denied";
+  if (!isProjectFolderAllowed(localPath)) {
+    await alert(ctx, "projects.folder_filtered");
+    return true;
+  }
+  if (getIncludedProjectFolders().length > 0 && !isLocalProjectFolderPath(localPath)) {
+    if (action === "select") {
+      await alert(ctx, "open.access_denied");
+    } else {
+      await notify(ctx, "open.scan_error", { error: pathToDisplayPath(localPath) });
+    }
+    return true;
+  }
+
+  const boundary = await checkAllowedRoot(localPath);
+  if (boundary.kind === "allowed") return false;
+  if (boundary.kind === "outside") {
+    await alert(ctx, "open.access_denied");
+  } else if (action === "select") {
+    await notify(ctx, "open.select_error");
+  } else {
+    await notify(ctx, "open.scan_error", { error: pathToDisplayPath(localPath) });
+  }
+  return true;
 }
 
 async function showOpenRoots(ctx: Context): Promise<void> {
@@ -179,6 +192,7 @@ async function showOpenRoots(ctx: Context): Promise<void> {
     return;
   }
   if (roots.length === 1 && roots[0]) {
+    if (await rejectOpenPath(ctx, roots[0])) return;
     await navigateOpenTo(ctx, roots[0]);
     return;
   }
@@ -190,6 +204,10 @@ async function navigateOpenTo(ctx: Context, dirPath: string, page: number = 0): 
   const view = await renderOpenBrowseView(dirPath, page);
 
   if ("error" in view) {
+    if (view.outsideRoot) {
+      await alert(ctx, "open.access_denied");
+      return;
+    }
     logger.debug(`[Open] Scan failed for ${dirPath}: ${view.error}`);
     await notify(ctx, "open.scan_error", { error: pathToDisplayPath(dirPath) });
     return;
@@ -248,60 +266,42 @@ export async function handleLsCallback(ctx: Context, deps: LsCallbackDeps): Prom
   try {
     const navPath = decodeLsPathFromCallback(LS_CALLBACK_NAV_PREFIX, data);
     if (navPath !== null) {
-      if (!isWithinProjectRoot(navPath)) {
-        await alert(ctx, "ls.access_denied");
-        return true;
-      }
+      if (await rejectLsPath(ctx, navPath)) return true;
       await navigateLsTo(ctx, navPath);
       return true;
     }
 
     const pageInfo = decodeLsPaginationCallback(data);
     if (pageInfo !== null) {
-      if (!isWithinProjectRoot(pageInfo.path)) {
-        await alert(ctx, "ls.access_denied");
-        return true;
-      }
+      if (await rejectLsPath(ctx, pageInfo.path)) return true;
       await navigateLsTo(ctx, pageInfo.path, pageInfo.page);
       return true;
     }
 
     const fileInfo = decodeLsFileCallback(data);
     if (fileInfo !== null) {
-      if (!isWithinProjectRoot(fileInfo.path)) {
-        await alert(ctx, "ls.access_denied");
-        return true;
-      }
+      if (await rejectLsPath(ctx, fileInfo.path)) return true;
       await showLsFileDetails(ctx, fileInfo.path, fileInfo.page);
       return true;
     }
 
     const attachPath = decodeLsAttachCallback(data);
     if (attachPath !== null) {
-      if (!isWithinProjectRoot(attachPath)) {
-        await alert(ctx, "ls.access_denied");
-        return true;
-      }
+      if (await rejectLsPath(ctx, attachPath)) return true;
       await attachFileAndClose(ctx, deps, attachPath);
       return true;
     }
 
     const downloadPath = decodeLsPathFromCallback(LS_CALLBACK_DOWNLOAD_PREFIX, data);
     if (downloadPath !== null) {
-      if (!isWithinProjectRoot(downloadPath)) {
-        await alert(ctx, "ls.access_denied");
-        return true;
-      }
+      if (await rejectLsPath(ctx, downloadPath, "commands.download.error")) return true;
       await downloadFileAndClose(ctx, deps, downloadPath);
       return true;
     }
 
     const backInfo = decodeLsBackCallback(data);
     if (backInfo !== null) {
-      if (!isWithinProjectRoot(backInfo.path)) {
-        await alert(ctx, "ls.access_denied");
-        return true;
-      }
+      if (await rejectLsPath(ctx, backInfo.path)) return true;
       await navigateLsTo(ctx, backInfo.path, backInfo.page);
       return true;
     }
@@ -312,6 +312,21 @@ export async function handleLsCallback(ctx: Context, deps: LsCallbackDeps): Prom
     await ctx.answerCallbackQuery({ text: t("callback.processing_error") });
     return true;
   }
+}
+
+async function rejectLsPath(
+  ctx: Context,
+  filePath: string,
+  unresolvedKey: "ls.scan_error" | "commands.download.error" = "ls.scan_error",
+): Promise<boolean> {
+  const boundary = await checkProjectRoot(filePath);
+  if (boundary.kind === "allowed") return false;
+  if (boundary.kind === "outside") {
+    await alert(ctx, "ls.access_denied");
+  } else {
+    await notify(ctx, unresolvedKey);
+  }
+  return true;
 }
 
 async function navigateLsTo(ctx: Context, dirPath: string, page: number = 0): Promise<void> {

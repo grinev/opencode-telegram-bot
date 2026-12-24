@@ -1,19 +1,29 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import path from "node:path";
 import type { Context } from "grammy";
 import { promptAttachment } from "../../../src/app/managers/prompt-attachment-manager.js";
 import { handleLsCallback } from "../../../src/bot/callbacks/file-browser-callback-handler.js";
 import { LS_CALLBACK_ATTACH_PREFIX } from "../../../src/bot/menus/file-browser-menu.js";
+import { t } from "../../../src/i18n/index.js";
 import { defined } from "../../helpers/defined.js";
 import { createTestAppContainer } from "../../helpers/app-container.js";
 import type { AppContainer } from "../../../src/app/bootstrap/app-container.js";
 
-const PROJECT_ROOT = "D:\\Repo";
-const FILE_PATH = "D:\\Repo\\src\\index.ts";
+const PROJECT_ROOT = path.resolve("/repo");
+const FILE_PATH = path.join(PROJECT_ROOT, "src", "index.ts");
+const OUTSIDE_PATH = path.resolve("/other/index.ts");
 
 const mocked = vi.hoisted(() => ({
   isForegroundBusyMock: vi.fn(() => false),
   ensureActiveInlineMenuMock: vi.fn(async () => true),
   clearActiveInlineMenuMock: vi.fn(),
+  realpathMock:
+    vi.fn<(filePath: string, callback: (error: Error | null, resolved?: string) => void) => void>(),
+}));
+
+vi.mock("node:fs", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("node:fs")>()),
+  realpath: { native: mocked.realpathMock },
 }));
 
 vi.mock("../../../src/utils/logger.js", () => ({
@@ -33,7 +43,6 @@ vi.mock("../../../src/bot/menus/inline-menu.js", async (importOriginal) => {
   };
 });
 
-// Drives both getProjectRoot() and isWithinProjectRoot(), which are pure path math.
 vi.mock("../../../src/app/stores/settings-store.js", async (importOriginal) => {
   const actual =
     await importOriginal<typeof import("../../../src/app/stores/settings-store.js")>();
@@ -70,6 +79,9 @@ describe("bot/callbacks/file-browser-callback-handler - attach branch", () => {
     mocked.isForegroundBusyMock.mockReturnValue(false);
     mocked.ensureActiveInlineMenuMock.mockResolvedValue(true);
     mocked.clearActiveInlineMenuMock.mockReset();
+    mocked.realpathMock
+      .mockReset()
+      .mockImplementation((filePath, callback) => callback(null, filePath));
   });
 
   it("stores the file, closes the menu and confirms with a cancel button", async () => {
@@ -89,7 +101,7 @@ describe("bot/callbacks/file-browser-callback-handler - attach branch", () => {
     const [[text, options]] = (ctx.reply as unknown as ReturnType<typeof vi.fn>).mock.calls as [
       [string, { reply_markup: { inline_keyboard: { text: string; callback_data: string }[][] } }],
     ];
-    expect(text).toContain("src\\index.ts");
+    expect(text).toContain(path.join("src", "index.ts"));
     expect(defined(options.reply_markup.inline_keyboard[0]?.[0]).callback_data).toBe("attach:cancel");
   });
 
@@ -105,7 +117,7 @@ describe("bot/callbacks/file-browser-callback-handler - attach branch", () => {
   });
 
   it("rejects a path outside the project root", async () => {
-    const ctx = createContext(`${LS_CALLBACK_ATTACH_PREFIX}D:\\Other\\secret.ts`);
+    const ctx = createContext(`${LS_CALLBACK_ATTACH_PREFIX}${OUTSIDE_PATH}`);
 
     expect(await handleLsCallback(ctx, createDeps())).toBe(true);
     expect(promptAttachment.get()).toBeNull();
@@ -114,6 +126,23 @@ describe("bot/callbacks/file-browser-callback-handler - attach branch", () => {
       text: expect.any(String),
       show_alert: true,
     });
+  });
+
+  it("does not register an attachment if the selected path now resolves outside the project", async () => {
+    mocked.realpathMock.mockImplementation((filePath, callback) =>
+      callback(null, filePath === FILE_PATH ? OUTSIDE_PATH : filePath),
+    );
+    const ctx = createContext(`${LS_CALLBACK_ATTACH_PREFIX}${FILE_PATH}`);
+
+    expect(await handleLsCallback(ctx, createDeps())).toBe(true);
+
+    expect(ctx.answerCallbackQuery).toHaveBeenCalledExactlyOnceWith({
+      text: t("ls.access_denied"),
+      show_alert: true,
+    });
+    expect(promptAttachment.get()).toBeNull();
+    expect(mocked.clearActiveInlineMenuMock).not.toHaveBeenCalled();
+    expect(ctx.reply).not.toHaveBeenCalled();
   });
 
   it("ignores a stale callback whose menu is no longer active", async () => {

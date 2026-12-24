@@ -231,7 +231,7 @@ export async function renderOpenBrowseView(dirPath: string, page: number = 0) {
   const result = await scanDirectory(dirPath, page);
 
   if ("error" in result) {
-    return { error: result.error };
+    return result;
   }
 
   const totalPages = Math.max(1, Math.ceil(result.totalCount / MAX_ENTRIES_PER_PAGE));

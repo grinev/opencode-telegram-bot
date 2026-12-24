@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import os from "node:os";
 import path from "node:path";
-import { mkdtemp, mkdir, rm } from "node:fs/promises";
+import { mkdtemp, mkdir, rm, symlink } from "node:fs/promises";
 import { config } from "../../../src/config.js";
 
 vi.mock("../../../src/utils/logger.js", () => ({
@@ -11,7 +11,7 @@ vi.mock("../../../src/utils/logger.js", () => ({
 import {
   initBrowserRoots,
   getBrowserRoots,
-  isWithinAllowedRoot,
+  isWithinAllowedRootSafe,
   isAllowedRoot,
   scanDirectory,
   __resetBrowserRootsForTests,
@@ -28,6 +28,8 @@ describe("browser-roots", () => {
 
   afterEach(() => {
     Object.defineProperty(process, "platform", { value: originalPlatform });
+    config.projectFolders.include = [];
+    config.projectFolders.exclude = [];
     __resetBrowserRootsForTests();
   });
 
@@ -110,13 +112,13 @@ describe("browser-roots", () => {
     });
   });
 
-  it("uses only inclusion roots when configured and does not replace excluded roots", () => {
+  it("uses only inclusion roots when configured and does not replace excluded roots", async () => {
     initBrowserRoots(path.resolve("legacy-root"));
     config.projectFolders.include = [path.resolve("primary"), path.resolve("secondary")];
     config.projectFolders.exclude = [path.resolve("primary")];
 
     expect(getBrowserRoots()).toEqual([path.resolve("secondary")]);
-    expect(isWithinAllowedRoot(path.resolve("legacy-root", "subfolder"))).toBe(false);
+    expect(await isWithinAllowedRootSafe(path.resolve("legacy-root", "subfolder"))).toBe(false);
     config.projectFolders.exclude.push(path.resolve("secondary"));
     expect(getBrowserRoots()).toEqual([]);
   });
@@ -166,60 +168,58 @@ describe("browser-roots", () => {
     }
   });
 
-  describe("isWithinAllowedRoot", () => {
-    it("should return true for exact root path", () => {
-      initBrowserRoots("/home/user/projects");
-      expect(isWithinAllowedRoot("/home/user/projects")).toBe(true);
+  describe("isWithinAllowedRootSafe", () => {
+    let tempDir: string;
+    let primary: string;
+    let secondary: string;
+    let child: string;
+
+    beforeEach(async () => {
+      tempDir = await mkdtemp(path.join(os.tmpdir(), "open-root-test-"));
+      primary = path.join(tempDir, "Primary");
+      secondary = path.join(tempDir, "Primary-backup");
+      child = path.join(primary, "app", "src");
+      await Promise.all([mkdir(child, { recursive: true }), mkdir(secondary)]);
     });
 
-    it("should return true for path inside root", () => {
-      initBrowserRoots("/home/user/projects");
-      expect(isWithinAllowedRoot("/home/user/projects/my-app")).toBe(true);
+    afterEach(async () => {
+      await rm(tempDir, { recursive: true, force: true });
     });
 
-    it("should return true for deeply nested path inside root", () => {
-      initBrowserRoots("/home/user/projects");
-      expect(isWithinAllowedRoot("/home/user/projects/a/b/c/d")).toBe(true);
+    it("allows the root and its descendants but not parents or siblings with the same prefix", async () => {
+      initBrowserRoots(primary);
+
+      expect(await isWithinAllowedRootSafe(primary)).toBe(true);
+      expect(await isWithinAllowedRootSafe(child)).toBe(true);
+      expect(await isWithinAllowedRootSafe(tempDir)).toBe(false);
+      expect(await isWithinAllowedRootSafe(secondary)).toBe(false);
     });
 
-    it("should return false for path outside root", () => {
-      initBrowserRoots("/home/user/projects");
-      expect(isWithinAllowedRoot("/home/user/documents")).toBe(false);
+    it("allows each configured root even when another root is missing", async () => {
+      const missing = path.join(tempDir, "missing");
+      config.projectFolders.include = [missing, primary, secondary];
+
+      expect(await isWithinAllowedRootSafe(child)).toBe(true);
+      expect(await isWithinAllowedRootSafe(secondary)).toBe(true);
+      expect(await isWithinAllowedRootSafe(missing)).toBe(false);
     });
 
-    it("should return false for parent of root", () => {
-      initBrowserRoots("/home/user/projects");
-      expect(isWithinAllowedRoot("/home/user")).toBe(false);
+    it("requires the original and canonical path to qualify under one root", async () => {
+      const link = path.join(primary, "linked");
+      await symlink(secondary, link, process.platform === "win32" ? "junction" : "dir");
+      config.projectFolders.include = [primary, secondary];
+
+      expect(await isWithinAllowedRootSafe(link)).toBe(false);
+
+      config.projectFolders.include.push(link);
+      expect(await isWithinAllowedRootSafe(link)).toBe(true);
     });
 
-    it("should return false for path that shares a prefix but is not a descendant", () => {
-      initBrowserRoots("/home/user/projects");
-      // /home/user/projects-backup is NOT inside /home/user/projects
-      expect(isWithinAllowedRoot("/home/user/projects-backup")).toBe(false);
-    });
+    it("compares the original path using the host's case rules", async () => {
+      initBrowserRoots(primary);
+      const alternateCase = path.join(tempDir, "primary");
 
-    it("should work with multiple roots", () => {
-      initBrowserRoots("/home/user/projects,/opt/repos");
-      expect(isWithinAllowedRoot("/home/user/projects/app")).toBe(true);
-      expect(isWithinAllowedRoot("/opt/repos/lib")).toBe(true);
-      expect(isWithinAllowedRoot("/etc/config")).toBe(false);
-    });
-
-    it("should match case-insensitively on Windows", () => {
-      Object.defineProperty(process, "platform", { value: "win32" });
-      __resetBrowserRootsForTests();
-      // Use forward-slash paths so path.resolve works on all test platforms
-      initBrowserRoots("/home/User/Projects");
-      expect(isWithinAllowedRoot("/home/user/projects/my-app")).toBe(true);
-      expect(isWithinAllowedRoot("/HOME/USER/PROJECTS")).toBe(true);
-    });
-
-    it("should match case-sensitively on non-Windows", () => {
-      Object.defineProperty(process, "platform", { value: "linux" });
-      __resetBrowserRootsForTests();
-      initBrowserRoots("/home/User/Projects");
-      expect(isWithinAllowedRoot("/home/User/Projects/app")).toBe(true);
-      expect(isWithinAllowedRoot("/home/user/projects/app")).toBe(false);
+      expect(await isWithinAllowedRootSafe(alternateCase)).toBe(process.platform === "win32");
     });
   });
 
