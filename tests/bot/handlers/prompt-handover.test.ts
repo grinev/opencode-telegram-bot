@@ -66,6 +66,11 @@ import {
   withdrawAllHandedOverPrompts,
   withdrawHandedOverPrompts,
 } from "../../../src/bot/handlers/prompt-handover.js";
+import {
+  clearPromptResponseMode,
+  getPromptResponseMode,
+  setPromptResponseMode,
+} from "../../../src/bot/handlers/prompt.js";
 import { createTestAppContainer } from "../../helpers/app-container.js";
 
 const SESSION = { id: "ses-1", title: "Session", directory: "D:/repo" };
@@ -111,6 +116,7 @@ describe("bot/handlers/prompt-handover", () => {
     mocked.getStoredModelMock.mockReset().mockReturnValue(MODEL);
     mocked.cancelInboxPromptMock.mockReset().mockResolvedValue(undefined);
     mocked.getCurrentSessionMock.mockReset().mockReturnValue(null);
+    clearPromptResponseMode("ses-1");
     mocked.getPromptQueueModeMock.mockReset().mockReturnValue("steer");
     mocked.getTtsModeMock.mockReset().mockReturnValue("off");
     mocked.admitHandedOverPromptToInboxMock.mockReset().mockResolvedValue("msg-9");
@@ -219,6 +225,30 @@ describe("bot/handlers/prompt-handover", () => {
       );
     });
 
+    it("associates the response mode with a successful handed-over send", async () => {
+      mocked.status = "idle";
+      promptQueue.add({ ...createIncomingPrompt("voiced"), responseMode: "text_and_tts" });
+
+      await handOverPromptQueue(SESSION);
+      await vi.advanceTimersByTimeAsync(0);
+
+      expect(sentTexts()).toEqual(["voiced"]);
+      expect(getPromptResponseMode("ses-1")).toBe("text_and_tts");
+      clearPromptResponseMode("ses-1");
+    });
+
+    it("clears the handed-over response mode when promptAsync throws", async () => {
+      mocked.status = "idle";
+      mocked.promptAsyncMock.mockRejectedValueOnce(new Error("network down"));
+      promptQueue.add({ ...createIncomingPrompt("throws"), responseMode: "text_and_tts" });
+
+      await handOverPromptQueue(SESSION);
+      await vi.advanceTimersByTimeAsync(0);
+
+      expect(sentTexts()).toEqual(["throws"]);
+      expect(getPromptResponseMode("ses-1")).toBeNull();
+    });
+
     it("clears the suppression text when a handed-over prompt is refused", async () => {
       mocked.status = "idle";
       mocked.promptAsyncMock.mockResolvedValueOnce({ error: { name: "BadRequest" } });
@@ -229,6 +259,7 @@ describe("bot/handlers/prompt-handover", () => {
       await vi.advanceTimersByTimeAsync(0);
 
       expect(clearSpy).toHaveBeenCalledWith("ses-1", "fails");
+      expect(getPromptResponseMode("ses-1")).toBeNull();
       clearSpy.mockRestore();
     });
 
@@ -348,6 +379,131 @@ describe("bot/handlers/prompt-handover", () => {
       );
     });
 
+    it("captures the pre-detach steer mode for a prompt prepared across /detach", async () => {
+      setPromptResponseMode("ses-1", "text_only");
+      const ticket = promptHandover.takeTicket("ses-1");
+      await handOverPromptQueue(SESSION);
+      clearPromptResponseMode("ses-1");
+      mocked.getCurrentSessionMock.mockReturnValue(null);
+      const input = {
+        ...createIncomingPrompt("transcribed"),
+        responseMode: "text_and_tts" as const,
+      };
+      const ctx = makeContext();
+
+      await expect(handOverPreparedPrompt(ctx, ticket, input)).resolves.toBe(true);
+
+      expect(mocked.admitHandedOverPromptToInboxMock).toHaveBeenCalledWith(
+        ctx.api,
+        { ...input, responseMode: "text_only" },
+        { id: "ses-1", directory: "D:/repo" },
+        { agent: "build", ...MODEL },
+        "steer",
+        deps,
+      );
+      expect(promptHandover.get("ses-1")?.inboxEntries).toEqual([
+        { sessionId: "ses-1", inboxId: "msg-9", delivery: "steer", responseMode: "text_only" },
+      ]);
+    });
+
+    it("keeps an active voiced steer mode across /detach for a text follow-up", async () => {
+      setPromptResponseMode("ses-1", "text_and_tts");
+      const ticket = promptHandover.takeTicket("ses-1");
+      await handOverPromptQueue(SESSION);
+      clearPromptResponseMode("ses-1");
+      const input = { ...createIncomingPrompt("follow-up"), responseMode: "text_only" as const };
+      const ctx = makeContext();
+
+      await expect(handOverPreparedPrompt(ctx, ticket, input)).resolves.toBe(true);
+
+      expect(mocked.admitHandedOverPromptToInboxMock).toHaveBeenCalledWith(
+        ctx.api,
+        { ...input, responseMode: "text_and_tts" },
+        { id: "ses-1", directory: "D:/repo" },
+        { agent: "build", ...MODEL },
+        "steer",
+        deps,
+      );
+      expect(promptHandover.get("ses-1")?.inboxEntries).toEqual([
+        { sessionId: "ses-1", inboxId: "msg-9", delivery: "steer", responseMode: "text_and_tts" },
+      ]);
+    });
+
+    it.each([
+      ["text_only", "text_and_tts"],
+      ["text_and_tts", "text_only"],
+    ] as const)(
+      "prefers a newer live turn mode (%s -> %s) over the captured detach mode",
+      async (capturedMode, liveMode) => {
+        setPromptResponseMode("ses-1", capturedMode);
+        const ticket = promptHandover.takeTicket("ses-1");
+        await handOverPromptQueue(SESSION);
+        setPromptResponseMode("ses-1", liveMode);
+        const input = {
+          ...createIncomingPrompt("follow-up"),
+          responseMode:
+            liveMode === "text_and_tts" ? ("text_only" as const) : ("text_and_tts" as const),
+        };
+        const ctx = makeContext();
+
+        await expect(handOverPreparedPrompt(ctx, ticket, input)).resolves.toBe(true);
+
+        expect(mocked.admitHandedOverPromptToInboxMock).toHaveBeenCalledWith(
+          ctx.api,
+          { ...input, responseMode: liveMode },
+          { id: "ses-1", directory: "D:/repo" },
+          { agent: "build", ...MODEL },
+          "steer",
+          deps,
+        );
+        expect(promptHandover.get("ses-1")?.inboxEntries).toEqual([
+          { sessionId: "ses-1", inboxId: "msg-9", delivery: "steer", responseMode: liveMode },
+        ]);
+        clearPromptResponseMode("ses-1");
+      },
+    );
+
+    it("does not resurrect a mode when the handover is withdrawn during early delivery", async () => {
+      const ticket = promptHandover.takeTicket("ses-1");
+      mocked.admitHandedOverPromptToInboxMock.mockImplementation(async () => {
+        deps.externalUserInputSuppressionManager.registerInbox("ses-1", "msg-9");
+        promptQueue.rememberDeliveredInboxId("msg-9");
+        promptHandover.withdraw("ses-1", "abort_command");
+        return "msg-9";
+      });
+      await handOverPromptQueue(SESSION);
+      clearPromptResponseMode("ses-1");
+      const ctx = makeContext();
+
+      await expect(
+        handOverPreparedPrompt(ctx, ticket, createIncomingPrompt("aborted")),
+      ).resolves.toBe(true);
+
+      expect(promptHandover.get("ses-1")).toBeNull();
+      expect(deps.externalUserInputSuppressionManager.consumeInbox("ses-1", "msg-9")).toBe(false);
+      expect(getPromptResponseMode("ses-1")).toBeNull();
+    });
+
+    it("does not keep a stale handover entry or suppression when delivered before return", async () => {
+      const ticket = promptHandover.takeTicket("ses-1");
+      mocked.admitHandedOverPromptToInboxMock.mockImplementation(async () => {
+        deps.externalUserInputSuppressionManager.registerInbox("ses-1", "msg-9");
+        promptQueue.rememberDeliveredInboxId("msg-9");
+        return "msg-9";
+      });
+      await handOverPromptQueue(SESSION);
+      const ctx = makeContext();
+
+      await expect(
+        handOverPreparedPrompt(ctx, ticket, createIncomingPrompt("transcribed")),
+      ).resolves.toBe(true);
+
+      expect(promptHandover.get("ses-1")?.inboxEntries).toEqual([]);
+      expect(deps.externalUserInputSuppressionManager.consumeInbox("ses-1", "msg-9")).toBe(false);
+      expect(getPromptResponseMode("ses-1")).toBe("text_only");
+      clearPromptResponseMode("ses-1");
+    });
+
     it("sends a prompt prepared across /detach into that session's inbox with the selection at /detach", async () => {
       const ticket = promptHandover.takeTicket("ses-1");
       await handOverPromptQueue(SESSION);
@@ -358,7 +514,7 @@ describe("bot/handlers/prompt-handover", () => {
 
       expect(mocked.admitHandedOverPromptToInboxMock).toHaveBeenCalledWith(
         ctx.api,
-        input,
+        { ...input, responseMode: "text_only" },
         { id: "ses-1", directory: "D:/repo" },
         { agent: "build", ...MODEL },
         "steer",
@@ -366,7 +522,7 @@ describe("bot/handlers/prompt-handover", () => {
       );
       expect(ctx.reply).not.toHaveBeenCalled();
       expect(promptHandover.get("ses-1")?.inboxEntries).toEqual([
-        { sessionId: "ses-1", inboxId: "msg-9", delivery: "steer" },
+        { sessionId: "ses-1", inboxId: "msg-9", delivery: "steer", responseMode: "text_only" },
       ]);
     });
   });

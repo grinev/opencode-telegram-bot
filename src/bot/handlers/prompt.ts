@@ -58,6 +58,21 @@ export function resolvePromptResponseMode(responseMode?: PromptResponseMode): Pr
   return responseMode ?? (getTtsMode() === "all" ? "text_and_tts" : "text_only");
 }
 
+export function resolveEffectivePromptResponseMode(
+  sessionId: string,
+  delivery: V2InboxDelivery,
+  responseMode?: PromptResponseMode,
+  activeResponseMode?: PromptResponseMode | null,
+): PromptResponseMode {
+  const requested = resolvePromptResponseMode(responseMode);
+  if (delivery !== "steer") {
+    return requested;
+  }
+  const active =
+    activeResponseMode === undefined ? getPromptResponseMode(sessionId) : activeResponseMode;
+  return active ?? requested;
+}
+
 type ProcessPromptOptions = {
   responseMode?: PromptResponseMode;
   /** Sends even when the project folder is gone, leaving the failure to the send itself. */
@@ -78,6 +93,10 @@ export function setPromptResponseMode(sessionId: string, responseMode: PromptRes
 
 export function clearPromptResponseMode(sessionId: string): void {
   promptResponseModes.delete(sessionId);
+}
+
+export function clearAllPromptResponseModes(): void {
+  promptResponseModes.clear();
 }
 
 export function getPromptResponseMode(sessionId: string): PromptResponseMode | null {
@@ -769,16 +788,16 @@ export async function admitHandedOverPromptToInbox(
   deps: HandedOverPromptDeps,
 ): Promise<string | null> {
   try {
-    const requestedResponseMode = resolvePromptResponseMode(input.responseMode);
-    const activeResponseMode =
-      delivery === "steer" ? getPromptResponseMode(session.id) : null;
+    const responseMode =
+      input.responseMode ??
+      resolveEffectivePromptResponseMode(session.id, delivery, input.responseMode);
     const promptOptions = await prepareHandedOverPrompt(
       api,
       input,
       session,
       selection,
       deps,
-      activeResponseMode ?? requestedResponseMode,
+      responseMode,
     );
     if (!promptOptions) {
       return null;

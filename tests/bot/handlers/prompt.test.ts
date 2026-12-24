@@ -948,7 +948,7 @@ describe("bot/handlers/prompt", () => {
       );
     });
 
-    it("uses the active steer mode for a handed-over DETACH/V2 inbox prompt note", async () => {
+    it("uses the explicit effective steer mode for a handed-over inbox prompt note", async () => {
       mocked.getTtsModeMock.mockReturnValue("all");
       setPromptResponseMode("session-1", "text_only");
       mocked.v2InboxPromptMock.mockResolvedValue({
@@ -958,7 +958,7 @@ describe("bot/handlers/prompt", () => {
 
       const inboxId = await admitHandedOverPromptToInbox(
         createContext().api,
-        { ...createIncomingPrompt("Handed over"), responseMode: "text_and_tts" },
+        { ...createIncomingPrompt("Handed over"), responseMode: "text_only" },
         { id: "session-1", directory: "D:\\Projects\\Repo" },
         { agent: "build", providerID: "openai", modelID: "gpt-5" },
         "steer",
@@ -966,6 +966,32 @@ describe("bot/handlers/prompt", () => {
       );
 
       expect(inboxId).toBe("inbox-3");
+      expect(mocked.v2InboxPromptMock).toHaveBeenCalledWith(
+        expect.objectContaining({
+          parts: [{ type: "text", text: "Handed over" }],
+        }),
+      );
+      clearPromptResponseMode("session-1");
+    });
+
+    it("falls back to the live active steer mode when a handed-over admission has none", async () => {
+      mocked.getTtsModeMock.mockReturnValue("all");
+      setPromptResponseMode("session-1", "text_only");
+      mocked.v2InboxPromptMock.mockResolvedValue({
+        data: { inboxID: "inbox-4b" },
+        error: null,
+      });
+
+      const inboxId = await admitHandedOverPromptToInbox(
+        createContext().api,
+        createIncomingPrompt("Handed over"),
+        { id: "session-1", directory: "D:\\Projects\\Repo" },
+        { agent: "build", providerID: "openai", modelID: "gpt-5" },
+        "steer",
+        createDeps(),
+      );
+
+      expect(inboxId).toBe("inbox-4b");
       expect(mocked.v2InboxPromptMock).toHaveBeenCalledWith(
         expect.objectContaining({
           parts: [{ type: "text", text: "Handed over" }],

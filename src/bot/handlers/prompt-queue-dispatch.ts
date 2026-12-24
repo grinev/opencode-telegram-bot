@@ -20,12 +20,11 @@ import { opencodeServerVersion } from "../../opencode/client.js";
 import { logger } from "../../utils/logger.js";
 import { sendBotText } from "../messages/telegram-text.js";
 import { isReplyKeyboardButtonText } from "../message-patterns.js";
+import { applyInboxPromptPickup } from "../events/handlers/inbox-prompt-pickup.js";
 import {
   admitPromptToInbox,
-  getPromptResponseMode,
   processUserPrompt,
-  resolvePromptResponseMode,
-  startInboxPromptRun,
+  resolveEffectivePromptResponseMode,
   type ProcessPromptDeps,
 } from "./prompt.js";
 import { handOverPreparedPrompt } from "./prompt-handover.js";
@@ -159,11 +158,12 @@ async function sendPromptToInbox(
     return;
   }
 
-  const requestedResponseMode = resolvePromptResponseMode(input.responseMode);
   const currentSession = getCurrentSession();
-  const activeResponseMode =
-    delivery === "steer" && currentSession ? getPromptResponseMode(currentSession.id) : null;
-  const responseMode = activeResponseMode ?? requestedResponseMode;
+  const responseMode = resolveEffectivePromptResponseMode(
+    currentSession?.id ?? "",
+    delivery,
+    input.responseMode,
+  );
   const admitted = await admitPromptToInbox(ctx, { ...input, responseMode }, deps, delivery);
   if (!admitted) {
     promptQueue.releaseReservation(reservationId);
@@ -171,10 +171,20 @@ async function sendPromptToInbox(
     return;
   }
 
-  const inbox = { sessionId: admitted.sessionId, inboxId: admitted.inboxId, delivery } as const;
+  const inbox = {
+    sessionId: admitted.sessionId,
+    inboxId: admitted.inboxId,
+    delivery,
+    responseMode,
+  } as const;
 
   // Handed over by /detach while on its way: it stays with that session, and nothing is shown.
   if (promptQueue.releaseHandedOverReservation(reservationId)) {
+    if (promptQueue.wasInboxIdDelivered(admitted.inboxId)) {
+      deps.externalUserInputSuppressionManager.clearInbox(admitted.sessionId, admitted.inboxId);
+      await applyInboxPromptPickup(deps, admitted.sessionId, delivery, responseMode);
+      return;
+    }
     promptHandover.addInboxEntry(inbox);
     return;
   }
@@ -186,12 +196,7 @@ async function sendPromptToInbox(
     if (!promptQueue.releaseReservation(reservationId)) {
       return;
     }
-    if (!deps.assistantRunState.hasBotRun(admitted.sessionId)) {
-      const session = getCurrentSession();
-      if (session?.id === admitted.sessionId) {
-        await startInboxPromptRun(session, deps, responseMode);
-      }
-    }
+    await applyInboxPromptPickup(deps, admitted.sessionId, delivery, responseMode);
     await replyInboxAdmission(ctx, delivery);
     return;
   }

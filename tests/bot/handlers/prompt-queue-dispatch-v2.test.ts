@@ -59,6 +59,10 @@ import {
   clearPromptResponseMode,
   setPromptResponseMode,
 } from "../../../src/bot/handlers/prompt.js";
+import {
+  clearActiveInboxPromptPickupHandler,
+  setActiveInboxPromptPickupHandler,
+} from "../../../src/bot/events/handlers/inbox-prompt-pickup.js";
 import type { AppContainer } from "../../../src/app/bootstrap/app-container.js";
 import { createTestAppContainer } from "../../helpers/app-container.js";
 
@@ -99,6 +103,7 @@ describe("bot/handlers/prompt-queue-dispatch on OpenCode V2", () => {
     mocked.getCurrentSession.mockReset().mockReturnValue(SESSION);
     mocked.getKeyboard.mockReset().mockReturnValue(KEYBOARD);
     clearPromptResponseMode("ses-1");
+    clearActiveInboxPromptPickupHandler();
     initializePromptQueueDispatch(DEPS);
   });
 
@@ -185,7 +190,7 @@ describe("bot/handlers/prompt-queue-dispatch on OpenCode V2", () => {
     expect(replyMock).not.toHaveBeenCalled();
     expect(promptQueue.size()).toBe(0);
     expect(promptHandover.get("ses-1")?.inboxEntries).toEqual([
-      { sessionId: "ses-1", inboxId: "msg-1", delivery: "steer" },
+      { sessionId: "ses-1", inboxId: "msg-1", delivery: "steer", responseMode: "text_only" },
     ]);
   });
 
@@ -201,7 +206,7 @@ describe("bot/handlers/prompt-queue-dispatch on OpenCode V2", () => {
     await tryEnqueuePrompt(makeContext(), createIncomingPrompt("Withdrawn"));
 
     expect(mocked.cancelInboxPrompt).toHaveBeenCalledWith(
-      { sessionId: "ses-1", inboxId: "msg-1", delivery: "steer" },
+      { sessionId: "ses-1", inboxId: "msg-1", delivery: "steer", responseMode: "text_only" },
       "withdrawn_during_admission",
       DEPS.externalUserInputSuppressionManager,
     );
@@ -216,7 +221,7 @@ describe("bot/handlers/prompt-queue-dispatch on OpenCode V2", () => {
     await tryEnqueuePrompt(makeContext(), createIncomingPrompt("Too late"));
 
     expect(mocked.cancelInboxPrompt).toHaveBeenCalledWith(
-      { sessionId: "ses-1", inboxId: "msg-1", delivery: "steer" },
+      { sessionId: "ses-1", inboxId: "msg-1", delivery: "steer", responseMode: "text_only" },
       "withdrawn_during_admission",
       DEPS.externalUserInputSuppressionManager,
     );
@@ -316,6 +321,57 @@ describe("bot/handlers/prompt-queue-dispatch on OpenCode V2", () => {
     await tryEnqueuePrompt(makeContext(), createIncomingPrompt("Picked up at once"));
 
     expect(DEPS.externalUserInputSuppressionManager.consumeInbox(sessionId, "msg-1")).toBe(false);
+  });
+
+  it("switches the previous run when a queue prompt is delivered before admission returns", async () => {
+    mocked.getPromptQueueMode.mockReturnValue("queue");
+    DEPS.assistantRunState.startRun("ses-1", { startedAt: Date.now() });
+    mocked.admitPromptToInbox.mockImplementation(async () => {
+      promptQueue.rememberDeliveredInboxId("msg-1");
+      return { sessionId: "ses-1", inboxId: "msg-1" };
+    });
+
+    await tryEnqueuePrompt(makeContext(), createIncomingPrompt("Next task"));
+
+    expect(DEPS.assistantRunState.hasRun("ses-1")).toBe(false);
+    expect(mocked.startInboxPromptRun).toHaveBeenCalledWith(SESSION, DEPS, "text_only");
+    clearPromptResponseMode("ses-1");
+  });
+
+  it("handles an early-delivered handed-over inbox prompt without a stale entry", async () => {
+    const suppression = DEPS.externalUserInputSuppressionManager;
+    mocked.admitPromptToInbox.mockImplementation(async () => {
+      promptQueue.handOver("ses-1", "detach_command");
+      suppression.registerInbox("ses-1", "msg-1");
+      promptQueue.rememberDeliveredInboxId("msg-1");
+      return { sessionId: "ses-1", inboxId: "msg-1" };
+    });
+
+    await tryEnqueuePrompt(makeContext(), {
+      ...createIncomingPrompt("Voiced"),
+      responseMode: "text_and_tts",
+    });
+
+    expect(promptHandover.get("ses-1")?.inboxEntries ?? []).toEqual([]);
+    expect(suppression.consumeInbox("ses-1", "msg-1")).toBe(false);
+    expect(mocked.startInboxPromptRun).toHaveBeenCalledWith(SESSION, DEPS, "text_and_tts");
+    expect(replyMock).not.toHaveBeenCalled();
+    clearPromptResponseMode("ses-1");
+  });
+
+  it("delegates an early-delivered pickup to the registered event transition handler", async () => {
+    const handler = vi.fn().mockResolvedValue(undefined);
+    setActiveInboxPromptPickupHandler(handler);
+    mocked.admitPromptToInbox.mockImplementation(async () => {
+      promptQueue.rememberDeliveredInboxId("msg-1");
+      return { sessionId: "ses-1", inboxId: "msg-1" };
+    });
+
+    await tryEnqueuePrompt(makeContext(), createIncomingPrompt("Next task"));
+
+    expect(handler).toHaveBeenCalledWith("ses-1", "steer", "text_only");
+    expect(mocked.startInboxPromptRun).not.toHaveBeenCalled();
+    clearActiveInboxPromptPickupHandler();
   });
 
   it("does not open a second run when one is already open for a prompt delivered first", async () => {

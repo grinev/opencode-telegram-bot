@@ -21,6 +21,8 @@ export interface SessionHandover {
   sessionId: string;
   directory: string;
   selection: HandoverSelection;
+  /** Active steer mode captured at /detach before the session mode is cleared. */
+  responseMode?: PromptResponseMode;
   prompts: HandedOverPrompt[];
   inboxEntries: QueuedPromptInbox[];
   detachSeq: number;
@@ -48,12 +50,18 @@ class PromptHandoverManager {
   recordDetach(
     session: { id: string; directory: string },
     selection: HandoverSelection,
+    responseMode?: PromptResponseMode,
   ): SessionHandover {
     this.detachSeq += 1;
     const existing = this.sessions.get(session.id);
     if (existing) {
       existing.directory = session.directory;
       existing.selection = { ...selection };
+      if (responseMode) {
+        existing.responseMode = responseMode;
+      } else {
+        delete existing.responseMode;
+      }
       existing.detachSeq = this.detachSeq;
       return existing;
     }
@@ -62,6 +70,7 @@ class PromptHandoverManager {
       sessionId: session.id,
       directory: session.directory,
       selection: { ...selection },
+      ...(responseMode ? { responseMode } : {}),
       prompts: [],
       inboxEntries: [],
       detachSeq: this.detachSeq,
@@ -126,11 +135,19 @@ class PromptHandoverManager {
     return Boolean(record && (record.prompts.length > 0 || record.turnInFlight));
   }
 
-  /** OpenCode picked the prompt up: it can no longer be withdrawn. */
-  forgetInboxId(inboxId: string): void {
+  /** OpenCode picked the prompt up: it can no longer be withdrawn. Returns the entry it was. */
+  forgetInboxId(inboxId: string): QueuedPromptInbox | null {
+    let forgotten: QueuedPromptInbox | null = null;
     for (const record of this.sessions.values()) {
+      for (const entry of record.inboxEntries) {
+        if (entry.inboxId === inboxId) {
+          forgotten = { ...entry };
+          break;
+        }
+      }
       record.inboxEntries = record.inboxEntries.filter((entry) => entry.inboxId !== inboxId);
     }
+    return forgotten;
   }
 
   /** Drops everything handed over to the session; returns the inbox entries to cancel. */

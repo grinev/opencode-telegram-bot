@@ -12,7 +12,10 @@ import {
 import { restorePendingInteractionsAfterReconnect } from "../../app/services/attach-service.js";
 import { reconcileInboxPrompts } from "../../app/services/prompt-inbox-service.js";
 import { logger } from "../../utils/logger.js";
-import { clearPromptResponseMode } from "../handlers/prompt.js";
+import {
+  clearAllPromptResponseModes,
+  clearPromptResponseMode,
+} from "../handlers/prompt.js";
 import { setPromptResponseModeClearerForReconciliation } from "../../app/services/busy-reconciliation-service.js";
 import { createEventRouter } from "../../app/services/event-router.js";
 import type { AppContainer } from "../../app/bootstrap/app-container.js";
@@ -32,6 +35,7 @@ import type {
 import { createBackgroundNoticeDelivery } from "../events/background-notice-delivery.js";
 import { getReplyKeyboard } from "../events/handlers/handler-context.js";
 import { registerAssistantResponseHandlers } from "../events/handlers/assistant-response-handler.js";
+import { clearActiveInboxPromptPickupHandler } from "../events/handlers/inbox-prompt-pickup.js";
 import { registerToolActivityHandlers } from "../events/handlers/tool-activity-handler.js";
 import { registerInteractionHandlers } from "../events/handlers/interaction-handler.js";
 import { registerSessionLifecycleHandlers } from "../events/handlers/session-lifecycle-handler.js";
@@ -150,6 +154,7 @@ class EventSubscriptionService implements BotEventSubscriptionService {
     this.routeEvent = this.createRouter();
     this.runtime.reset(reason);
     this.deps.assistantRunState.clearAll(reason);
+    clearAllPromptResponseModes();
   };
 
   stopBackgroundOperations = (reason: string, sessionId?: string): void => {
@@ -180,6 +185,7 @@ class EventSubscriptionService implements BotEventSubscriptionService {
 
   cleanup(reason: string): void {
     stopEventListening();
+    clearActiveInboxPromptPickupHandler();
     this.deps.summaryAggregator.clear();
     this.clearRuntimeState(reason);
     this.setTelegramContext(null, null);

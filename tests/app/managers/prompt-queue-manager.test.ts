@@ -196,7 +196,7 @@ describe("app/managers/prompt-queue-manager", () => {
       expect(promptQueue.size()).toBe(0);
     });
 
-    it("remembers delivered inbox ids until the queue is cleared", () => {
+    it("remembers delivered inbox ids across queue clears", () => {
       promptQueue.rememberDeliveredInboxId("msg-1");
 
       expect(promptQueue.wasInboxIdDelivered("msg-1")).toBe(true);
@@ -204,7 +204,7 @@ describe("app/managers/prompt-queue-manager", () => {
 
       promptQueue.clear("session_switched");
 
-      expect(promptQueue.wasInboxIdDelivered("msg-1")).toBe(false);
+      expect(promptQueue.wasInboxIdDelivered("msg-1")).toBe(true);
     });
   });
 

@@ -13,6 +13,7 @@ export interface QueuedPromptInbox {
   sessionId: string;
   inboxId: string;
   delivery: "steer" | "queue";
+  responseMode?: PromptResponseMode;
 }
 
 export interface QueuedPrompt extends IncomingPrompt {
@@ -223,7 +224,6 @@ class PromptQueueManager {
 
   /** Empties the queue, reservations included, and returns the items it removed. */
   clear(reason: string): QueuedPrompt[] {
-    this.deliveredInboxIds = [];
     if (this.items.length === 0 && this.reservations.size === 0) {
       return [];
     }

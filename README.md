@@ -436,7 +436,7 @@ If `STT_NOTE_PROMPT` is set to a non-empty value other than `false` or `0`, the 
 
 If TTS credentials are configured, you can choose spoken reply behavior in `/settings`: `off` disables audio replies, `all` sends audio for every assistant reply, and `auto` sends audio only after voice/audio prompts. The preference is stored in `settings.json` and persists across restarts.
 
-If `TTS_NOTE_PROMPT` is set to a non-empty value other than `false` or `0`, the bot appends `[Note: ...]` to the prompt when the reply will be voiced and TTS is configured. The note is not shown in Telegram. In `auto` mode it is added only for prompts from voice and audio messages, and in `all` mode for every prompt.
+If `TTS_NOTE_PROMPT` is set to a non-empty value other than `false` or `0`, the bot appends `[Note: ...]` to the prompt when the reply will be voiced and TTS is configured. The note is not shown in Telegram. The note follows the effective reply mode for that turn: in `auto` mode voice and audio prompts are voiced, and a text prompt steered into a turn that is already replying with audio is voiced too; queued prompts keep the mode fixed when they were queued. In `all` mode every prompt is voiced.
 
 OpenAI-compatible TTS configuration example:
 
