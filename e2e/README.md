@@ -3,31 +3,30 @@
 Drives the real bot through Telegram Web with Playwright MCP — no MTProto, no API
 credentials. A persistent browser profile keeps the web session logged in.
 
-Running the checks is the job of the `manual-tester` subagent
-(`.claude/agents/manual-tester.md`). This file covers the one-time setup
-a human does first.
+The `manual-tester` subagent runs the checks. This file covers the one-time
+setup and how to launch the stand.
 
 ## Files
 
-| Path | What it is |
-| --- | --- |
-| `.env` | Test config you edit. Copied into the test home on every launch |
-| `.env.example` | Template |
-| `run-test-bot.ps1` / `.sh` | Starts the bot against an isolated home |
-| `stop-test-bot.ps1` / `.sh` | Stops the test bot, its OpenCode server and the fault or forward proxy |
-| `fault-proxy.mjs` | Fault-injection proxy in front of the Telegram Bot API |
-| `fault-proxy.md` | How to launch and drive the fault proxy |
-| `forward-proxy.mjs` | Local SOCKS / HTTP(S) forward proxy for `TELEGRAM_PROXY_URL` checks |
-| `forward-proxy-test-only.crt` / `.key` | Public test certificate of the `https` forward proxy |
-| `probes.js` | DOM probes and confirmed Telegram Web selectors |
-| `scenarios/` | Regression scenarios the subagent runs before any feature check |
-| `.tmp/e2e/home/` | Runtime state: `settings.json`, `logs/` |
-| `.tmp/e2e/opencode-state/` | The stand's OpenCode V2 state directory. Not what keeps the user's server safe |
-| `.tmp/e2e/opencode-server.pid` | Pid of the OpenCode server the stand started |
-| `.tmp/e2e/fault-proxy/` | Fault proxy call logs and pid file |
-| `.tmp/e2e/forward-proxy/` | Forward proxy connection logs and pid file |
-| `.tmp/e2e/browser-profile/` | Persistent Telegram Web login |
-| `e2e/output/` | Screenshots and console logs the subagent produces |
+| Path                                   | What it is                                                                     |
+| -------------------------------------- | ------------------------------------------------------------------------------ |
+| `.env`                                 | Base test config. Each launch starts from this file                            |
+| `.env.example`                         | Template                                                                       |
+| `run-test-bot.ps1` / `.sh`             | Starts the bot against an isolated home                                        |
+| `stop-test-bot.ps1` / `.sh`            | Stops the test bot, its OpenCode server and the fault or forward proxy         |
+| `fault-proxy.mjs`                      | Fault-injection proxy in front of the Telegram Bot API                         |
+| `fault-proxy.md`                       | How to launch and drive the fault proxy                                        |
+| `forward-proxy.mjs`                    | Local SOCKS / HTTP(S) forward proxy for `TELEGRAM_PROXY_URL` checks            |
+| `forward-proxy-test-only.crt` / `.key` | Public test certificate of the `https` forward proxy                           |
+| `probes.js`                            | DOM probes and confirmed Telegram Web selectors                                |
+| `scenarios/`                           | Regression scenarios the subagent runs before any feature check                |
+| `.tmp/e2e/home/`                       | Generated `.env`, runtime state and optional tester-written scenario files     |
+| `.tmp/e2e/opencode-state/`             | The stand's OpenCode V2 state directory. Not what keeps the user's server safe |
+| `.tmp/e2e/opencode-server.pid`         | Pid of the OpenCode server the stand started                                   |
+| `.tmp/e2e/fault-proxy/`                | Fault proxy call logs and pid file                                             |
+| `.tmp/e2e/forward-proxy/`              | Forward proxy connection logs and pid file                                     |
+| `.tmp/e2e/browser-profile/`            | Persistent Telegram Web login                                                  |
+| `e2e/output/`                          | Screenshots and console logs the subagent produces                             |
 
 ## One-time setup
 
@@ -51,7 +50,7 @@ a human does first.
 
 4. **Update the peer id.** The subagent opens the chat by
    `data-peer-id`. If you use a different test bot, update that id in
-   `.claude/agents/manual-tester.md`.
+   the active `manual-tester` role.
 
 ## Running
 
@@ -74,6 +73,50 @@ launch.
 OpenCode runs on the port from `OPENCODE_API_URL` in `e2e/.env` (4097 by
 default) so test runs never collide with your own OpenCode (V1 on 4096, the V2
 background server on 49374).
+
+### Per-scenario configuration
+
+Create a UTF-8 file such as `.tmp/e2e/home/scenario.env` in the test home. Do not edit
+the base `e2e/.env` or the working `.env` for a scenario. For example:
+
+```dotenv
+# Use paths as the OpenCode server sees them.
+PROJECT_FOLDERS_INCLUDE="/path/to/scratch checkout"
+PROJECT_FOLDERS_EXCLUDE="/path/to/scratch checkout/private"
+```
+
+Pass the file explicitly. For a baseline run, stop the stand and relaunch without
+the scenario flag:
+
+```powershell
+.\e2e\run-test-bot.ps1 -ScenarioEnv .\.tmp\e2e\home\scenario.env
+.\e2e\run-test-bot.ps1  # baseline after stopping the scenario run
+```
+
+```bash
+bash e2e/run-test-bot.sh --scenario-env .tmp/e2e/home/scenario.env
+bash e2e/run-test-bot.sh  # baseline after stopping the scenario run
+```
+
+Relative paths are resolved from the launcher's working directory. To select a
+version explicitly, combine these flags with `-OpencodeVersion v1` or `v2` on
+Windows and `--opencode-version v1` or `v2` on macOS/Linux. Use an absolute
+scenario path when launching from a different directory.
+
+Use one assignment per line. `PROJECT_FOLDERS_EXCLUDE=` explicitly sets the
+empty string, which disables the legacy `PROJECTS_EXCLUDED_PATHS` fallback.
+Omitting the line keeps the base value, or leaves the key unset if the base has
+none. `unset PROJECT_FOLDERS_EXCLUDE` makes the key absent even when it is set
+in the base file or inherited from the shell, so the legacy fallback can apply.
+The scenario file is data, not a script: values are not shell-expanded.
+
+Scenarios can change folder filters and other supported bot behavior settings,
+such as list limits or message formatting. They cannot change credentials, the
+Telegram allowlist, service addresses, proxies, stand paths or version, health
+listener settings, or probe settings such as locale and log level. An
+unrecognized/disallowed key or an invalid/unreadable file stops the launch before
+building. Both input files stay unchanged and the isolated `.env` is generated
+from the base again whenever the stand starts.
 
 ### OpenCode V1 and V2
 
@@ -236,10 +279,9 @@ wrong proxy client for that scheme.
 
 **Automated tests.** `tests/e2e/forward-proxy.test.ts` runs every scheme through
 the bot's own proxy agents against a local upstream. `tests/e2e/run-test-bot.test.ts`
-covers the launcher's up-front refusals. Launcher behaviour is tested by spawning the
-real launcher from a temporary copy of `e2e/` with a fake `.env`, the PowerShell
-launcher on Windows and the shell launcher elsewhere. Its checks stay written inline
-in each launcher, and every test asserts its specific message.
+covers the launchers' up-front refusals and scenario environment handling. It
+spawns the real launcher from a temporary copy of `e2e/` with a fake `.env` and
+stub bot, using PowerShell on Windows and Bash elsewhere.
 
 ## Maintenance
 

@@ -10,16 +10,18 @@
 #   ./e2e/run-test-bot.sh --fault-proxy     # route Bot API calls through e2e/fault-proxy.mjs
 #   ./e2e/run-test-bot.sh --forward-proxy socks5h   # reach Telegram through e2e/forward-proxy.mjs
 #   ./e2e/run-test-bot.sh --opencode-version v1     # this launch only: OpenCode V1 instead of e2e/.env's version
+#   ./e2e/run-test-bot.sh --scenario-env .tmp/e2e/home/scenario.env
 
 set -euo pipefail
 
-usage="Usage: $0 [--skip-build] [--fault-proxy] [--forward-proxy <scheme>] [--opencode-version <v1|v2>]"
+usage="Usage: $0 [--skip-build] [--fault-proxy] [--forward-proxy <scheme>] [--opencode-version <v1|v2>] [--scenario-env <path>]"
 supported_schemes="socks, socks4, socks4a, socks5, socks5h, http, https"
 skip_build=0
 fault_proxy=0
 use_forward_proxy=0
 forward_proxy=""
 opencode_version=""
+scenario_env=""
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --skip-build) skip_build=1 ;;
@@ -39,6 +41,14 @@ while [ "$#" -gt 0 ]; do
         exit 2
       fi
       opencode_version="$2"
+      shift
+      ;;
+    --scenario-env)
+      if [ "$#" -lt 2 ] || [ -z "$2" ] || [[ "$2" = --* ]]; then
+        echo "--scenario-env needs a file path." >&2
+        exit 2
+      fi
+      scenario_env="$2"
       shift
       ;;
     *)
@@ -86,6 +96,18 @@ opencode_state_home="$project_root/.tmp/e2e/opencode-state"
 opencode_pid_file="$project_root/.tmp/e2e/opencode-server.pid"
 
 test_env_value() {
+  if [ -n "$scenario_env" ]; then
+    case "$1" in
+      OPENCODE_SERVER_VERSION) printf '%s\n' "$scenario_version" ;;
+      TELEGRAM_PROXY_URL) printf '%s\n' "${scenario_proxy#proxy:}" ;;
+      TELEGRAM_API_ROOT)
+        if [ -n "${scenario_api_root#api-root:}" ]; then
+          node -e 'process.stdout.write(Buffer.from(process.argv[1], "base64"))' "${scenario_api_root#api-root:}"
+        fi
+        ;;
+    esac
+    return
+  fi
   grep -E "^[[:space:]]*$1[[:space:]]*=" "$source_env" | tail -n 1 |
     sed -e "s/^[[:space:]]*$1[[:space:]]*=[[:space:]]*//" -e 's/[[:space:]]*$//' \
       -e "s/^[\"']//" -e "s/[\"']\$//" || true
@@ -108,30 +130,39 @@ stop_leftover_proxy() {
   rm -f "$1"
 }
 
-if [ ! -d "$test_home" ]; then
-  mkdir -p "$test_home"
-  echo "Created test home: $test_home"
+if [ -n "$scenario_env" ]; then
+  # Use the same parsed base for stand preflight and the runtime config.
+  scenario_preflight="$(node "$script_dir/prepare-scenario-env.mjs" "$scenario_env")" || exit $?
+  {
+    IFS= read -r scenario_version
+    IFS= read -r scenario_proxy
+    IFS= read -r scenario_api_root
+    while IFS= read -r name; do
+      unset "$name" 2>/dev/null || true
+    done
+  } <<< "$scenario_preflight"
+else
+  if [ ! -d "$test_home" ]; then
+    mkdir -p "$test_home"
+    echo "Created test home: $test_home"
+  fi
+
+  if [ ! -f "$source_env" ]; then
+    cp "$script_dir/.env.example" "$source_env"
+    echo "Created $source_env from e2e/.env.example."
+    echo "Fill in TELEGRAM_BOT_TOKEN and TELEGRAM_ALLOWED_USER_ID, then run again."
+    exit 1
+  fi
+
+  cp "$source_env" "$runtime_env"
+
+  # dotenv does not override variables that already exist in the environment.
+  while IFS= read -r line; do
+    case "$line" in
+      [A-Za-z_]*=*) unset "${line%%=*}" 2>/dev/null || true ;;
+    esac
+  done < "$runtime_env"
 fi
-
-if [ ! -f "$source_env" ]; then
-  cp "$script_dir/.env.example" "$source_env"
-  echo "Created $source_env from e2e/.env.example."
-  echo "Fill in TELEGRAM_BOT_TOKEN and TELEGRAM_ALLOWED_USER_ID, then run again."
-  exit 1
-fi
-
-# e2e/.env is the single source of truth. The test home holds runtime state
-# only (settings.json, logs), so the config is re-synced on every launch.
-cp "$source_env" "$runtime_env"
-
-# dotenv does not override variables that already exist in the environment, so
-# anything inherited from the parent shell would silently win over the test
-# config. Clear every key the test .env defines.
-while IFS= read -r line; do
-  case "$line" in
-    [A-Za-z_]*=*) unset "${line%%=*}" 2>/dev/null || true ;;
-  esac
-done < "$runtime_env"
 
 # The bot rejects TELEGRAM_PROXY_URL together with TELEGRAM_API_ROOT, and the
 # fault proxy cannot tunnel through a SOCKS/HTTP proxy itself.
@@ -194,7 +225,9 @@ export OPENCODE_TELEGRAM_HOME="$test_home"
 
 # exec below replaces this shell, so these reach the bot process only.
 [ -z "$opencode_bin" ] || export PATH="$opencode_bin:$PATH"
-[ -z "$opencode_version" ] || export OPENCODE_SERVER_VERSION="$opencode_version"
+if [ -n "$opencode_version" ] || [ -n "$scenario_env" ]; then
+  export OPENCODE_SERVER_VERSION="$effective_opencode_version"
+fi
 # Both versions record the spawned server so teardown can tell it from another
 # listener on the test port. The path is stand-internal, not a user setting.
 export OPENCODE_STAND_PID_FILE="$opencode_pid_file"
