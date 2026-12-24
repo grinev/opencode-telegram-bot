@@ -11,6 +11,7 @@ import {
   type FormInfo,
   type OpenCodeClient,
   type SessionInboxItem,
+  type SessionInfo,
 } from "@opencode/client";
 import { Service } from "@opencode/client/service";
 import type { V2CompactionState } from "../manual-compaction.js";
@@ -219,6 +220,28 @@ function parseModelRef(model: string | undefined): { providerID: string; id: str
 }
 
 const delay = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+
+type SessionListPage = { data: SessionInfo[]; cursor?: { next?: string } };
+
+/**
+ * Lists sessions with the archive filter the bundled SDK types do not expose yet. The
+ * server supports `archived`, but the client schema drops the field, so the request is
+ * sent directly and follows the same base URL and auth headers as the SDK.
+ */
+async function fetchSessionList(
+  options: V2ClientOptions,
+  query: Record<string, string | number | boolean | null | undefined>,
+): Promise<SessionListPage> {
+  const url = new URL("/api/session", options.baseUrl);
+  for (const [key, value] of Object.entries(query)) {
+    if (value !== undefined) url.searchParams.set(key, String(value));
+  }
+  const response = await globalThis.fetch(url, { headers: options.headers ?? {} });
+  if (!response.ok) {
+    throw new Error(`OpenCode session list failed with status ${response.status}`);
+  }
+  return (await response.json()) as SessionListPage;
+}
 
 /**
  * The OpenCode V2 server behind the client surface the bot already speaks: the methods the
@@ -603,8 +626,9 @@ export function createV2OpencodeClient(options: V2ClientOptions): OpencodeClient
       session: {
         list: (params: { roots?: boolean; limit?: number }) =>
           run(async () => {
-            const result = await client.session.list({
+            const result = await fetchSessionList(options, {
               order: "desc",
+              archived: false,
               ...(params.limit ? { limit: params.limit } : {}),
               ...(params.roots ? { parentID: null } : {}),
             });
@@ -626,8 +650,9 @@ export function createV2OpencodeClient(options: V2ClientOptions): OpencodeClient
       list: (params: { directory?: string; limit?: number; roots?: boolean }) =>
         run(async () => {
           if (params.limit) {
-            const result = await client.session.list({
+            const result = await fetchSessionList(options, {
               order: "desc",
+              archived: false,
               ...(params.directory ? { directory: params.directory } : {}),
               ...(params.limit ? { limit: params.limit } : {}),
               ...(params.roots ? { parentID: null } : {}),
@@ -641,12 +666,13 @@ export function createV2OpencodeClient(options: V2ClientOptions): OpencodeClient
           const seen = new Set<string>();
           let cursor: string | undefined;
           for (;;) {
-            const result = await client.session.list({
+            const result = await fetchSessionList(options, {
               limit: SESSION_PAGE_SIZE,
               ...(cursor
                 ? { cursor }
                 : {
                     order: "desc",
+                    archived: false,
                     ...(params.directory ? { directory: params.directory } : {}),
                     ...(params.roots ? { parentID: null } : {}),
                   }),

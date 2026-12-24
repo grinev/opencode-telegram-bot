@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { OpencodeClient } from "@opencode-ai/sdk/v2";
 import { isExpectedOpencodeUnavailableError } from "../../../src/utils/opencode-error.js";
 import {
@@ -76,6 +76,14 @@ function createClient(): OpencodeClient {
   });
 }
 
+function sessionListResponse(data: unknown[], cursor: { next?: string } = {}) {
+  return {
+    ok: true,
+    status: 200,
+    json: async () => ({ data, cursor }),
+  } as unknown as Response;
+}
+
 function resetFakeClient(): void {
   const reset = (node: Record<string, unknown>) => {
     for (const value of Object.values(node)) {
@@ -114,6 +122,9 @@ describe("opencode/v2/client", () => {
   });
   beforeEach(() => {
     resetFakeClient();
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
   });
 
   it("connects with the configured URL and credentials", () => {
@@ -618,19 +629,32 @@ describe("opencode/v2/client", () => {
   });
 
   it("reads every page of the session list when no limit is asked for", async () => {
-    fake.client.session.list
-      .mockResolvedValueOnce({ data: [SESSION], cursor: { next: "cursor-1" } })
-      .mockResolvedValueOnce({ data: [{ ...SESSION, id: "ses-2" }], cursor: {} });
+    const fetchMock = vi.fn(async (input: string | URL | Request, _init?: RequestInit) => {
+      const url = new URL(String(input));
+      return url.searchParams.has("cursor")
+        ? sessionListResponse([{ ...SESSION, id: "ses-2" }])
+        : sessionListResponse([SESSION], { next: "cursor-1" });
+    });
+    vi.stubGlobal("fetch", fetchMock);
 
     const result = await createClient().session.list({ directory: "D:/repo", roots: true });
 
-    expect(fake.client.session.list).toHaveBeenNthCalledWith(1, {
-      limit: 100,
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    const firstUrl = new URL(String(fetchMock.mock.calls[0]![0]));
+    expect(firstUrl.pathname).toBe("/api/session");
+    expect(Object.fromEntries(firstUrl.searchParams)).toEqual({
+      limit: "100",
       order: "desc",
+      archived: "false",
       directory: "D:/repo",
-      parentID: null,
+      parentID: "null",
     });
-    expect(fake.client.session.list).toHaveBeenNthCalledWith(2, { limit: 100, cursor: "cursor-1" });
+    expect(fetchMock.mock.calls[0]![1]).toEqual({ headers: { Authorization: "Basic abc" } });
+    const secondUrl = new URL(String(fetchMock.mock.calls[1]![0]));
+    expect(Object.fromEntries(secondUrl.searchParams)).toEqual({
+      limit: "100",
+      cursor: "cursor-1",
+    });
     expect(result.data?.map((session) => session.id)).toEqual(["ses-1", "ses-2"]);
   });
 
@@ -653,42 +677,53 @@ describe("opencode/v2/client", () => {
   });
   it("keeps reading session pages until the server runs out of them", async () => {
     const pageCount = 60;
-    fake.client.session.list.mockImplementation(async ({ cursor }: { cursor?: string }) => {
+    const fetchMock = vi.fn(async (input: string | URL | Request) => {
+      const url = new URL(String(input));
+      const cursor = url.searchParams.get("cursor");
       const page = cursor ? Number(cursor.split("-")[1]) : 0;
-      return {
-        data: [{ ...SESSION, id: `ses-${page}` }],
-        cursor: page + 1 < pageCount ? { next: `page-${page + 1}` } : {},
-      };
+      return sessionListResponse(
+        [{ ...SESSION, id: `ses-${page}` }],
+        page + 1 < pageCount ? { next: `page-${page + 1}` } : {},
+      );
     });
+    vi.stubGlobal("fetch", fetchMock);
 
     const result = await createClient().session.list({ directory: "D:/repo", roots: true });
 
-    expect(fake.client.session.list).toHaveBeenCalledTimes(pageCount);
+    expect(fetchMock).toHaveBeenCalledTimes(pageCount);
     expect(result.data).toHaveLength(pageCount);
   });
 
   it("stops reading session pages when the server repeats a cursor", async () => {
-    fake.client.session.list.mockResolvedValue({ data: [SESSION], cursor: { next: "cursor-1" } });
+    const fetchMock = vi.fn(async (_input: string | URL | Request) =>
+      sessionListResponse([SESSION], { next: "cursor-1" }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
 
     const result = await createClient().session.list({ directory: "D:/repo", roots: true });
 
-    expect(fake.client.session.list).toHaveBeenCalledTimes(2);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
     expect(result.data).toHaveLength(2);
   });
 
   it("stops reading session pages when cursors cycle instead of repeating directly", async () => {
-    fake.client.session.list.mockImplementation(async ({ cursor }: { cursor?: string }) => ({
-      data: [SESSION],
-      cursor: { next: cursor === "a" ? "b" : "a" },
-    }));
+    const fetchMock = vi.fn(async (input: string | URL | Request) => {
+      const url = new URL(String(input));
+      const cursor = url.searchParams.get("cursor");
+      return sessionListResponse([SESSION], { next: cursor === "a" ? "b" : "a" });
+    });
+    vi.stubGlobal("fetch", fetchMock);
 
     await createClient().session.list({ directory: "D:/repo", roots: true });
 
-    expect(fake.client.session.list).toHaveBeenCalledTimes(3);
+    expect(fetchMock).toHaveBeenCalledTimes(3);
   });
 
   it("keeps the session list to one request when a limit is asked for", async () => {
-    fake.client.session.list.mockResolvedValue({ data: [SESSION], cursor: { next: "cursor-1" } });
+    const fetchMock = vi.fn(async (_input: string | URL | Request) =>
+      sessionListResponse([SESSION], { next: "cursor-1" }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
 
     const result = await createClient().session.list({
       directory: "D:/repo",
@@ -696,12 +731,36 @@ describe("opencode/v2/client", () => {
       roots: true,
     });
 
-    expect(fake.client.session.list).toHaveBeenCalledTimes(1);
-    expect(fake.client.session.list).toHaveBeenCalledWith({
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const url = new URL(String(fetchMock.mock.calls[0]![0]));
+    expect(Object.fromEntries(url.searchParams)).toEqual({
       order: "desc",
+      archived: "false",
       directory: "D:/repo",
-      limit: 11,
-      parentID: null,
+      limit: "11",
+      parentID: "null",
+    });
+    expect(result.data).toHaveLength(1);
+  });
+
+  it("excludes archived sessions from the recent/global session list", async () => {
+    const fetchMock = vi.fn(async (_input: string | URL | Request) =>
+      sessionListResponse([SESSION]),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const result = await createClient().experimental.session.list({
+      roots: true,
+      limit: 5,
+    });
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const url = new URL(String(fetchMock.mock.calls[0]![0]));
+    expect(Object.fromEntries(url.searchParams)).toEqual({
+      order: "desc",
+      archived: "false",
+      limit: "5",
+      parentID: "null",
     });
     expect(result.data).toHaveLength(1);
   });
