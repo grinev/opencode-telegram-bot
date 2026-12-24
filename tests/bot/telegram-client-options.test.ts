@@ -1,6 +1,14 @@
 import { Agent as HttpsAgent } from "https";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import { HttpError } from "grammy";
 import { createTelegramBotOptions } from "../../src/bot/telegram-client-options.js";
+import { createBot } from "../../src/bot/index.js";
+import { config } from "../../src/config.js";
+import { createTestAppContainer } from "../helpers/app-container.js";
+
+const fetchMock = vi.hoisted(() => vi.fn());
+vi.mock("node-fetch", () => ({ default: fetchMock }));
+vi.mock("../../src/utils/safe-background-task.js", () => ({ safeBackgroundTask: vi.fn() }));
 
 function makeTelegramConfig(overrides: Partial<Parameters<typeof createTelegramBotOptions>[0]> = {}) {
   return {
@@ -52,5 +60,38 @@ describe("createTelegramBotOptions", () => {
 
     expect(options.client?.baseFetchConfig?.agent).not.toBeInstanceOf(HttpsAgent);
     expect(options.client?.baseFetchConfig?.compress).toBe(true);
+  });
+
+  it("preserves reverse-proxy authentication and IPv4 on a redacted request failure", async () => {
+    const savedConfig = { ...config.telegram };
+    const root = "https://tg-proxy.example.com/custom";
+    Object.assign(config.telegram, {
+      apiRoot: root,
+      proxySecret: "test-proxy-secret",
+      proxyUrl: "",
+      forceIpv4: true,
+    });
+    const container = createTestAppContainer();
+    fetchMock.mockImplementationOnce((url: string) =>
+      Promise.reject(new Error(`request to ${url} failed`)),
+    );
+    try {
+      const bot = createBot(container);
+      const error: unknown = await bot.api.getMe().catch((failure: unknown) => failure);
+
+      expect(error).toBeInstanceOf(HttpError);
+      expect(error).toHaveProperty("error.message", `request to ${root}/bot***/getMe failed`);
+      expect(fetchMock).toHaveBeenCalledExactlyOnceWith(
+        `${root}/bot${config.telegram.token}/getMe`,
+        expect.objectContaining({
+          agent: expect.objectContaining({ options: expect.objectContaining({ family: 4 }) }),
+          headers: expect.objectContaining({ "X-Proxy-Secret": "test-proxy-secret" }),
+        }),
+      );
+    } finally {
+      Object.assign(config.telegram, savedConfig);
+      container.cleanupProcess("test");
+      fetchMock.mockReset();
+    }
   });
 });

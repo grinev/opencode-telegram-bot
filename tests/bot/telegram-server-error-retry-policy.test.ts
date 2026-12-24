@@ -1,7 +1,11 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { createRequire } from "node:module";
+import { inspect } from "node:util";
+import { HttpError } from "grammy";
 
 const mocked = vi.hoisted(() => ({
   fetch: vi.fn(),
+  sensitiveLogs: false,
 }));
 
 vi.mock("../../src/utils/safe-background-task.js", () => ({
@@ -9,7 +13,9 @@ vi.mock("../../src/utils/safe-background-task.js", () => ({
 }));
 
 vi.mock("../../src/bot/telegram-client-options.js", () => ({
-  createTelegramBotOptions: () => ({ client: { fetch: mocked.fetch } }),
+  createTelegramBotOptions: () => ({
+    client: { fetch: mocked.fetch, sensitiveLogs: mocked.sensitiveLogs },
+  }),
 }));
 
 import {
@@ -20,8 +26,25 @@ import {
 import { createTestAppContainer } from "../helpers/app-container.js";
 import { telegramOutageNoticeService } from "../../src/app/services/telegram-outage-notice-service.js";
 import { flushTelegramOutageNotices } from "../../src/bot/telegram-outage-notices.js";
+import { config } from "../../src/config.js";
 
 const container = createTestAppContainer();
+const botInfo = {
+  id: 1,
+  is_bot: true,
+  first_name: "Test bot",
+  username: "test_bot",
+  can_join_groups: true,
+  can_read_all_group_messages: false,
+  supports_inline_queries: false,
+  can_connect_to_business: false,
+  has_main_web_app: false,
+  has_topics_enabled: false,
+  allows_users_to_create_topics: false,
+  can_manage_bots: false,
+  supports_guest_queries: false,
+  supports_join_request_queries: false,
+} as const;
 
 function telegramApiResponse(errorCode: number, result?: unknown): { json(): Promise<unknown> } {
   if (errorCode === 200) {
@@ -45,6 +68,7 @@ describe("bot Telegram 5xx retry policy", () => {
     telegramOutageNoticeService.__resetForTests();
     vi.useRealTimers();
     mocked.fetch.mockReset();
+    mocked.sensitiveLogs = false;
   });
 
   it("allows retries only for safe state-update methods", () => {
@@ -180,6 +204,142 @@ describe("bot Telegram 5xx retry policy", () => {
 
     await expect(bot.api.getWebhookInfo()).rejects.toMatchObject({ error_code: 429 });
     expect(mocked.fetch).toHaveBeenCalledTimes(1);
+  });
+
+  it("masks frozen fetch failures from a per-update API before they reach callers", async () => {
+    const bot = createBot(container);
+    bot.botInfo = botInfo;
+    const raw = Object.freeze(
+      Object.assign(
+        new Error(
+          `request to https://api.telegram.org/bot${config.telegram.token}/getFile failed: socket hang up`,
+        ),
+        { code: "ECONNRESET", type: "system" },
+      ),
+    );
+    mocked.fetch.mockRejectedValueOnce(raw);
+    const middleware = vi.fn(async (ctx: Parameters<ReturnType<typeof bot.middleware>>[0]) => {
+      const error: unknown = await ctx.api.getFile("file-id").catch((failure: unknown) => failure);
+      expect(error).toBeInstanceOf(HttpError);
+      expect(error).toHaveProperty("error.code", "ECONNRESET");
+      expect(error).toHaveProperty("error.type", "system");
+      expect(error).toHaveProperty(
+        "error.message",
+        "request to https://api.telegram.org/bot***/getFile failed: socket hang up",
+      );
+      expect(inspect({ error }, { depth: null })).not.toContain(config.telegram.token);
+    });
+    vi.spyOn(bot, "middleware").mockReturnValue(middleware);
+
+    await bot.handleUpdate({ update_id: 1 });
+    expect(middleware).toHaveBeenCalledOnce();
+    expect(mocked.fetch).toHaveBeenCalledTimes(1);
+  });
+
+  it("masks JSON body read failures without retrying a request with an ambiguous outcome", async () => {
+    mocked.fetch.mockImplementationOnce((url: string) =>
+      Promise.resolve({
+        json: () => Promise.reject(new Error(`invalid JSON body at ${url} reason: malformed JSON`)),
+      }),
+    );
+    const bot = createBot(container);
+
+    await expect(bot.api.sendMessage(123, "hello")).rejects.toMatchObject({
+      name: "HttpError",
+      error: {
+        message:
+          "invalid JSON body at https://api.telegram.org/bot***/sendMessage reason: malformed JSON",
+      },
+    });
+    expect(mocked.fetch).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps a text-derived rate-limit delay after masking the response description", async () => {
+    vi.useFakeTimers();
+    mocked.fetch
+      .mockImplementationOnce((url: string) =>
+        Promise.resolve({
+          json: async () => ({
+            ok: false,
+            error_code: 429,
+            description: `Too many requests at ${url}; retry after 2`,
+          }),
+        }),
+      )
+      .mockResolvedValueOnce(telegramApiResponse(200, true));
+    const bot = createBot(container);
+
+    const result = bot.api.editMessageText(123, 456, "updated");
+    await vi.advanceTimersByTimeAsync(1999);
+    expect(mocked.fetch).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(1);
+    await expect(result).resolves.toBe(true);
+    expect(mocked.fetch).toHaveBeenCalledTimes(2);
+  });
+
+  it("keeps polling retries and masks network and malformed proxy diagnostics in grammY debug stderr", async () => {
+    vi.useFakeTimers();
+    mocked.sensitiveLogs = true;
+    const require = createRequire(import.meta.url);
+    const debug = createRequire(require.resolve("grammy"))("debug") as {
+      enable: (namespaces: string) => void;
+      disable: () => string;
+    };
+    const previousDebug = debug.disable();
+    debug.enable("grammy:error");
+    const stderr = vi.spyOn(process.stderr, "write").mockImplementation(() => true);
+    const bot = createBot(container);
+    bot.botInfo = botInfo;
+    mocked.fetch
+      .mockResolvedValueOnce(telegramApiResponse(200, true))
+      .mockImplementationOnce((url: string) =>
+        Promise.reject(new Error(`request to ${url} failed: socket hang up`)),
+      )
+      .mockImplementationOnce((url: string) =>
+        Promise.resolve({
+          json: async () => ({
+            ok: false,
+            error_code: "502",
+            description: `Proxy request failed: ${url}`,
+          }),
+        }),
+      )
+      .mockImplementationOnce(
+        (_url: string, { signal }: { signal: AbortSignal }) =>
+          new Promise((_, reject) => {
+            signal.addEventListener("abort", () => reject(new Error("poll cancelled")), {
+              once: true,
+            });
+          }),
+      )
+      .mockResolvedValueOnce(telegramApiResponse(200, []));
+    const polling = bot.start();
+    try {
+      await vi.advanceTimersByTimeAsync(2999);
+      expect(mocked.fetch).toHaveBeenCalledTimes(2);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(mocked.fetch).toHaveBeenCalledTimes(3);
+      await vi.advanceTimersByTimeAsync(3000);
+      expect(mocked.fetch).toHaveBeenCalledTimes(4);
+      expect(String(mocked.fetch.mock.calls[3]?.[0])).toContain(
+        `/bot${config.telegram.token}/getUpdates`,
+      );
+      const written = stderr.mock.calls.flat().join("\n");
+      expect(written).toContain("grammy:error");
+      expect(written).toContain(
+        "request to https://api.telegram.org/bot***/getUpdates failed: socket hang up",
+      );
+      expect(written).toContain(
+        "502: Proxy request failed: https://api.telegram.org/bot***/getUpdates",
+      );
+      expect(written).not.toContain(config.telegram.token);
+    } finally {
+      await bot.stop();
+      await polling;
+      debug.disable();
+      if (previousDebug) debug.enable(previousDebug);
+      stderr.mockRestore();
+    }
   });
 });
 

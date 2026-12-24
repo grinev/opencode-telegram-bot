@@ -1,8 +1,11 @@
 import fs from "node:fs/promises";
 import path from "node:path";
+import { inspect } from "node:util";
+import { HttpError } from "grammy";
 import { describe, expect, it, vi } from "vitest";
 import { setRuntimeMode } from "../../src/runtime/mode.js";
 import { createTestHome } from "../helpers/test-environment.js";
+import { defined } from "../helpers/defined.js";
 
 async function createTempHome(): Promise<string> {
   return createTestHome("opencode-telegram-bot-logger-");
@@ -405,5 +408,87 @@ describe("utils/logger", () => {
 
     __resetLoggerForTests();
     consoleErrorMock.mockRestore();
+  });
+
+  it("masks raw strings, Error stacks and nested diagnostics in console and file logs", async () => {
+    const token = "123456789:synthetic_LoggerTokenForTests";
+    vi.stubEnv("TELEGRAM_BOT_TOKEN", token);
+    vi.stubEnv("OPENCODE_TELEGRAM_HOME", await createTempHome());
+    vi.stubEnv("FORCE_COLOR", "0");
+    setRuntimeMode("sources");
+    const consoleError = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const { initializeLogger, logger, flushLogger, getLogFilePath, __resetLoggerForTests } =
+      await loadLoggerModule();
+    try {
+      await initializeLogger();
+      const error = new Error(
+        `request to https://telegram.example.test/bot${token}/getUpdates failed: ECONNREFUSED`,
+      );
+      const nested = { taskId: "test-task", errors: [new HttpError("getUpdates failed", error)] };
+      const cycle = { nested, self: {} };
+      cycle.self = cycle;
+      logger.error("Bare token:", token);
+      logger.error("Network failure:", error);
+      logger.error("Task failure:", cycle);
+      logger.error("Custom inspection:", { [inspect.custom]: () => `token: ${token}` });
+      await flushLogger();
+
+      const file = await fs.readFile(defined(getLogFilePath() ?? undefined), "utf-8");
+      for (const output of [consoleError.mock.calls.flat().join("\n"), file]) {
+        expect(output).not.toContain(token);
+        expect(output).toContain("Bare token: ***");
+        expect(output).toContain(
+          "https://telegram.example.test/bot***/getUpdates failed: ECONNREFUSED",
+        );
+        expect(output).toContain("test-task");
+        expect(output).toContain("[Circular");
+        expect(output).toContain("Custom inspection: token: ***");
+      }
+      expect(error.message).toContain(token);
+    } finally {
+      __resetLoggerForTests();
+      consoleError.mockRestore();
+    }
+  });
+
+  it("keeps console formatting and masks the final expanded string", async () => {
+    const consoleWarn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const { logger } = await loadLoggerModule();
+    vi.stubEnv("LOG_LEVEL", "info");
+    vi.stubEnv("TELEGRAM_BOT_TOKEN", "synthetic-token");
+    try {
+      logger.warn("formatted %s %d %%", "synthetic-token", 42);
+      logger.warn("ordinary %s %d %%", "word", 42);
+      expect(consoleWarn.mock.calls).toEqual([
+        [expect.stringMatching(/\[WARN\] formatted \*\*\* 42 %$/)],
+        [expect.stringMatching(/\[WARN\] ordinary word 42 %$/)],
+      ]);
+    } finally {
+      consoleWarn.mockRestore();
+    }
+  });
+
+  it("masks internal log setup failures on stderr", async () => {
+    const token = "synthetic-log-token";
+    const tempHome = await createTempHome();
+    await fs.writeFile(path.join(tempHome, "logs"), "");
+    vi.stubEnv("OPENCODE_TELEGRAM_HOME", tempHome);
+    vi.stubEnv("TELEGRAM_BOT_TOKEN", token);
+    setRuntimeMode("sources");
+    const { initializeLogger, __resetLoggerForTests } = await loadLoggerModule();
+    const mkdir = vi.spyOn(fs, "mkdir").mockRejectedValueOnce(new Error(`EACCES: ${token}`));
+    const stderr = vi.spyOn(process.stderr, "write").mockImplementation(() => true);
+    try {
+      await initializeLogger();
+      expect(stderr).toHaveBeenCalledWith(
+        expect.stringContaining("[LOGGER] Failed to initialize file logging"),
+      );
+      expect(stderr.mock.calls.flat().join("\n")).toContain("EACCES: ***");
+      expect(stderr.mock.calls.flat().join("\n")).not.toContain(token);
+    } finally {
+      __resetLoggerForTests();
+      mkdir.mockRestore();
+      stderr.mockRestore();
+    }
   });
 });

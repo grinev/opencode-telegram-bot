@@ -1,5 +1,6 @@
 import { resolveRuntimeMode, setRuntimeMode } from "./runtime/mode.js";
 import { getUnsupportedNodeVersionMessage } from "./runtime/node-version.js";
+import { redactTelegramBotToken } from "./utils/telegram-token-redaction.js";
 
 const EXIT_RUNTIME_ERROR = 1;
 const EXIT_INVALID_ARGS = 2;
@@ -9,7 +10,7 @@ async function main(): Promise<void> {
   const unsupportedNodeVersion = getUnsupportedNodeVersionMessage();
 
   if (unsupportedNodeVersion) {
-    process.stderr.write(`${unsupportedNodeVersion}\n`);
+    process.stderr.write(`${redactTelegramBotToken(unsupportedNodeVersion)}\n`);
     process.exit(EXIT_RUNTIME_ERROR);
     return;
   }
@@ -20,7 +21,7 @@ async function main(): Promise<void> {
   });
 
   if (modeResult.error) {
-    process.stderr.write(`${modeResult.error}\n`);
+    process.stderr.write(`${redactTelegramBotToken(modeResult.error)}\n`);
     process.exit(EXIT_INVALID_ARGS);
     return;
   }
@@ -35,11 +36,8 @@ async function main(): Promise<void> {
 }
 
 void main().catch(async (error: unknown) => {
-  if (error instanceof Error) {
-    process.stderr.write(`Failed to start bot: ${error.message}\n`);
-  } else {
-    process.stderr.write(`Failed to start bot: ${String(error)}\n`);
-  }
+  const message = error instanceof Error ? error.message : String(error);
+  process.stderr.write(redactTelegramBotToken(`Failed to start bot: ${message}\n`));
 
   // The file log is initialized by now; give buffered lines a bounded chance
   // to reach the file before the exit. A failed flush must not defeat the exit.

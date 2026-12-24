@@ -4,6 +4,10 @@ import { Agent as HttpsAgent } from "https";
 import { config } from "../../config.js";
 import { logger } from "../../utils/logger.js";
 import { withTelegramRateLimitRetry } from "../../utils/telegram-rate-limit-retry.js";
+import {
+  copyRedactedTelegramError,
+  redactTelegramBotToken,
+} from "../../utils/telegram-token-redaction.js";
 
 /** Telegram Bot API refuses to serve files larger than this to bots. */
 export const MAX_FILE_SIZE_BYTES = 20 * 1024 * 1024;
@@ -47,31 +51,6 @@ class TelegramFileDownloadResponseError extends Error {
   }
 }
 
-function redactBotToken(value: string): string {
-  return config.telegram.token ? value.replaceAll(config.telegram.token, "***") : value;
-}
-
-function sanitizeTelegramFileDownloadError(error: unknown): Error {
-  if (!(error instanceof Error)) {
-    return new Error(redactBotToken(String(error)));
-  }
-
-  const sanitized = new Error(redactBotToken(error.message));
-  sanitized.name = error.name;
-  if (error.stack) {
-    sanitized.stack = redactBotToken(error.stack);
-  }
-
-  for (const field of ["code", "errno", "status", "type"] as const) {
-    const value = Reflect.get(error, field);
-    if (typeof value === "string" || typeof value === "number") {
-      Reflect.set(sanitized, field, value);
-    }
-  }
-
-  return sanitized;
-}
-
 function getRetryAfterSeconds(response: Awaited<ReturnType<typeof nodeFetch>>): number | null {
   const value = response.headers.get("retry-after");
   if (!value) {
@@ -111,7 +90,9 @@ export async function downloadTelegramFile(api: Api, fileId: string): Promise<Do
   }
 
   const fileUrl = buildTelegramFileUrl(file.file_path);
-  logger.debug(`[FileDownload] Downloading from ${fileUrl.replace(config.telegram.token, "***")}`);
+  logger.debug(
+    `[FileDownload] Downloading from ${redactTelegramBotToken(fileUrl, config.telegram.token)}`,
+  );
 
   const fetchOptions: NodeFetchRequestInit = {};
 
@@ -161,7 +142,7 @@ export async function downloadTelegramFile(api: Api, fileId: string): Promise<Do
       },
     );
   } catch (error) {
-    throw sanitizeTelegramFileDownloadError(error);
+    throw copyRedactedTelegramError(error, config.telegram.token);
   }
 
   logger.debug(`[FileDownload] Downloaded ${buffer.length} bytes`);

@@ -88,7 +88,7 @@ function createVoiceDeps(overrides: Record<string, unknown> = {}): {
   return { deps, processPromptMock, downloadMock, transcribeMock };
 }
 
-function mockHttpsDownload(): ReturnType<typeof vi.fn> {
+function mockHttpsDownload(error?: Error): ReturnType<typeof vi.fn> {
   const httpsGetMock = vi.fn(
     (
       _url: unknown,
@@ -122,6 +122,10 @@ function mockHttpsDownload(): ReturnType<typeof vi.fn> {
       });
 
       setTimeout(() => {
+        if (error) {
+          request.emit("error", error);
+          return;
+        }
         callback(response);
         response.emit("data", Buffer.from("audio"));
         response.emit("end");
@@ -377,5 +381,36 @@ describe("bot/handlers/voice-handler", () => {
     expect(String(url)).toBe(
       "https://tg-proxy.example.com/file/bottest-telegram-token/voice/file_123.oga",
     );
+  });
+
+  it("masks native download errors in the logger without changing the chat failure reply", async () => {
+    const rawUrl = "https://api.telegram.org/file/bottest-telegram-token/voice/file_123.oga";
+    mockHttpsDownload(new Error(`request to ${rawUrl} failed: connection reset`));
+    const { handleVoiceMessage } = await loadVoiceModule();
+    const { logger } = await import("../../../src/utils/logger.js");
+    const actual = await vi.importActual<typeof import("../../../src/utils/logger.js")>(
+      "../../../src/utils/logger.js",
+    );
+    vi.mocked(logger.error).mockImplementationOnce(actual.logger.error);
+    const consoleError = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const { ctx, editMessageTextMock } = createVoiceContext();
+    const getFileMock = vi.fn().mockResolvedValue({ file_path: "voice/file_123.oga" });
+    (ctx.api as unknown as { getFile: typeof getFileMock }).getFile = getFileMock;
+    const { deps, transcribeMock } = createVoiceDeps({ downloadTelegramFile: undefined });
+
+    await handleVoiceMessage(ctx, deps);
+
+    expect(consoleError).toHaveBeenCalledExactlyOnceWith(
+      expect.stringContaining(
+        "request to https://api.telegram.org/file/bot***/voice/file_123.oga failed: connection reset",
+      ),
+    );
+    expect(consoleError.mock.calls.flat().join("\n")).not.toContain("test-telegram-token");
+    expect(editMessageTextMock).toHaveBeenCalledExactlyOnceWith(
+      777,
+      101,
+      t("stt.error", { error: "download failed" }),
+    );
+    expect(transcribeMock).not.toHaveBeenCalled();
   });
 });

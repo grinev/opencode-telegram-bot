@@ -378,4 +378,50 @@ describe("runtime/bootstrap installed configuration", () => {
     expect(message).toContain(path.join(tempHome, ".env"));
     expect(message).not.toMatch(/settings\.json/);
   });
+
+  it("masks the wizard token in the saved diagnostic without changing the saved token", async () => {
+    const token = "123456789:synthetic_WizardTokenForTests";
+    Object.defineProperty(process.stdin, "isTTY", { configurable: true, value: true });
+    Object.defineProperty(process.stdout, "isTTY", { configurable: true, value: true });
+    const stdout = vi.spyOn(process.stdout, "write").mockImplementation(() => true);
+    const visibleAnswers = ["en", "42", "v1", "", ""];
+    const hiddenAnswers = [token, ""];
+    vi.doMock("node:readline", () => ({
+      default: {
+        createInterface: () => ({
+          question: (_prompt: string, callback: (answer: string) => void) => {
+            queueMicrotask(() => callback(hiddenAnswers.shift() ?? ""));
+          },
+          close: vi.fn(),
+        }),
+      },
+    }));
+    vi.doMock("node:readline/promises", () => ({
+      createInterface: () => ({
+        question: async () => visibleAnswers.shift(),
+        close: vi.fn(),
+      }),
+    }));
+    // Inject a token-bearing saved-path diagnostic without using ':' in a real filesystem path.
+    vi.doMock("../../src/i18n/index.js", async (importOriginal) => {
+      const actual = await importOriginal<typeof import("../../src/i18n/index.js")>();
+      const translate: typeof actual.t = (key, ...args) =>
+        key === "runtime.wizard.saved" ? `Configuration saved: ${token}\n` : actual.t(key, ...args);
+      return { ...actual, t: translate };
+    });
+    try {
+      vi.resetModules();
+      const { runConfigWizardCommand } = await import("../../src/runtime/bootstrap.js");
+      await runConfigWizardCommand();
+
+      expect(stdout).toHaveBeenCalledWith("Configuration saved: ***\n");
+      expect(stdout.mock.calls.flat().join("\n")).not.toContain(token);
+      const saved = dotenv.parse(await readFile(path.join(tempHome, ".env"), "utf-8"));
+      expect(saved.TELEGRAM_BOT_TOKEN).toBe(token);
+    } finally {
+      vi.doUnmock("node:readline");
+      vi.doUnmock("node:readline/promises");
+      vi.doUnmock("../../src/i18n/index.js");
+    }
+  });
 });

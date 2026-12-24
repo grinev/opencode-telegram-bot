@@ -1,4 +1,4 @@
-import { Bot, Context } from "grammy";
+import { Bot, Context, HttpError } from "grammy";
 import { config } from "../config.js";
 import { getCurrentProject, setSelectionChangeListener } from "../app/stores/settings-store.js";
 import type { AppContainer } from "../app/bootstrap/app-container.js";
@@ -10,6 +10,7 @@ import { refreshModelViewsAfterLateCatalogSettle } from "./services/model-views.
 import { logger } from "../utils/logger.js";
 import { safeBackgroundTask } from "../utils/safe-background-task.js";
 import { withTelegramRateLimitRetry } from "../utils/telegram-rate-limit-retry.js";
+import { redactTelegramBotToken, redactTelegramError } from "../utils/telegram-token-redaction.js";
 import { telegramOutageNoticeService } from "../app/services/telegram-outage-notice-service.js";
 import { flushTelegramOutageNotices, isUnretriedTelegramSend } from "./telegram-outage-notices.js";
 import { LocalCommandRegistry } from "../app/services/local-command-registry.js";
@@ -116,6 +117,32 @@ export function createBot(
 
   const botOptions = createTelegramBotOptions(config.telegram);
   const bot = new Bot(config.telegram.token, botOptions);
+
+  // Install inside the retry transformer, including for polling and per-update APIs.
+  const telegramToken = config.telegram.token;
+  bot.api.config.use(async (prev, method, payload, signal) => {
+    try {
+      const response = await prev(method, payload, signal);
+      // grammY includes descriptions even when a proxy sends a nonnumeric error code.
+      if (response && !response.ok && typeof response.description === "string") {
+        const description = redactTelegramBotToken(response.description, telegramToken);
+        if (description !== response.description) {
+          return { ...response, description };
+        }
+      }
+      return response;
+    } catch (error) {
+      if (error instanceof HttpError) {
+        const stack = error.stack;
+        if (stack) {
+          error.stack = redactTelegramBotToken(stack, telegramToken);
+        }
+        error.message = redactTelegramBotToken(error.message, telegramToken);
+        Object.assign(error, { error: redactTelegramError(error.error, telegramToken) });
+      }
+      throw error;
+    }
+  });
 
   container.keyboardManager.beginStartup();
   configureAttachPresentation(createAttachPresentation(container));

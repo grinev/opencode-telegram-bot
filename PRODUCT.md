@@ -122,6 +122,7 @@ No public inbound ports are required for normal usage.
 - Ignore updates queued while the bot was offline or unreachable, so they are not executed on startup
 - Mid-session, messages older than 60 seconds after an outage are still not executed; the chat gets one notice that messages were skipped while Telegram was unreachable
 - If Telegram is unreachable at startup (network error, 5xx, 429), keep retrying with a growing delay capped at 60 seconds until it answers, then start polling; a rejected or invalid token (401/404) or any other fatal startup error logs the cause and exits the process with code 1 so a supervisor can restart it
+- The bot masks the Telegram bot token in console and file logs, startup diagnostics, and Telegram connection errors, including with a custom API root
 
 ### Configuration
 
