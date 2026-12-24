@@ -1,5 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from "vitest";
+import { writeFile } from "node:fs/promises";
+import path from "node:path";
 import { defined } from "../helpers/defined.js";
+import { createTestHome } from "../helpers/test-environment.js";
 
 const mocked = vi.hoisted(() => ({
   flushLoggerMock: vi.fn(),
@@ -56,5 +59,34 @@ describe("cli/failure-exit", () => {
 
     expect(processExitSpy).toHaveBeenCalledWith(1);
     vi.useRealTimers();
+  });
+
+  it("masks a file-only token echoed by installed preflight in the final CLI error", async () => {
+    const home = await createTestHome("opencode-telegram-cli-preflight-");
+    const token = "123456789:synthetic_FileOnlyTokenForTests";
+    await writeFile(
+      path.join(home, ".env"),
+      [`TELEGRAM_BOT_TOKEN=${token}`, `PROJECT_FOLDERS_INCLUDE=${token}`, "BOT_LOCALE=en", ""].join(
+        "\n",
+      ),
+    );
+    vi.stubEnv("OPENCODE_TELEGRAM_HOME", home);
+    vi.stubEnv("TELEGRAM_BOT_TOKEN", undefined);
+    vi.stubEnv("PROJECT_FOLDERS_INCLUDE", undefined);
+    vi.stubEnv("BOT_LOCALE", undefined);
+    vi.stubEnv("OPENCODE_TELEGRAM_RUNTIME_MODE", "installed");
+    const argv = process.argv;
+    process.argv = [...argv.slice(0, 2), "start"];
+    try {
+      await import("../../src/cli.js");
+      await vi.waitFor(() => expect(processExitSpy).toHaveBeenCalledWith(1));
+      expect(stderrSpy).toHaveBeenCalledExactlyOnceWith(
+        expect.stringMatching(/^CLI error: .*PROJECT_FOLDERS_INCLUDE.*\*\*\*/),
+      );
+      expect(stderrSpy.mock.calls.flat().join("\n")).not.toContain(token);
+      expect(process.env.TELEGRAM_BOT_TOKEN).toBeUndefined();
+    } finally {
+      process.argv = argv;
+    }
   });
 });

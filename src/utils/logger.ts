@@ -1,9 +1,11 @@
 import fs from "node:fs";
 import fsPromises from "node:fs/promises";
 import path from "node:path";
-import { inspect } from "node:util";
+import { WriteStream } from "node:tty";
+import { formatWithOptions, inspect } from "node:util";
 import { getRuntimeMode, type RuntimeMode } from "../runtime/mode.js";
 import { getRuntimePaths } from "../runtime/paths.js";
+import { redactTelegramBotToken } from "./telegram-token-redaction.js";
 
 type LogLevel = "debug" | "info" | "warn" | "error";
 
@@ -150,7 +152,9 @@ function reportLoggerInternalError(message: string, error?: unknown): void {
       ? (error.stack ?? `${error.name}: ${error.message}`)
       : String(error ?? "");
   const suffix = details && details !== "undefined" ? ` ${details}` : "";
-  process.stderr.write(`${formatPrefix("error")} ${LOGGER_ERROR_PREFIX} ${message}${suffix}\n`);
+  process.stderr.write(
+    redactTelegramBotToken(`${formatPrefix("error")} ${LOGGER_ERROR_PREFIX} ${message}${suffix}\n`),
+  );
 }
 
 function isConsoleOutputBroken(): boolean {
@@ -304,7 +308,7 @@ function writeToFile(line: string): void {
       return;
     }
 
-    logStream.write(`${line}\n`);
+    logStream.write(`${redactTelegramBotToken(line)}\n`);
   } catch (error) {
     handleLogStreamError(error);
   }
@@ -392,13 +396,19 @@ function writeToConsole(level: LogLevel, args: unknown[]): void {
     return;
   }
 
-  const prefixedArgs = withPrefix(level, args);
+  const stream = level === "error" || level === "warn" ? process.stderr : process.stdout;
+  const colors =
+    process.env.FORCE_COLOR !== undefined
+      ? WriteStream.prototype.getColorDepth() > 2
+      : Boolean(stream.isTTY && (stream.getColorDepth?.() ?? 4) > 2);
+  const message = redactTelegramBotToken(formatWithOptions({ colors }, ...withPrefix(level, args)));
+  // The format string has already been applied: pass the result as one argument.
   if (level === "warn") {
-    console.warn(...prefixedArgs);
+    console.warn(message);
   } else if (level === "error") {
-    console.error(...prefixedArgs);
+    console.error(message);
   } else {
-    console.log(...prefixedArgs);
+    console.log(message);
   }
 }
 

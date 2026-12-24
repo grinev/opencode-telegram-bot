@@ -409,26 +409,27 @@ describe("downloadTelegramFile reverse-proxy wiring", () => {
     }
   });
 
-  it("redacts the bot token from download errors", async () => {
-    nodeFetchMock.mockRejectedValueOnce(
-      Object.assign(
-        new Error(
-          "request to https://api.telegram.org/file/botbot-token-xyz/voice/sample.ogg failed",
-        ),
-        { code: "CERT_HAS_EXPIRED" },
-      ),
-    );
+  it.each(["https://api.telegram.org", "https://telegram.example.test/custom"])(
+    "redacts the bot token from %s download errors without changing the fetch URL",
+    async (root) => {
+      vi.stubEnv("TELEGRAM_API_ROOT", root);
+      const url = `${root}/file/botbot-token-xyz/voice/sample.ogg`;
+      nodeFetchMock.mockRejectedValueOnce(
+        Object.assign(new Error(`request to ${url} failed`), { code: "CERT_HAS_EXPIRED" }),
+      );
 
-    const { downloadTelegramFile } = await loadDownloadModule();
-    const error = await downloadTelegramFile(makeApiStub(), "fid").catch(
-      (downloadError: unknown) => downloadError,
-    );
-    expect(error).toMatchObject({
-      code: "CERT_HAS_EXPIRED",
-      message: "request to https://api.telegram.org/file/bot***/voice/sample.ogg failed",
-    });
-    expect((error as Error).stack).not.toContain("bot-token-xyz");
-  });
+      const { downloadTelegramFile } = await loadDownloadModule();
+      const error = await downloadTelegramFile(makeApiStub(), "fid").catch(
+        (downloadError: unknown) => downloadError,
+      );
+      expect(nodeFetchMock).toHaveBeenCalledExactlyOnceWith(url, expect.any(Object));
+      expect(error).toMatchObject({
+        code: "CERT_HAS_EXPIRED",
+        message: `request to ${root}/file/bot***/voice/sample.ogg failed`,
+      });
+      expect((error as Error).stack).not.toContain("bot-token-xyz");
+    },
+  );
 
   it.each([
     {

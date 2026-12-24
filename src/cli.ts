@@ -1,11 +1,17 @@
 #!/usr/bin/env node
 
+import fs from "node:fs/promises";
+import dotenv from "dotenv";
 import type { RuntimeMode } from "./runtime/mode.js";
 import { parseCliArgs } from "./cli/args.js";
 import { handleCliFailure } from "./cli/failure-exit.js";
 import { resolveRuntimeMode, setRuntimeMode } from "./runtime/mode.js";
 import { getUnsupportedNodeVersionMessage } from "./runtime/node-version.js";
 import { getRuntimePaths } from "./runtime/paths.js";
+import {
+  redactTelegramArgumentError,
+  redactTelegramBotToken,
+} from "./utils/telegram-token-redaction.js";
 
 const EXIT_SUCCESS = 0;
 const EXIT_RUNTIME_ERROR = 1;
@@ -42,11 +48,27 @@ const CLI_MESSAGES = {
 } as const;
 
 function writeStdout(message: string): void {
-  process.stdout.write(`${message}\n`);
+  process.stdout.write(`${redactTelegramBotToken(message)}\n`);
 }
 
 function writeStderr(message: string): void {
-  process.stderr.write(`${message}\n`);
+  process.stderr.write(`${redactTelegramBotToken(message)}\n`);
+}
+
+async function writeArgumentError(message: string, mode: RuntimeMode): Promise<void> {
+  setRuntimeMode(mode);
+  let token = process.env.TELEGRAM_BOT_TOKEN;
+  if (!token) {
+    try {
+      const { envFilePath } = getRuntimePaths();
+      if ((await fs.stat(envFilePath)).isFile()) {
+        token = dotenv.parse(await fs.readFile(envFilePath, "utf8")).TELEGRAM_BOT_TOKEN;
+      }
+    } catch {
+      // An unreadable config must not replace the original argument diagnostic.
+    }
+  }
+  writeStderr(redactTelegramArgumentError(message, token));
 }
 
 function printUsage(): void {
@@ -229,7 +251,7 @@ async function runCli(argv: string[]): Promise<number> {
   const parsedArgs = parseCliArgs(argv);
 
   if (parsedArgs.error) {
-    writeStderr(parsedArgs.error);
+    await writeArgumentError(parsedArgs.error, parsedArgs.mode ?? "installed");
   }
 
   if (parsedArgs.showHelp) {

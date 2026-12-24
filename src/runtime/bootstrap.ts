@@ -15,6 +15,7 @@ import {
   type Locale,
 } from "../i18n/index.js";
 import type { OpencodeServerVersion } from "../config.js";
+import { redactTelegramBotToken, redactTelegramError } from "../utils/telegram-token-redaction.js";
 
 const DEFAULT_API_URLS: Record<OpencodeServerVersion, string> = {
   v1: "http://localhost:4096",
@@ -655,10 +656,14 @@ async function validateExistingEnv(envFilePath: string): Promise<EnvValidationRe
     }
   }
 
-  readProjectFolderConfig(
-    effectiveValues,
-    resolveSupportedLocale(effectiveValues.BOT_LOCALE) ?? getLocale(),
-  );
+  try {
+    readProjectFolderConfig(
+      effectiveValues,
+      resolveSupportedLocale(effectiveValues.BOT_LOCALE) ?? getLocale(),
+    );
+  } catch (error) {
+    throw redactTelegramError(error, effectiveValues.TELEGRAM_BOT_TOKEN);
+  }
   return validateRuntimeEnvValues(effectiveValues);
 }
 
@@ -692,9 +697,10 @@ async function runWizardAndPersist(runtimePaths: RuntimePaths): Promise<void> {
   await writeFileAtomically(runtimePaths.envFilePath, envContent);
 
   process.stdout.write(
-    t("runtime.wizard.saved", {
-      envPath: runtimePaths.envFilePath,
-    }),
+    redactTelegramBotToken(
+      t("runtime.wizard.saved", { envPath: runtimePaths.envFilePath }),
+      wizardValues.token,
+    ),
   );
 }
 
