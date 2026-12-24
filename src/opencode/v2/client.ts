@@ -61,6 +61,8 @@ interface PromptParams {
  */
 export interface V2ClientExtension {
   session: {
+    /** Includes archived sessions when discovering directories outside the project list. */
+    listIncludingArchived: (params: { limit: number }) => Promise<Result<Session[]>>;
     listProjectRoots: (params: {
       project: string;
       cursor?: string;
@@ -228,11 +230,15 @@ type SessionListPage = { data: SessionInfo[]; cursor?: { next?: string } };
  * server supports `archived`, but the client schema drops the field, so the request is
  * sent directly and follows the same base URL and auth headers as the SDK.
  */
-async function fetchSessionList(
+async function fetchUnarchivedSessionList(
   options: V2ClientOptions,
   query: Record<string, string | number | boolean | null | undefined>,
 ): Promise<SessionListPage> {
-  const url = new URL("/api/session", options.baseUrl);
+  const baseUrl = new URL(options.baseUrl);
+  if (!baseUrl.pathname.endsWith("/")) baseUrl.pathname += "/";
+  const url = new URL("api/session", baseUrl);
+  // The cursor already carries the first page's filters.
+  if (query.cursor === undefined) url.searchParams.set("archived", "false");
   for (const [key, value] of Object.entries(query)) {
     if (value !== undefined) url.searchParams.set(key, String(value));
   }
@@ -626,9 +632,8 @@ export function createV2OpencodeClient(options: V2ClientOptions): OpencodeClient
       session: {
         list: (params: { roots?: boolean; limit?: number }) =>
           run(async () => {
-            const result = await fetchSessionList(options, {
+            const result = await fetchUnarchivedSessionList(options, {
               order: "desc",
-              archived: false,
               ...(params.limit ? { limit: params.limit } : {}),
               ...(params.roots ? { parentID: null } : {}),
             });
@@ -637,9 +642,14 @@ export function createV2OpencodeClient(options: V2ClientOptions): OpencodeClient
       },
     },
     session: {
+      listIncludingArchived: ({ limit }: { limit: number }) =>
+        run(async () => {
+          const result = await client.session.list({ order: "desc", limit });
+          return result.data.map(toV1Session);
+        }),
       listProjectRoots: (params: { project: string; cursor?: string }) =>
         run(async () => {
-          const result = await client.session.list({
+          const result = await fetchUnarchivedSessionList(options, {
             limit: SESSION_PAGE_SIZE,
             ...(params.cursor
               ? { cursor: params.cursor }
@@ -650,9 +660,8 @@ export function createV2OpencodeClient(options: V2ClientOptions): OpencodeClient
       list: (params: { directory?: string; limit?: number; roots?: boolean }) =>
         run(async () => {
           if (params.limit) {
-            const result = await fetchSessionList(options, {
+            const result = await fetchUnarchivedSessionList(options, {
               order: "desc",
-              archived: false,
               ...(params.directory ? { directory: params.directory } : {}),
               ...(params.limit ? { limit: params.limit } : {}),
               ...(params.roots ? { parentID: null } : {}),
@@ -666,13 +675,12 @@ export function createV2OpencodeClient(options: V2ClientOptions): OpencodeClient
           const seen = new Set<string>();
           let cursor: string | undefined;
           for (;;) {
-            const result = await fetchSessionList(options, {
+            const result = await fetchUnarchivedSessionList(options, {
               limit: SESSION_PAGE_SIZE,
               ...(cursor
                 ? { cursor }
                 : {
                     order: "desc",
-                    archived: false,
                     ...(params.directory ? { directory: params.directory } : {}),
                     ...(params.roots ? { parentID: null } : {}),
                   }),

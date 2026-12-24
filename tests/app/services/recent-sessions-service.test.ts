@@ -196,6 +196,22 @@ describe("cross-project recent session snapshot", () => {
     expect((await loadRecentSessions(2)).map(({ session }) => session.id)).toEqual(["new", "old"]);
   });
 
+  it("does not give an archived attached session a place in the recent list", async () => {
+    const archived = session("archived", "/old", 1);
+    mocked.attached = archived;
+    mocked.list.mockResolvedValue({
+      data: [session("new", "/new", 10), session("next", "/new", 9)],
+      error: null,
+    });
+    mocked.get.mockResolvedValue({
+      data: { ...archived, time: { ...archived.time, archived: 11 } },
+      error: null,
+    });
+
+    expect((await loadRecentSessions(2)).map(({ session }) => session.id)).toEqual(["new", "next"]);
+    expect(mocked.get).toHaveBeenCalledWith({ sessionID: "archived", directory: "/old" });
+  });
+
   it("shows idle and an empty list without a selected project", async () => {
     mocked.list.mockResolvedValueOnce({ data: [session("idle", "/repo", 1)], error: null })
       .mockResolvedValueOnce({ data: [], error: null });

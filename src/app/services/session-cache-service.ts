@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import path from "node:path";
 import Database from "better-sqlite3";
-import { opencodeClient, opencodeServerVersion } from "../../opencode/client.js";
+import { opencodeClient, opencodeServerVersion, opencodeV2Client } from "../../opencode/client.js";
 import { getSessionDirectoryCache, setSessionDirectoryCache } from "../stores/settings-store.js";
 import { isServerUnavailableError } from "../../utils/opencode-error.js";
 import { isRecord } from "../../utils/type-guards.js";
@@ -192,7 +192,10 @@ async function runSync(options?: { force?: boolean }): Promise<void> {
 
   const shouldPrune = options?.force || cacheData.lastSyncedUpdatedAt === 0;
   const params = buildListParams(options);
-  const { data: sessions, error } = await opencodeClient.session.list(params);
+  const { data: sessions, error } =
+    opencodeServerVersion === "v2"
+      ? await opencodeV2Client.session.listIncludingArchived({ limit: params.limit })
+      : await opencodeClient.session.list(params);
 
   if (error || !sessions) {
     throw error || new Error("No session list received from server");

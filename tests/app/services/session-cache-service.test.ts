@@ -14,6 +14,7 @@ import {
 
 const {
   sessionListMock,
+  sessionListIncludingArchivedMock,
   pathAccessMock,
   serverVersion,
   loggerWarnMock,
@@ -22,6 +23,7 @@ const {
   loggerErrorMock,
 } = vi.hoisted(() => ({
   sessionListMock: vi.fn(),
+  sessionListIncludingArchivedMock: vi.fn(),
   pathAccessMock: vi.fn(),
   serverVersion: { value: "v1" as "v1" | "v2" },
   loggerWarnMock: vi.fn(),
@@ -38,6 +40,11 @@ vi.mock("../../../src/opencode/client.js", () => ({
     get path() {
       pathAccessMock();
       return undefined;
+    },
+  },
+  opencodeV2Client: {
+    session: {
+      listIncludingArchived: sessionListIncludingArchivedMock,
     },
   },
   get opencodeServerVersion() {
@@ -78,6 +85,7 @@ describe("session-cache-service", () => {
     setRuntimeMode("installed");
     await loadSettings();
     sessionListMock.mockReset();
+    sessionListIncludingArchivedMock.mockReset();
     pathAccessMock.mockReset();
     serverVersion.value = "v1";
     loggerWarnMock.mockReset();
@@ -129,18 +137,22 @@ describe("session-cache-service", () => {
     ]);
   });
 
-  it("builds the cache from the API alone on a V2 server", async () => {
+  it("keeps directories with only archived sessions from the API on a V2 server", async () => {
     serverVersion.value = "v2";
-    sessionListMock.mockResolvedValueOnce({
-      data: [createSession("D:/repo-v2", 1_700_000_000_300)],
+    const archived = createSession("D:/repo-v2/archived", 1_700_000_000_300);
+    await upsertSessionDirectory(archived.directory, archived.time.updated);
+    sessionListIncludingArchivedMock.mockResolvedValueOnce({
+      data: [{ ...archived, time: { ...archived.time, archived: 1_700_000_000_400 } }],
       error: null,
     });
 
     await warmupSessionDirectoryCache();
 
+    expect(sessionListIncludingArchivedMock).toHaveBeenCalledExactlyOnceWith({ limit: 1000 });
+    expect(sessionListMock).not.toHaveBeenCalled();
     expect(pathAccessMock).not.toHaveBeenCalled();
     expect(await getCachedSessionDirectories()).toEqual([
-      { worktree: "D:/repo-v2", lastUpdated: 1_700_000_000_300 },
+      { worktree: archived.directory, lastUpdated: archived.time.updated },
     ]);
   });
 

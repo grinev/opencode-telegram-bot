@@ -658,23 +658,54 @@ describe("opencode/v2/client", () => {
     expect(result.data?.map((session) => session.id)).toEqual(["ses-1", "ses-2"]);
   });
 
-  it("loads global root session pages by project and then by opaque cursor", async () => {
+  it("loads unarchived global roots by project and then by opaque cursor", async () => {
     const globalSession = { ...SESSION, projectID: "global" };
-    fake.client.session.list
-      .mockResolvedValueOnce({ data: [globalSession], cursor: { next: "global-page" } })
-      .mockResolvedValueOnce({ data: [{ ...globalSession, id: "ses-2" }], cursor: {} });
+    const fetchMock = vi.fn(async (input: URL) =>
+      input.searchParams.has("cursor")
+        ? sessionListResponse([{ ...globalSession, id: "ses-2" }])
+        : sessionListResponse([globalSession], { next: "global-page" }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
     const client = createClient() as unknown as V2ClientExtension;
 
     const first = await client.session.listProjectRoots({ project: "global" });
     const second = await client.session.listProjectRoots({ project: "global", cursor: "global-page" });
 
-    expect(fake.client.session.list).toHaveBeenNthCalledWith(1, {
-      limit: 100, project: "global", order: "desc", parentID: null,
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(Object.fromEntries(fetchMock.mock.calls[0]![0].searchParams)).toEqual({
+      limit: "100",
+      project: "global",
+      order: "desc",
+      parentID: "null",
+      archived: "false",
     });
-    expect(fake.client.session.list).toHaveBeenNthCalledWith(2, { limit: 100, cursor: "global-page" });
-    expect(first.data).toMatchObject({ next: "global-page", sessions: [{ id: "ses-1", projectID: "global" }] });
-    expect(second.data).toMatchObject({ next: undefined, sessions: [{ id: "ses-2", projectID: "global" }] });
+    expect(Object.fromEntries(fetchMock.mock.calls[1]![0].searchParams)).toEqual({
+      limit: "100",
+      cursor: "global-page",
+    });
+    expect(first.data).toMatchObject({
+      next: "global-page",
+      sessions: [{ id: "ses-1", projectID: "global" }],
+    });
+    expect(second.data).toMatchObject({
+      next: undefined,
+      sessions: [{ id: "ses-2", projectID: "global" }],
+    });
   });
+
+  it("still lists archived sessions when discovering project directories", async () => {
+    const archived = { ...SESSION, time: { ...SESSION.time, archived: 3 } };
+    fake.client.session.list.mockResolvedValue({ data: [archived], cursor: {} });
+    const client = createClient() as unknown as V2ClientExtension;
+
+    const result = await client.session.listIncludingArchived({ limit: 1000 });
+
+    expect(fake.client.session.list).toHaveBeenCalledExactlyOnceWith({ order: "desc", limit: 1000 });
+    expect(result.data).toMatchObject([
+      { id: archived.id, directory: "D:/repo", time: { archived: 3 } },
+    ]);
+  });
+
   it("keeps reading session pages until the server runs out of them", async () => {
     const pageCount = 60;
     const fetchMock = vi.fn(async (input: string | URL | Request) => {
@@ -763,6 +794,21 @@ describe("opencode/v2/client", () => {
       parentID: "null",
     });
     expect(result.data).toHaveLength(1);
+  });
+
+  it.each(["/opencode", "/opencode/"])("keeps the session list URL prefix %s", async (prefix) => {
+    const fetchMock = vi.fn(async (url: URL) =>
+      url.pathname === "/opencode/api/session"
+        ? sessionListResponse([SESSION])
+        : new Response(null, { status: 404 }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    const client = createV2OpencodeClient({ baseUrl: `https://proxy.example${prefix}` });
+
+    const result = await client.session.list({ limit: 1 });
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(result.data).toMatchObject([{ id: SESSION.id }]);
   });
 
   it("caps the message request at the server's maximum page size", async () => {

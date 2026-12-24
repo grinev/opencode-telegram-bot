@@ -1,5 +1,5 @@
 import type { GlobalSession } from "@opencode-ai/sdk/v2";
-import { opencodeClient } from "../../opencode/client.js";
+import { opencodeClient, opencodeServerVersion } from "../../opencode/client.js";
 import { getCurrentSession } from "../stores/settings-store.js";
 import { logger } from "../../utils/logger.js";
 import { checkFolderPresence, collectFromPresentFolders } from "./folder-presence-service.js";
@@ -52,6 +52,7 @@ async function loadRecentSessionInfos(limit: number): Promise<RecentSessionInfo[
       !error &&
       data &&
       !data.parentID &&
+      !(opencodeServerVersion === "v2" && data.time.archived) &&
       !isExcluded(data.directory) &&
       (await checkFolderPresence(data.directory)) !== "missing"
     ) {
