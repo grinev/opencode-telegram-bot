@@ -7,6 +7,7 @@ const mocked = vi.hoisted(() => ({
   sessionDeleteMock: vi.fn(),
   cleanupIgnoresMock: vi.fn(),
   registerIgnoreMock: vi.fn(),
+  markDeletedMock: vi.fn(),
   loggerErrorMock: vi.fn(),
   loggerWarnMock: vi.fn(),
 }));
@@ -33,6 +34,7 @@ vi.mock("../../../src/utils/logger.js", () => ({
 vi.mock("../../../src/app/services/scheduled-task-session-ignore-service.js", () => ({
   cleanupScheduledTaskSessionIgnores: mocked.cleanupIgnoresMock,
   registerScheduledTaskSessionIgnore: mocked.registerIgnoreMock,
+  markScheduledTaskSessionDeleted: mocked.markDeletedMock,
 }));
 
 describe("app/services/scheduled-task-schedule-parser-service", () => {
@@ -42,6 +44,7 @@ describe("app/services/scheduled-task-schedule-parser-service", () => {
     mocked.sessionDeleteMock.mockReset();
     mocked.cleanupIgnoresMock.mockReset();
     mocked.registerIgnoreMock.mockReset();
+    mocked.markDeletedMock.mockReset();
     mocked.loggerErrorMock.mockReset();
     mocked.loggerWarnMock.mockReset();
 
@@ -89,6 +92,7 @@ describe("app/services/scheduled-task-schedule-parser-service", () => {
     expect(mocked.cleanupIgnoresMock).toHaveBeenCalledTimes(1);
     expect(mocked.registerIgnoreMock).toHaveBeenCalledWith("temp-session");
     expect(mocked.sessionDeleteMock).toHaveBeenCalledWith({ sessionID: "temp-session" });
+    expect(mocked.markDeletedMock).toHaveBeenCalledWith("temp-session");
   });
 
   it("parses one-time schedule from fenced JSON", async () => {
@@ -138,6 +142,16 @@ describe("app/services/scheduled-task-schedule-parser-service", () => {
       "invalid JSON",
     );
     expect(mocked.sessionDeleteMock).toHaveBeenCalledWith({ sessionID: "temp-session" });
+  });
+
+  it("does not release the session when OpenCode returns an unconfirmed deletion", async () => {
+    mocked.sessionPromptMock.mockResolvedValue({ data: { parts: [{ type: "text", text: "not json" }] } });
+    mocked.sessionDeleteMock.mockResolvedValue({ data: false });
+
+    await expect(parseTaskSchedule("every friday", "D:/Projects/Repo")).rejects.toThrow("invalid JSON");
+
+    expect(mocked.sessionDeleteMock).toHaveBeenCalledWith({ sessionID: "temp-session" });
+    expect(mocked.markDeletedMock).not.toHaveBeenCalled();
   });
 
   it("passes the provided model and variant to the parser prompt", async () => {

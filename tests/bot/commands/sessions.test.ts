@@ -1445,20 +1445,7 @@ describe("bot/commands/sessions", () => {
     const handled = await handleBackgroundSessionOpen(ctx, createDeps());
 
     expect(handled).toBe(true);
-    expect(safeBackgroundTaskMock).toHaveBeenCalledWith(
-      expect.objectContaining({
-        taskName: "sessions.sendLatestAssistantResponse",
-      }),
-    );
-
-    const taskOptions = safeBackgroundTaskMock.mock.calls[0]?.[0];
-    if (!taskOptions) {
-      throw new Error("Expected latest assistant response background task");
-    }
-
     const sendMessageMock = ctx.api.sendMessage as ReturnType<typeof vi.fn>;
-    const previousSendCount = sendMessageMock.mock.calls.length;
-    await taskOptions.task();
 
     expect(mocked.sessionMessagesMock).toHaveBeenCalledWith({
       sessionID: "session-1",
@@ -1466,7 +1453,8 @@ describe("bot/commands/sessions", () => {
       limit: 20,
     });
 
-    const assistantResponseCalls = sendMessageMock.mock.calls.slice(previousSendCount);
+    // The exported selection promise now includes replay, after loading and selection notices.
+    const assistantResponseCalls = sendMessageMock.mock.calls.slice(2);
     expect(assistantResponseCalls.length).toBeGreaterThan(1);
     expect(assistantResponseCalls.map((call) => call[1]).join("")).toBe(latestResponse);
     expect(assistantResponseCalls.map((call) => call[1]).join("")).not.toContain(

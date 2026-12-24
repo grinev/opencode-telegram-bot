@@ -2,6 +2,7 @@ import type { Event } from "@opencode-ai/sdk/v2";
 import { config } from "../../config.js";
 import type { AppContainer } from "../bootstrap/app-container.js";
 import type { EventEnvelope } from "../../opencode/events.js";
+import type { InboxReceipt } from "../../opencode/client.js";
 import { getOpencodeServerTargetRevision } from "../../opencode/server-target.js";
 import { safeBackgroundTask } from "../../utils/safe-background-task.js";
 import { logger } from "../../utils/logger.js";
@@ -11,6 +12,7 @@ import { ingestSessionInfoForCache } from "./session-cache-service.js";
 import { getCurrentProject } from "../stores/settings-store.js";
 import { projectPathKey } from "./project-path-exclusions.js";
 import { updateSelectedSessionTitle } from "./session-service.js";
+import { recordReplyInboxReceipt } from "./session-reply-read-service.js";
 import type { SessionInfo } from "../types/session.js";
 
 export type EventRouterDeps = Pick<
@@ -87,6 +89,13 @@ export function createEventRouter({
     }
 
     const sessionId = getEventSessionId(event);
+    if ((event.type as string) === "prompt_inbox.receipt") {
+      if (sessionId) {
+        const { receipt } = event.properties as unknown as { receipt: InboxReceipt };
+        recordReplyInboxReceipt(sessionId, receipt);
+      }
+      return;
+    }
     if ((event.type as string) === "tool.live_activity") {
       const { callID } = event.properties as { callID?: string };
       if (sessionId && callID && isForegroundSession(sessionId)) {

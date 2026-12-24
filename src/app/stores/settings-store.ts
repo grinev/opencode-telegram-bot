@@ -35,7 +35,20 @@ function cloneSessionReplyReadState(
     sessions: Object.fromEntries(
       Object.entries(state.sessions ?? {}).map(([sessionId, position]) => [
         sessionId,
-        { ...position },
+        {
+          ...position,
+          ...(position.subscriptions && {
+            subscriptions: position.subscriptions.map((subscription) => ({ ...subscription })),
+          }),
+          ...(position.inbox && {
+            inbox: Object.fromEntries(
+              Object.entries(position.inbox).map(([id, pickup]) => [
+                id,
+                pickup && { ...pickup },
+              ]),
+            ),
+          }),
+        },
       ]),
     ),
   };
@@ -133,21 +146,13 @@ async function writeSettingsFileAtomically(
 
 let settingsWriteQueue: Promise<void> = Promise.resolve();
 
-function writeSettingsFile(settings: Settings): Promise<void> {
+function writeSettingsFile(settings: Settings, confirmed = false): Promise<void> {
   const settingsFilePath = getSettingsFilePath();
-  settingsWriteQueue = settingsWriteQueue
-    .catch(() => {
-      // Keep write queue alive after failed writes.
-    })
-    .then(async () => {
-      try {
-        await writeSettingsFileAtomically(settings, settingsFilePath);
-      } catch (err) {
-        logger.error("[SettingsManager] Error writing settings file:", err);
-      }
-    });
-
-  return settingsWriteQueue;
+  const write = settingsWriteQueue.then(() => writeSettingsFileAtomically(settings, settingsFilePath));
+  settingsWriteQueue = write.catch((err: unknown) => {
+    logger.error("[SettingsManager] Error writing settings file:", err);
+  });
+  return confirmed ? write : settingsWriteQueue;
 }
 
 // Awaits the writes queued at the moment of the call; writes queued later are not
@@ -404,18 +409,19 @@ export function getScheduledTaskSessionIgnores(): ScheduledTaskSessionIgnoreInfo
 
 export function setScheduledTaskSessionIgnores(
   ignores: ScheduledTaskSessionIgnoreInfo[],
+  confirmed = false,
 ): Promise<void> {
   currentSettings.scheduledTaskSessionIgnores = cloneScheduledTaskSessionIgnores(ignores);
-  return writeSettingsFile(currentSettings);
+  return writeSettingsFile(currentSettings, confirmed);
 }
 
 export function getSessionReplyReadState(): SessionReplyReadState | undefined {
   return cloneSessionReplyReadState(currentSettings.sessionReplyReadState);
 }
 
-export function setSessionReplyReadState(state: SessionReplyReadState): Promise<void> {
+export function setSessionReplyReadState(state: SessionReplyReadState, confirmed = false): Promise<void> {
   currentSettings.sessionReplyReadState = cloneSessionReplyReadState(state);
-  return writeSettingsFile(currentSettings);
+  return writeSettingsFile(currentSettings, confirmed);
 }
 
 export function __resetSettingsForTests(): void {
@@ -550,16 +556,33 @@ export async function loadSettings(): Promise<void> {
   currentSettings.scheduledTasks = cloneScheduledTasks(loadedSettings.scheduledTasks) ?? [];
   currentSettings.scheduledTaskSessionIgnores =
     cloneScheduledTaskSessionIgnores(loadedSettings.scheduledTaskSessionIgnores) ?? [];
+  for (const ignore of currentSettings.scheduledTaskSessionIgnores) {
+    if (ignore.retainedForReplyBell === undefined) {
+      ignore.retainedForReplyBell = true;
+      requiresRewrite = true;
+    }
+  }
 
-  // Everything finished before the feature arrived reads as already shown; only later replies
-  // are eligible for a mark.
   if (
     typeof loadedSettings.sessionReplyReadState?.baselineAt !== "number" ||
     typeof loadedSettings.sessionReplyReadState.sessions !== "object" ||
-    loadedSettings.sessionReplyReadState.sessions === null
+    loadedSettings.sessionReplyReadState.sessions === null ||
+    Array.isArray(loadedSettings.sessionReplyReadState.sessions)
   ) {
     currentSettings.sessionReplyReadState = { baselineAt: Date.now(), sessions: {} };
     requiresRewrite = true;
+  } else {
+    for (const [id, position] of Object.entries(loadedSettings.sessionReplyReadState.sessions)) {
+      if (!position || typeof position !== "object" || Array.isArray(position)) {
+        delete loadedSettings.sessionReplyReadState.sessions[id];
+        requiresRewrite = true;
+      } else if (
+        !position.subscriptions?.length && position.unreadAt !== undefined
+      ) {
+        delete position.unreadAt;
+        requiresRewrite = true;
+      }
+    }
   }
 
   applyInitialSettingsPreset(config.bot.initialSettingsPreset);

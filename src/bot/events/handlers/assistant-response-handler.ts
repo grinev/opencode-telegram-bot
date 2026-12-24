@@ -172,6 +172,7 @@ export function keepAssistantDraftsBeforePrompt(
 
     for (const { messageId, text } of runtime.getUndeliveredAssistantDrafts(sessionId)) {
       const undeliveredText = runtime.stripDeliveredAssistantText(sessionId, messageId, text);
+      const skippedWasShown = runtime.wasSkippedAssistantTextShown(sessionId, messageId, text, undeliveredText);
       // Marked before the send: a partial landing meanwhile must not start a
       // fresh draft of the same text, which completion would send again.
       const previousDeliveredText = runtime.markAssistantTextDelivered(sessionId, messageId, text);
@@ -188,7 +189,7 @@ export function keepAssistantDraftsBeforePrompt(
           prepared.documents,
         );
         const beforeReply = () => runtime.minimalProgress.beforeReply(sessionId, messageId);
-        await finalizeAssistantResponse({
+        const delivered = await finalizeAssistantResponse({
           sessionId,
           messageId,
           messageText: prepared.text,
@@ -231,6 +232,9 @@ export function keepAssistantDraftsBeforePrompt(
             );
           },
         });
+        if (skippedWasShown && delivered) {
+          runtime.confirmAssistantTextPrefix(sessionId, messageId, text);
+        }
         logger.debug(
           `[Bot] Kept assistant draft before a prompt: session=${sessionId}, message=${messageId}`,
         );
@@ -367,7 +371,10 @@ export function registerAssistantResponseHandlers(deps: AssistantResponseDeps): 
   });
 
   summaryAggregator.setOnPartial((sessionId, messageId, messageText) => {
-    if (!policy.getDestination(sessionId) || !policy.isForegroundSession(sessionId)) {
+    if (
+      summaryAggregator.wasAssistantReplyReplayed(sessionId, messageId) ||
+      !policy.getDestination(sessionId) || !policy.isForegroundSession(sessionId)
+    ) {
       return;
     }
 
@@ -450,6 +457,7 @@ export function registerAssistantResponseHandlers(deps: AssistantResponseDeps): 
   });
 
   summaryAggregator.setOnComplete((sessionId, messageId, messageText, completionInfo) => {
+    const replayed = summaryAggregator.wasAssistantReplyReplayed(sessionId, messageId);
     runtime.trackMinimalReply(sessionId, messageId);
     const assistantResponseMode = runtime.getAssistantStreamMode(sessionId, messageId);
     if (assistantResponseMode === "off" && completionInfo.failed) {
@@ -470,7 +478,7 @@ export function registerAssistantResponseHandlers(deps: AssistantResponseDeps): 
       runtime.markAssistantCompletionStarted(sessionId, messageId);
       if (
         !compactCardClosed &&
-        runtime.stripDeliveredAssistantText(sessionId, messageId, messageText).trim()
+        !replayed && runtime.stripDeliveredAssistantText(sessionId, messageId, messageText).trim()
       ) {
         runtime.compactProgressStreamer.holdForClose(sessionId);
       }
@@ -525,10 +533,14 @@ export function registerAssistantResponseHandlers(deps: AssistantResponseDeps): 
           await runtime.letOutReplies(sessionId, false);
         }
 
-        const remainingText = runtime.stripDeliveredAssistantText(
+        if (replayed) runtime.clearAssistantResponse(sessionId, messageId, "assistant_reply_replayed");
+        const remainingText = replayed ? "" : runtime.stripDeliveredAssistantText(
           sessionId,
           messageId,
           messageText,
+        );
+        const skippedWasShown = runtime.wasSkippedAssistantTextShown(
+          sessionId, messageId, messageText, remainingText,
         );
         const closesCompactCard =
           isCompactProgressMode() && !compactCardClosed && Boolean(remainingText.trim());
@@ -537,7 +549,7 @@ export function registerAssistantResponseHandlers(deps: AssistantResponseDeps): 
         }
 
         const hasDocumentLinks =
-          config.bot.messageFormatMode === "markdown" &&
+          !replayed && config.bot.messageFormatMode === "markdown" &&
           collectAssistantFileLinks(messageText).length > 0;
         // A pending snapshot may itself wait on this reply's document gate.
         if (!hasDocumentLinks) await runtime.todoSnapshots.flush(sessionId);
@@ -546,7 +558,7 @@ export function registerAssistantResponseHandlers(deps: AssistantResponseDeps): 
           remainingText,
           getCurrentSession()?.id === sessionId ? getCurrentSession()?.directory : undefined,
           () => policy.isForegroundSession(sessionId),
-          messageText,
+          replayed ? "" : messageText,
         );
         prepared.documents = runtime.takeAssistantDocuments(
           sessionId,
@@ -554,7 +566,7 @@ export function registerAssistantResponseHandlers(deps: AssistantResponseDeps): 
           prepared.documents,
         );
         const beforeReply = () => runtime.minimalProgress.beforeReply(sessionId, messageId);
-        await finalizeAssistantResponse({
+        const delivered = await finalizeAssistantResponse({
           sessionId,
           messageId,
           // Text sent early, above a question or permission prompt, is not sent again.
@@ -576,7 +588,7 @@ export function registerAssistantResponseHandlers(deps: AssistantResponseDeps): 
             if (hasDocumentLinks) await runtime.todoSnapshots.flush(sessionId);
           },
           responseStreamer:
-            assistantResponseMode === "off"
+            replayed || assistantResponseMode === "off"
               ? undefined
               : {
                   complete: (completeSessionId, completeMessageId, payload, options) =>
@@ -615,6 +627,12 @@ export function registerAssistantResponseHandlers(deps: AssistantResponseDeps): 
             );
           },
         });
+        if (
+          !replayed && !completionInfo.failed && completionInfo.completedAt !== undefined && messageText.trim() && skippedWasShown &&
+          (delivered || !remainingText.trim())
+        ) {
+          markSessionReplyRead(sessionId, completionInfo.completedAt);
+        }
         runtime.finishMinimalReply(sessionId, messageId);
 
         if (closesCompactCard) {
@@ -624,11 +642,6 @@ export function registerAssistantResponseHandlers(deps: AssistantResponseDeps): 
           );
         } else if (!compactCardClosed && runtime.compactProgressStreamer.isHolding(sessionId)) {
           runtime.compactProgressStreamer.releaseHold(sessionId);
-        }
-
-        // The reply reached the chat live, so its session carries no unread mark for it.
-        if (completionInfo.completedAt !== undefined) {
-          markSessionReplyRead(sessionId, completionInfo.completedAt);
         }
 
         await sendTtsResponseForSession({

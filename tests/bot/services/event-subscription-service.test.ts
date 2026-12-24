@@ -2937,6 +2937,10 @@ describe("bot/services/event-subscription-service", () => {
   describe("draft text before a question or permission prompt", () => {
     it.each(["draft", "edit"] as const)("does not retry a failed early file reply or upload its documents (%s)", async (mode) => {
       const { api, summaryAggregator } = await setupService(false, { responseStreamingMode: mode });
+      const { getSessionReplyReadState, setSessionReplyReadState } =
+        await import("../../../src/app/stores/settings-store.js");
+      const tracked = { subscriptions: [{ after: null }] };
+      await setSessionReplyReadState({ baselineAt: 1, sessions: { "session-1": tracked } });
       api.sendMessage.mockImplementation(async (_chat: number, text: string) => {
         if (text === "Report") throw new Error("connection reset");
         return { message_id: 101 };
@@ -2952,9 +2956,13 @@ describe("bot/services/event-subscription-service", () => {
       expect(api.sendMessage.mock.calls.filter((call) => call[1] === "Report")).toHaveLength(attempts);
       expect(mocked.readDocument).not.toHaveBeenCalled();
       expect(api.sendDocument).not.toHaveBeenCalled();
+      expect(getSessionReplyReadState()?.sessions["session-1"]).toEqual(tracked);
     });
     it.each(["draft", "edit"] as const)("delivers linked files before a prompt once, not again on completion (%s)", async (mode) => {
       const { api, summaryAggregator } = await setupService(false, { responseStreamingMode: mode });
+      const { getSessionReplyReadState, setSessionReplyReadState } =
+        await import("../../../src/app/stores/settings-store.js");
+      await setSessionReplyReadState({ baselineAt: 1, sessions: { "session-1": { subscriptions: [{ after: null }] } } });
       emitAssistantTextPart(summaryAggregator, "[Report](report.txt)");
       emitQuestionAsked(summaryAggregator, "q-documents");
       await vi.waitFor(() => {
@@ -2967,6 +2975,7 @@ describe("bot/services/event-subscription-service", () => {
       await vi.waitFor(() => expect(mocked.sendTtsResponseForSession).toHaveBeenCalledOnce());
       expect(api.sendDocument).toHaveBeenCalledTimes(1);
       expect(mocked.readDocument).toHaveBeenCalledWith("D:/repo", "report.txt", "unknown");
+      expect(getSessionReplyReadState()?.sessions["session-1"]).toEqual({ readAt: expect.any(Number) });
     });
 
     it("delivers a label-less file-only reply even without a streaming payload", async () => {

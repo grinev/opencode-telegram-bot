@@ -464,6 +464,10 @@ export class SummaryAggregator {
   // Coalescable tasks, last-wins: a held stream keeps one partial-text task per message
   // instead of one per delta.
   private deferredOutboundByKey = new Map<string, DeferredOutboundTask>();
+  private readonly heldReplyCompletions = new Map<string, number>();
+  private replayedAssistantReplyId: string | null = null;
+  private heldReplyCompletionCursor = 0;
+  private heldTurnBoundaryCursor = 0;
   private drainPromise: Promise<void> | null = null;
   private processedToolStates: Set<string> = new Set();
   private thinkingFiredForMessages: Set<string> = new Set();
@@ -649,6 +653,7 @@ export class SummaryAggregator {
   /** Forgets the running turn: after a gap in the event stream its end may have been missed. */
   forgetLiveTurn(): void {
     this.liveTurnStartedAt = null;
+    this.noteHeldTurnBoundary();
   }
 
   /** A mark to pass to `startMissedLiveTurn`, taken before the session status is read. */
@@ -665,7 +670,17 @@ export class SummaryAggregator {
       return;
     }
 
-    this.liveTurnStartedAt ??= Date.now();
+    this.startLiveTurn();
+  }
+
+  private startLiveTurn(): void {
+    if (this.liveTurnStartedAt !== null) return;
+    this.liveTurnStartedAt = Date.now();
+    this.noteHeldTurnBoundary();
+  }
+
+  private noteHeldTurnBoundary(): void {
+    if (this.outboundHeld) this.heldTurnBoundaryCursor = ++this.heldReplyCompletionCursor;
   }
 
   holdOutbound(): number {
@@ -676,6 +691,28 @@ export class SummaryAggregator {
 
   hasDeferredOutbound(): boolean {
     return this.deferredOutbound.length > 0;
+  }
+
+  getHeldReplyCompletionCursor(): number {
+    return this.heldReplyCompletionCursor;
+  }
+
+  completedHeldReplyAfter(messageId: string, cursor: number): boolean {
+    return (this.heldReplyCompletions.get(messageId) ?? 0) > Math.max(cursor, this.heldTurnBoundaryCursor);
+  }
+
+  hasHeldTurnBoundaryAfter(cursor: number): boolean {
+    return this.heldTurnBoundaryCursor > cursor;
+  }
+
+  markAssistantReplyReplayed(sessionId: string, messageId: string): void {
+    if (this.outboundHeld && this.currentSessionId === sessionId) {
+      this.replayedAssistantReplyId = messageId;
+    }
+  }
+
+  wasAssistantReplyReplayed(sessionId: string, messageId: string): boolean {
+    return this.currentSessionId === sessionId && this.replayedAssistantReplyId === messageId;
   }
 
   /**
@@ -719,6 +756,7 @@ export class SummaryAggregator {
 
   private markOutboundIdle(): void {
     this.outboundHeld = false;
+    this.heldReplyCompletions.clear();
     const waiters = this.outboundIdleWaiters;
     this.outboundIdleWaiters = [];
     for (const resolve of waiters) {
@@ -958,6 +996,8 @@ export class SummaryAggregator {
     this.thinkingFinishedForMessages.clear();
     this.deliveredExternalUserMessageIds.clear();
     this.discardedReplyTextIds.clear();
+    this.heldReplyCompletions.clear();
+    this.replayedAssistantReplyId = null;
     this.trackedSessionParents.clear();
     this.subagentStates.clear();
     this.subagentOrder = [];
@@ -2116,6 +2156,9 @@ export class SummaryAggregator {
             completedAt: time?.completed,
             ...(info.error ? { failed: true } : {}),
           };
+          if (this.outboundHeld && !completion.failed) {
+            this.heldReplyCompletions.set(messageID, ++this.heldReplyCompletionCursor);
+          }
           this.onReplyCompletedCallback?.(sessionId, messageID, finalText, completion);
           if (this.onCompleteCallback) {
             this.scheduleOutbound(
@@ -2982,7 +3025,7 @@ export class SummaryAggregator {
     }
 
     if (status?.type === "busy") {
-      this.liveTurnStartedAt ??= Date.now();
+      this.startLiveTurn();
       return;
     }
 

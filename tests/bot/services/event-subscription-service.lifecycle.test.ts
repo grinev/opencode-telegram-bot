@@ -884,6 +884,24 @@ describe("bot/services/event-subscription-service lifecycle", () => {
   });
 
   describe("Off reply lifecycle", () => {
+    it.each([true, false])("does not duplicate a held reply or suppress a different one (replayed=%s)", async (replayed) => {
+      const { api, summaryAggregator } = await setupService({ responseStreamingMode: "off", showAssistantRunFooter: false });
+      const { summaryAggregator: outbound } = activeContainer;
+      const hold = outbound.holdOutbound();
+      emitAssistantTextPart(summaryAggregator, "First reply");
+      emitAssistantCompleted(summaryAggregator);
+      if (replayed) {
+        outbound.markAssistantReplyReplayed("session-1", "message-1");
+      }
+
+      emitAssistantMessage(summaryAggregator, "message-2");
+      emitAssistantTextPart(summaryAggregator, "Next reply", "message-2");
+      emitAssistantCompleted(summaryAggregator, "message-2");
+      await outbound.drainOutbound(0, hold);
+
+      await vi.waitFor(() => expect(collectSentTexts(api)).toEqual(replayed ? ["Next reply"] : ["First reply", "Next reply"]));
+    });
+
     it("sends each completed reply before idle and does not publish a failed step", async () => {
       const { api, summaryAggregator } = await setupService({
         responseStreamingMode: "off",
@@ -1145,7 +1163,7 @@ describe("bot/services/event-subscription-service lifecycle", () => {
         });
         const { setCurrentProject, clearSession, setSessionReplyReadState, getSessionReplyReadState } =
           await import("../../../src/app/stores/settings-store.js");
-        await setSessionReplyReadState({ baselineAt: 1, sessions: {} });
+        await setSessionReplyReadState({ baselineAt: 1, sessions: { "session-1": { subscriptions: [{ after: null }] } } });
         mocked.getSession.mockResolvedValue({
           data: { id: "session-1", title: "Test session", directory: "D:/repo" },
         });
@@ -1177,10 +1195,11 @@ describe("bot/services/event-subscription-service lifecycle", () => {
           expect(api.sendMessage).toHaveBeenCalledOnce();
           acceptSend({ message_id: 100 });
           await vi.waitFor(() => {
-            expect(getSessionReplyReadState()?.sessions["session-1"]?.readAt).toBe(completedAt);
+            expect(getSessionReplyReadState()?.sessions["session-1"]).toEqual({ readAt: completedAt });
           });
         } else {
           await vi.waitFor(() => expect(api.sendMessage).toHaveBeenCalledOnce());
+          expect(getSessionReplyReadState()?.sessions["session-1"]).toEqual({ subscriptions: [{ after: null }] });
         }
         await settle();
 
@@ -1199,7 +1218,7 @@ describe("bot/services/event-subscription-service lifecycle", () => {
         });
         const { clearSession, setSessionReplyReadState, getSessionReplyReadState } =
           await import("../../../src/app/stores/settings-store.js");
-        await setSessionReplyReadState({ baselineAt: 1, sessions: {} });
+        await setSessionReplyReadState({ baselineAt: 1, sessions: { "session-1": { subscriptions: [{ after: null }] } } });
         mocked.getSession.mockResolvedValue({
           data: { id: "session-1", title: "Test session", directory: "D:/repo" },
         });
@@ -1230,7 +1249,7 @@ describe("bot/services/event-subscription-service lifecycle", () => {
 
         if (fullTextShown) {
           await vi.waitFor(() => {
-            expect(getSessionReplyReadState()?.sessions["session-1"]?.readAt).toBe(completedAt);
+            expect(getSessionReplyReadState()?.sessions["session-1"]).toEqual({ readAt: completedAt });
           });
         } else {
           await vi.waitFor(() => expect(api.sendMessage).toHaveBeenCalledTimes(2));
@@ -1239,6 +1258,7 @@ describe("bot/services/event-subscription-service lifecycle", () => {
         expect(api.sendMessage).toHaveBeenCalledTimes(fullTextShown ? 1 : 2);
         if (!fullTextShown) {
           expect(defined(api.sendMessage.mock.calls[1]?.[1])).toContain("[repo] Test session");
+          expect(getSessionReplyReadState()?.sessions["session-1"]).toEqual({ subscriptions: [{ after: null }] });
         }
       },
       30_000,

@@ -11,6 +11,7 @@ import { getStoredAgent, resolveProjectAgent } from "../../app/services/agent-se
 import { getStoredModel } from "../../app/services/model-selection-service.js";
 import { cancelInboxPrompt } from "../../app/services/prompt-inbox-service.js";
 import { getCurrentSession } from "../../app/services/session-service.js";
+import { TrackedDispatchWithdrawn } from "../../app/services/session-reply-read-service.js";
 import { getPromptQueueMode } from "../../app/stores/settings-store.js";
 import type { SessionInfo } from "../../app/types/session.js";
 import { config } from "../../config.js";
@@ -22,6 +23,7 @@ import { isOpencodeNotFoundError } from "../../utils/opencode-error.js";
 import {
   admitHandedOverPromptToInbox,
   prepareHandedOverPrompt,
+  sendTelegramPrompt,
   type ProcessPromptDeps,
 } from "./prompt.js";
 
@@ -305,7 +307,7 @@ async function sendHandedOverPrompt(
     }
 
     logger.info(`[PromptHandover] Sending handed-over prompt: session=${session.id}`);
-    const { error } = await opencodeClient.session.promptAsync(promptOptions);
+    const { error } = await sendTelegramPrompt(promptOptions, () => isLive(record));
     if (!error) {
       return true;
     }
@@ -318,6 +320,7 @@ async function sendHandedOverPrompt(
       promptHandover.withdraw(session.id, "session_not_found");
     }
   } catch (err) {
+    if (err instanceof TrackedDispatchWithdrawn) return false;
     logger.error(`[PromptHandover] Failed to send handed-over prompt: session=${session.id}`, err);
   }
 

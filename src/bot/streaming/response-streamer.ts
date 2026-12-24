@@ -18,7 +18,10 @@ export interface StreamingMessagePayload {
 }
 
 export interface StreamCompleteResult {
+  /** The streamer handled finalization, so the caller must not send a fallback. */
   streamed: boolean;
+  /** All final parts were accepted by Telegram. */
+  delivered: boolean;
   telegramMessageIds: number[];
 }
 
@@ -217,7 +220,11 @@ export class ResponseStreamer {
     payload?: StreamingMessagePayload,
     options?: ResponseStreamerCompleteOptions,
   ): Promise<StreamCompleteResult> {
-    const notStreamed: StreamCompleteResult = { streamed: false, telegramMessageIds: [] };
+    const notStreamed: StreamCompleteResult = {
+      streamed: false,
+      delivered: false,
+      telegramMessageIds: [],
+    };
 
     const state = this.states.get(buildStateKey(sessionId, messageId));
     if (!state) {
@@ -262,23 +269,25 @@ export class ResponseStreamer {
         if (this.completePart) {
           const ids: number[] = [];
           for (const [index, part] of finalPayload.parts.entries()) {
-            if (state.cancelled) return { streamed: true, telegramMessageIds: ids };
+            if (state.cancelled)
+              return { streamed: true, delivered: false, telegramMessageIds: ids };
             const sendOptions =
               index === 0 && options.notifyFirstCompletePart
                 ? enableNotificationForOptions(finalPayload.sendOptions)
                 : finalPayload.sendOptions;
             ids.push((await this.completePart(part, sendOptions, sessionId)).messageId);
           }
-          return { streamed: true, telegramMessageIds: ids };
+          return { streamed: true, delivered: ids.length > 0, telegramMessageIds: ids };
         }
+        const signatures = finalPayload.parts.map(getTelegramRenderedPartSignature);
         if (!state.cancelled) {
-          await this.syncMessages(
-            state,
-            finalPayload,
-            finalPayload.parts.map(getTelegramRenderedPartSignature),
-          );
+          await this.syncMessages(state, finalPayload, signatures);
         }
-        return { streamed: true, telegramMessageIds: [...state.telegramMessageIds] };
+        return {
+          streamed: true,
+          delivered: this.matchesDeliveredParts(state, signatures),
+          telegramMessageIds: [...state.telegramMessageIds],
+        };
       } finally {
         this.cancelState(state);
         this.states.delete(state.key);
@@ -290,6 +299,7 @@ export class ResponseStreamer {
       synced = await this.enqueueTask(state, () => this.flushState(state, "complete"));
     }
 
+    let delivered = false;
     if (synced && this.completePart && state.latestPayload) {
       try {
         // The message this persists is the end of the same answer, so it
@@ -303,6 +313,10 @@ export class ResponseStreamer {
           if (isEmptyPart(part)) {
             continue;
           }
+          if (state.cancelled) {
+            this.states.delete(state.key);
+            return { streamed: true, delivered: false, telegramMessageIds: realMessageIds };
+          }
           const completeOptions = notifyNextCompletePart
             ? enableNotificationForOptions(completionPayload.sendOptions)
             : completionPayload.sendOptions;
@@ -311,6 +325,7 @@ export class ResponseStreamer {
           realMessageIds.push(result.messageId);
         }
         state.telegramMessageIds = realMessageIds;
+        delivered = realMessageIds.length > 0;
       } catch (error) {
         logger.error(
           `[ResponseStreamer] Failed to persist draft message: session=${sessionId}, message=${messageId}`,
@@ -318,12 +333,20 @@ export class ResponseStreamer {
         );
         synced = false;
       }
+    } else if (synced && !this.completePart && state.latestPayload) {
+      const completionPayload = state.plainOnly
+        ? toPlainPayload(state.latestPayload)
+        : state.latestPayload;
+      delivered = this.matchesDeliveredParts(
+        state,
+        completionPayload.parts.map(getTelegramRenderedPartSignature),
+      );
     }
 
     const messageIds = [...state.telegramMessageIds];
     this.cancelState(state);
     this.states.delete(state.key);
-    return { streamed: synced, telegramMessageIds: messageIds };
+    return { streamed: synced, delivered, telegramMessageIds: messageIds };
   }
 
   /**
@@ -358,12 +381,14 @@ export class ResponseStreamer {
     await state.task.catch(() => false);
     if (state.isBroken) return false;
     const { parts } = state.plainOnly ? toPlainPayload(normalized) : normalized;
+    return this.matchesDeliveredParts(state, parts.map(getTelegramRenderedPartSignature));
+  }
+
+  private matchesDeliveredParts(state: StreamState, signatures: string[]): boolean {
     return (
-      parts.length > 0 &&
-      parts.length === state.lastSentSignatures.length &&
-      parts.every(
-        (part, index) => getTelegramRenderedPartSignature(part) === state.lastSentSignatures[index],
-      )
+      signatures.length > 0 &&
+      signatures.length === state.lastSentSignatures.length &&
+      signatures.every((signature, index) => signature === state.lastSentSignatures[index])
     );
   }
 

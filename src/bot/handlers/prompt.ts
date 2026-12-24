@@ -1,7 +1,7 @@
 import { Bot, Context } from "grammy";
 import type { FilePartInput, TextPartInput } from "@opencode-ai/sdk/v2";
 import type { Model } from "@opencode-ai/sdk/v2";
-import { opencodeClient, opencodeV2Client } from "../../opencode/client.js";
+import { opencodeClient, opencodeServerVersion, submitTrackedV2Prompt } from "../../opencode/client.js";
 import type { V2InboxDelivery } from "../../opencode/v2/client.js";
 import {
   clearSession,
@@ -9,6 +9,7 @@ import {
   setCurrentSession,
 } from "../../app/services/session-service.js";
 import { ingestSessionInfoForCache } from "../../app/services/session-cache-service.js";
+import { dispatchTrackedReply, TrackedDispatchWithdrawn } from "../../app/services/session-reply-read-service.js";
 import { getCurrentProject, getTtsMode } from "../../app/stores/settings-store.js";
 import { getStoredAgent, resolveProjectAgent } from "../../app/services/agent-selection-service.js";
 import { getStoredModel } from "../../app/services/model-selection-service.js";
@@ -333,7 +334,7 @@ export async function processUserPrompt(
     // The actual assistant result still arrives via the SSE event subscription.
     safeBackgroundTask({
       taskName: "session.promptAsync",
-      task: () => opencodeClient.session.promptAsync(promptOptions),
+      task: () => sendTelegramPrompt(promptOptions),
       onSuccess: ({ error }) => {
         if (error) {
           foregroundSessionState.markIdle(currentSession.id);
@@ -396,6 +397,21 @@ type PromptRequestOptions = {
   agent?: string;
   variant?: string;
 };
+
+export async function sendTelegramPrompt(promptOptions: PromptRequestOptions, isStillAllowed?: () => boolean) {
+  return dispatchTrackedReply(
+    { id: promptOptions.sessionID, directory: promptOptions.directory },
+    async (beforeDispatch) => {
+      if (opencodeServerVersion === "v2") {
+        return submitTrackedV2Prompt({ ...promptOptions, delivery: "queue" }, beforeDispatch);
+      }
+      const begin = await beforeDispatch();
+      if (isStillAllowed?.() === false) throw new TrackedDispatchWithdrawn();
+      begin?.();
+      return opencodeClient.session.promptAsync(promptOptions);
+    },
+  );
+}
 
 interface PreparedPromptRequest {
   promptOptions: PromptRequestOptions;
@@ -653,10 +669,10 @@ async function sendToSessionInbox(
   delivery: V2InboxDelivery,
   logContext: Record<string, string | number>,
 ): Promise<string | null> {
-  const { data, error } = await opencodeV2Client.session.promptAsync({
-    ...promptOptions,
-    delivery,
-  });
+  const { data, error } = await dispatchTrackedReply(
+    { id: promptOptions.sessionID, directory: promptOptions.directory },
+    (beforeDispatch) => submitTrackedV2Prompt({ ...promptOptions, delivery }, beforeDispatch),
+  );
   if (error || !data) {
     logger.error("[Bot] OpenCode refused the inbox prompt", logContext);
     logger.error("[Bot] Inbox prompt error details:", formatErrorDetails(error, 6000));

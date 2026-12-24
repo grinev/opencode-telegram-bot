@@ -175,7 +175,7 @@ describe("guided session goal", () => {
       agent: "build",
       model: { providerID: "other-provider", modelID: "other-model" },
       variant: "default",
-    });
+    }, true);
   });
 
   it("rechecks the session after resolving the project agent asynchronously", async () => {
@@ -226,7 +226,7 @@ describe("guided session goal", () => {
       agent: "build",
       model: { providerID: "selected", modelID: "chosen" },
       variant: "high",
-    });
+    }, true);
     expect(api.sendMessage).toHaveBeenLastCalledWith(
       1,
       expect.stringContaining("Fix all tests"),
@@ -338,7 +338,7 @@ describe("guided session goal", () => {
       agent: "build",
       model: { providerID: "selected", modelID: "chosen" },
       variant: "high",
-    });
+    }, true);
     await handleGoalButton(context(old), deps);
     expect(command).toHaveBeenCalledTimes(1);
     expect(api.sendMessage).toHaveBeenLastCalledWith(

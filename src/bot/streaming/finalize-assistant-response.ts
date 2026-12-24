@@ -28,6 +28,7 @@ interface FinalizeAssistantResponseOptions {
   ) => Promise<void>;
 }
 
+/** Whether all final text parts were written, in-place or with a fallback. */
 export async function finalizeAssistantResponse({
   sessionId,
   messageId,
@@ -87,7 +88,7 @@ export async function finalizeAssistantResponse({
       logger.debug(
         `[FinalizeResponse] Finalized streamed assistant message in place: session=${sessionId}, message=${messageId}, telegramMessages=${result.telegramMessageIds.length}`,
       );
-      return true;
+      return result.delivered && Boolean(finalParts?.length || preparedStreamPayload);
     }
   }
 
@@ -104,5 +105,5 @@ export async function finalizeAssistantResponse({
   await afterTextAccepted?.();
   if (strictFinalPayload) await flushPendingServiceMessages();
 
-  return false;
+  return parts.length > 0;
 }

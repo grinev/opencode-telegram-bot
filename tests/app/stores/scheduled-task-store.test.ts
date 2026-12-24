@@ -8,6 +8,7 @@ import {
   flushSettings,
   loadSettings,
   setCurrentProject,
+  setScheduledTaskSessionIgnores,
 } from "../../../src/app/stores/settings-store.js";
 import {
   addScheduledTask,
@@ -17,7 +18,9 @@ import {
 } from "../../../src/app/stores/scheduled-task-store.js";
 import {
   cleanupScheduledTaskSessionIgnores,
+  isScheduledTaskSessionExcludedFromReplyBell,
   isScheduledTaskSessionIgnored,
+  markScheduledTaskSessionDeleted,
   registerScheduledTaskSessionIgnore,
   removeScheduledTaskSessionIgnore,
 } from "../../../src/app/services/scheduled-task-session-ignore-service.js";
@@ -161,33 +164,39 @@ describe("app/stores/scheduled-task-store", () => {
     expect(listScheduledTasks()).toEqual([secondTask]);
   });
 
-  it("persists scheduled task session ignores and prunes stale entries", async () => {
-    await registerScheduledTaskSessionIgnore("fresh-session", new Date("2026-03-16T10:00:00.000Z"));
-    await registerScheduledTaskSessionIgnore("stale-session", new Date("2026-03-15T09:59:59.000Z"));
-
-    expect(
-      isScheduledTaskSessionIgnored("fresh-session", new Date("2026-03-16T12:00:00.000Z")),
-    ).toBe(true);
-    expect(
-      isScheduledTaskSessionIgnored("stale-session", new Date("2026-03-16T12:00:00.000Z")),
-    ).toBe(false);
-
-    const removed = await cleanupScheduledTaskSessionIgnores(new Date("2026-03-16T12:00:00.000Z"));
-
-    expect(removed).toBe(1);
-
+  it("keeps scheduled bell exclusions across restarts and notice expiry until confirmed deletion", async () => {
+    const now = new Date();
+    const stale = new Date(now.getTime() - 25 * 60 * 60 * 1000);
+    await registerScheduledTaskSessionIgnore("stale-session", stale);
+    await registerScheduledTaskSessionIgnore("fresh-session", now);
+    expect(await cleanupScheduledTaskSessionIgnores(now)).toBe(0);
+    await loadSettings();
+    expect(isScheduledTaskSessionIgnored("stale-session", now)).toBe(false);
+    expect(isScheduledTaskSessionExcludedFromReplyBell("stale-session")).toBe(true);
+    await markScheduledTaskSessionDeleted("stale-session");
+    await markScheduledTaskSessionDeleted("fresh-session");
+    expect(isScheduledTaskSessionIgnored("fresh-session", now)).toBe(true);
+    expect(isScheduledTaskSessionExcludedFromReplyBell("fresh-session")).toBe(false);
     const settingsPath = path.join(tempHome, "settings.json");
     const settingsFile = JSON.parse(await readFile(settingsPath, "utf-8")) as {
-      scheduledTaskSessionIgnores?: Array<{ sessionId: string; createdAt: string }>;
+      scheduledTaskSessionIgnores?: unknown;
     };
     expect(settingsFile.scheduledTaskSessionIgnores).toEqual([
-      { sessionId: "fresh-session", createdAt: "2026-03-16T10:00:00.000Z" },
+      { sessionId: "fresh-session", createdAt: now.toISOString(), retainedForReplyBell: false },
     ]);
 
     await removeScheduledTaskSessionIgnore("fresh-session");
+    expect(isScheduledTaskSessionIgnored("fresh-session", now)).toBe(false);
+  });
 
-    expect(
-      isScheduledTaskSessionIgnored("fresh-session", new Date("2026-03-16T12:00:00.000Z")),
-    ).toBe(false);
+  it("does not require a successful maintenance write before startup, but registration does", async () => {
+    await setScheduledTaskSessionIgnores([
+      { sessionId: "deleted", createdAt: "2020-01-01", retainedForReplyBell: false },
+    ]);
+    await mkdir(path.join(tempHome, "settings.json.tmp"));
+
+    await expect(cleanupScheduledTaskSessionIgnores()).resolves.toBe(1);
+    await expect(cleanupScheduledTaskSessionIgnores()).resolves.toBe(0);
+    await expect(registerScheduledTaskSessionIgnore("new")).rejects.toThrow();
   });
 });

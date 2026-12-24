@@ -2,6 +2,7 @@ import { opencodeClient } from "../../opencode/client.js";
 import { logger } from "../../utils/logger.js";
 import {
   cleanupScheduledTaskSessionIgnores,
+  markScheduledTaskSessionDeleted,
   registerScheduledTaskSessionIgnore,
 } from "./scheduled-task-session-ignore-service.js";
 import type { ParsedTaskSchedule, ScheduledTaskModel } from "../types/scheduled-task.js";
@@ -237,7 +238,9 @@ export async function parseTaskSchedule(
   } finally {
     if (sessionId) {
       try {
-        await opencodeClient.session.delete({ sessionID: sessionId });
+        const { data, error } = await opencodeClient.session.delete({ sessionID: sessionId });
+        if (error || data !== true) throw error || new Error("Session deletion was not confirmed");
+        await markScheduledTaskSessionDeleted(sessionId);
       } catch (error) {
         logger.warn(
           `[ScheduledTaskScheduleParser] Failed to delete temporary session: sessionId=${sessionId}`,

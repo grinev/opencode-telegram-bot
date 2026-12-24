@@ -1,11 +1,16 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Context } from "grammy";
 import { createIncomingPrompt } from "../../../src/app/types/prompt.js";
+import type { SessionReplyReadState } from "../../../src/app/types/settings.js";
+import { deferred } from "../../helpers/deferred.js";
 
 const mocked = vi.hoisted(() => ({
   version: "v1" as "v1" | "v2",
   status: "busy" as "busy" | "idle",
   statusMock: vi.fn(),
+  messagesMock: vi.fn(),
+  readState: undefined as SessionReplyReadState | undefined,
+  setReadState: vi.fn(),
   promptAsyncMock: vi.fn(),
   resolveProjectAgentMock: vi.fn(),
   getStoredModelMock: vi.fn(),
@@ -17,7 +22,7 @@ const mocked = vi.hoisted(() => ({
 
 vi.mock("../../../src/opencode/client.js", () => ({
   opencodeClient: {
-    session: { status: mocked.statusMock, promptAsync: mocked.promptAsyncMock },
+    session: { status: mocked.statusMock, promptAsync: mocked.promptAsyncMock, messages: mocked.messagesMock },
   },
   opencodeV2Client: {},
   get opencodeServerVersion() {
@@ -44,6 +49,9 @@ vi.mock("../../../src/app/services/session-service.js", () => ({
 
 vi.mock("../../../src/app/stores/settings-store.js", () => ({
   getPromptQueueMode: mocked.getPromptQueueModeMock,
+  getSessionReplyReadState: () => mocked.readState && structuredClone(mocked.readState),
+  getScheduledTaskSessionIgnores: () => [],
+  setSessionReplyReadState: mocked.setReadState,
 }));
 
 vi.mock("../../../src/bot/handlers/prompt.js", async (importOriginal) => ({
@@ -98,6 +106,11 @@ describe("bot/handlers/prompt-handover", () => {
     __resetPromptHandoverForTests();
     mocked.version = "v1";
     mocked.status = "busy";
+    mocked.readState = undefined;
+    mocked.messagesMock.mockReset();
+    mocked.setReadState.mockReset().mockImplementation(async (state: SessionReplyReadState) => {
+      mocked.readState = structuredClone(state);
+    });
     mocked.statusMock.mockReset().mockImplementation(async () => ({
       data: { [SESSION.id]: { type: mocked.status } },
     }));
@@ -123,6 +136,31 @@ describe("bot/handlers/prompt-handover", () => {
   });
 
   describe("on OpenCode V1", () => {
+    it("does not send a handed-over prompt withdrawn while reserving its reply tracking", async () => {
+      const written = deferred<void>();
+      mocked.readState = { baselineAt: 1, sessions: {} };
+      mocked.messagesMock.mockResolvedValue({
+        data: [{ info: { role: "assistant", time: { created: 1, completed: 2 } }, parts: [{ type: "text", text: "earlier" }] }],
+      });
+      mocked.setReadState.mockImplementationOnce((state: SessionReplyReadState) => {
+        mocked.readState = structuredClone(state);
+        return written.promise;
+      });
+      mocked.status = "idle";
+      promptQueue.add(createIncomingPrompt("withdraw me"));
+      await handOverPromptQueue(SESSION);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(mocked.setReadState).toHaveBeenCalledOnce();
+
+      await withdrawHandedOverPrompts(SESSION.id, "abort_command");
+      written.resolve();
+      await vi.advanceTimersByTimeAsync(0);
+
+      expect(mocked.promptAsyncMock).not.toHaveBeenCalled();
+      expect(sendMessageMock).not.toHaveBeenCalled();
+      expect(mocked.readState.sessions).toEqual({});
+    });
+
     it("sends the held prompts after the running turn, one per turn, with the selection at /detach", async () => {
       promptQueue.add(createIncomingPrompt("first"));
       promptQueue.add(createIncomingPrompt("second"));

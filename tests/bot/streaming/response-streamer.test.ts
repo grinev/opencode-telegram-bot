@@ -3,6 +3,7 @@ import { ResponseStreamer } from "../../../src/bot/streaming/response-streamer.j
 import { getTelegramRenderedPartSignature } from "../../../src/bot/render/part-signature.js";
 import type { TelegramRenderedPart } from "../../../src/bot/render/types.js";
 import { defined } from "../../helpers/defined.js";
+import { deferred } from "../../helpers/deferred.js";
 
 function plainPart(text: string): TelegramRenderedPart {
   return {
@@ -50,8 +51,32 @@ describe("bot/streaming/response-streamer", () => {
     );
     expect(editPart).not.toHaveBeenCalled();
     expect(completePart).toHaveBeenCalledTimes(2);
-    expect(await streamer.complete("s", "m")).toEqual({ streamed: false, telegramMessageIds: [] });
+    expect(await streamer.complete("s", "m")).toEqual({ streamed: false, delivered: false, telegramMessageIds: [] });
     expect(completePart).toHaveBeenCalledTimes(2);
+  });
+
+  it("does not treat a draft interrupted between strict final parts as delivered", async () => {
+    const accepted = deferred<{ messageId: number; deliveredSignature: string }>();
+    const completePart = vi.fn(() => accepted.promise);
+    const streamer = new ResponseStreamer({
+      throttleMs: 0,
+      sendPart: async (part) => ({ messageId: 1, deliveredSignature: signature(part) }),
+      editPart: vi.fn(),
+      deleteText: vi.fn(),
+      completePart,
+    });
+    streamer.enqueue("s", "m", { parts: [plainPart("draft")] });
+    await streamer.flushPending("s", "m");
+    const completion = streamer.complete("s", "m", undefined, {
+      finalPayload: { parts: [richPart("first"), richPart("last")] },
+    });
+    await vi.waitFor(() => expect(completePart).toHaveBeenCalledOnce());
+
+    streamer.clearSession("s", "detach");
+    accepted.resolve({ messageId: 2, deliveredSignature: "first" });
+
+    expect(await completion).toEqual({ streamed: true, delivered: false, telegramMessageIds: [2] });
+    expect(completePart).toHaveBeenCalledOnce();
   });
 
   it("applies final edit photos once without streaming plain fallback on ambiguous failure", async () => {

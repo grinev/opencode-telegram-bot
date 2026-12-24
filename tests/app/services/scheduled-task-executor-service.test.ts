@@ -15,6 +15,7 @@ const mocked = vi.hoisted(() => ({
   permissionReplyMock: vi.fn(),
   cleanupIgnoresMock: vi.fn(),
   registerIgnoreMock: vi.fn(),
+  markDeletedMock: vi.fn(),
   loggerWarnMock: vi.fn(),
   checkFolderPresenceMock: vi.fn(),
 }));
@@ -64,6 +65,7 @@ vi.mock("../../../src/utils/logger.js", () => ({
 vi.mock("../../../src/app/services/scheduled-task-session-ignore-service.js", () => ({
   cleanupScheduledTaskSessionIgnores: mocked.cleanupIgnoresMock,
   registerScheduledTaskSessionIgnore: mocked.registerIgnoreMock,
+  markScheduledTaskSessionDeleted: mocked.markDeletedMock,
 }));
 
 function createTask(partial: Partial<ScheduledOnceTask> = {}): ScheduledOnceTask {
@@ -174,13 +176,14 @@ describe("app/services/scheduled-task-executor-service", () => {
     mocked.permissionReplyMock.mockReset();
     mocked.cleanupIgnoresMock.mockReset();
     mocked.registerIgnoreMock.mockReset();
+    mocked.markDeletedMock.mockReset();
     mocked.loggerWarnMock.mockReset();
     mocked.questionListMock.mockResolvedValue({ data: [], error: null });
     mocked.questionRejectMock.mockResolvedValue({ data: true, error: null });
     mocked.permissionListMock.mockResolvedValue({ data: [], error: null });
     mocked.permissionReplyMock.mockResolvedValue({ data: true, error: null });
     mocked.abortMock.mockResolvedValue({ data: true, error: null });
-    mocked.deleteMock.mockResolvedValue(undefined);
+    mocked.deleteMock.mockResolvedValue({ data: true, error: null });
     mocked.cleanupIgnoresMock.mockResolvedValue(0);
     mocked.registerIgnoreMock.mockResolvedValue(undefined);
     mocked.checkFolderPresenceMock.mockReset().mockResolvedValue("present");
@@ -232,6 +235,7 @@ describe("app/services/scheduled-task-executor-service", () => {
     expect(mocked.cleanupIgnoresMock).toHaveBeenCalledTimes(1);
     expect(mocked.registerIgnoreMock).toHaveBeenCalledWith("session-1");
     expect(mocked.deleteMock).toHaveBeenCalledWith({ sessionID: "session-1" });
+    expect(mocked.markDeletedMock).toHaveBeenCalledWith("session-1");
   });
 
   it("fails the run with the folder-gone reason and creates no session when the folder is gone", async () => {
@@ -745,5 +749,6 @@ describe("app/services/scheduled-task-executor-service", () => {
       expect.stringContaining("Failed to delete temporary session"),
       expect.any(Error),
     );
+    expect(mocked.markDeletedMock).not.toHaveBeenCalled();
   });
 });

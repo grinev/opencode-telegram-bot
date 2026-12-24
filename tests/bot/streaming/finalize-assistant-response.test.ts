@@ -45,7 +45,7 @@ describe("bot/streaming/finalize-assistant-response", () => {
         responseStreamer: {
           complete: vi.fn(async () => {
             order.push("complete");
-            return { streamed, telegramMessageIds: [] };
+            return { streamed, delivered: streamed, telegramMessageIds: [] };
           }),
         },
         prepareStreamingPayload: () => ({ parts: [part("a"), part("b")] }),
@@ -85,7 +85,7 @@ describe("bot/streaming/finalize-assistant-response", () => {
         messageId: "m",
         messageText: "reply",
         responseStreamer: {
-          complete: vi.fn().mockResolvedValue({ streamed: false, telegramMessageIds: [] }),
+          complete: vi.fn().mockResolvedValue({ streamed: false, delivered: false, telegramMessageIds: [] }),
         },
         prepareStreamingPayload: () => ({ parts: [part] }),
         renderFinalParts: () => [part, part],
@@ -124,7 +124,7 @@ describe("bot/streaming/finalize-assistant-response", () => {
   });
   it("completes the response stream and sends final text when streamer reports not streamed", async () => {
     const responseStreamer = {
-      complete: vi.fn().mockResolvedValue({ streamed: false, telegramMessageIds: [] }),
+      complete: vi.fn().mockResolvedValue({ streamed: false, delivered: false, telegramMessageIds: [] }),
     };
     const flushPendingServiceMessages = vi.fn().mockResolvedValue(undefined);
     const sendRenderedPart = vi.fn().mockResolvedValue(undefined);
@@ -194,9 +194,9 @@ describe("bot/streaming/finalize-assistant-response", () => {
     );
   });
 
-  it("finalizes streamed messages in place without re-sending", async () => {
+  it.each([true, false])("does not resend a handled stream and reports whether it was delivered (%s)", async (delivered) => {
     const responseStreamer = {
-      complete: vi.fn().mockResolvedValue({ streamed: true, telegramMessageIds: [101] }),
+      complete: vi.fn().mockResolvedValue({ streamed: true, delivered, telegramMessageIds: [101] }),
     };
     const flushPendingServiceMessages = vi.fn().mockResolvedValue(undefined);
     const sendRenderedPart = vi.fn().mockResolvedValue(undefined);
@@ -211,7 +211,7 @@ describe("bot/streaming/finalize-assistant-response", () => {
     }));
     const keyboard = { keyboard: [[{ text: "ctx" }]] };
 
-    await finalizeAssistantResponse({
+    const fullyDelivered = await finalizeAssistantResponse({
       sessionId: "s1",
       messageId: "m1",
       messageText: "reply",
@@ -242,11 +242,12 @@ describe("bot/streaming/finalize-assistant-response", () => {
     });
     expect(flushPendingServiceMessages).toHaveBeenCalledTimes(1);
     expect(sendRenderedPart).not.toHaveBeenCalled();
+    expect(fullyDelivered).toBe(delivered);
   });
 
   it("still sends rendered parts with keyboard when streamer reports not streamed", async () => {
     const responseStreamer = {
-      complete: vi.fn().mockResolvedValue({ streamed: false, telegramMessageIds: [] }),
+      complete: vi.fn().mockResolvedValue({ streamed: false, delivered: false, telegramMessageIds: [] }),
     };
     const flushPendingServiceMessages = vi.fn().mockResolvedValue(undefined);
     const sendRenderedPart = vi.fn().mockResolvedValue(undefined);

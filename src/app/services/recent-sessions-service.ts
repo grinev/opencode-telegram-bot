@@ -5,6 +5,7 @@ import { logger } from "../../utils/logger.js";
 import { checkFolderPresence, collectFromPresentFolders } from "./folder-presence-service.js";
 import { getLegacyProjectFolderExclusion, isProjectFolderAllowed } from "./project-folder-filter.js";
 import { loadUnreadReplySessionIds } from "./session-reply-read-service.js";
+import { reconcileReplyInbox } from "./prompt-inbox-service.js";
 
 export type RecentStatus = "question" | "permission" | "running" | "unread" | "idle";
 type RecentSessionInfo = Pick<GlobalSession, "id" | "directory" | "title" | "time">;
@@ -80,8 +81,8 @@ export async function loadRecentSessions(limit: number): Promise<RecentSession[]
 
   const statuses = new Map<string, RecentStatus>();
   // Reply checks run alongside the per-folder lookups: one round trip either way.
-  const unreadPass = loadUnreadReplySessionIds(
-    sessions.map((session) => ({ id: session.id, directory: session.directory })),
+  const unreadPass = Promise.all(sessions.map(({ id }) => reconcileReplyInbox(id))).then(() =>
+    loadUnreadReplySessionIds(sessions.map(({ id, directory }) => ({ id, directory }))),
   );
   await Promise.all([...byDirectory].map(async ([directory, group]) => {
     const [statusResult, questionResult, permissionResult] = await Promise.all([
@@ -121,7 +122,7 @@ export async function loadRecentSessions(limit: number): Promise<RecentSession[]
   // mark only takes the place of ordinary idle.
   const unread = await unreadPass;
   for (const sessionId of unread) {
-    if (statuses.get(sessionId) === "idle") {
+    if (sessionId !== getCurrentSession()?.id && statuses.get(sessionId) === "idle") {
       statuses.set(sessionId, "unread");
     }
   }
