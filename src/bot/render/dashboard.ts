@@ -4,6 +4,7 @@ import {
   countTodos,
   formatTodoCounts,
   formatTodoItemLine,
+  isOpenTodo,
   type TodoItem,
 } from "../../app/formatters/todo-progress-formatter.js";
 import type { SessionMetrics } from "../../app/managers/session-metrics-manager.js";
@@ -167,7 +168,7 @@ export function renderDashboard({
     }
 
     if (getInsertedSectionLength(allTodoLines) > availableSpace) {
-      const openTodos = todos.filter((todo) => todo.status !== "completed");
+      const openTodos = todos.filter(isOpenTodo);
       const openTodoLines = openTodos.map(formatTodoItemLine);
       let fittedTodoLines: string[] | null = null;
 

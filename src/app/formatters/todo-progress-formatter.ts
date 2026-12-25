@@ -3,7 +3,7 @@ export interface TodoItem {
   status: string;
 }
 
-export interface TodoCounts {
+interface TodoCounts {
   completed: number;
   inProgress: number;
   pending: number;
@@ -13,30 +13,35 @@ const TODO_MARKERS = {
   completed: "✅",
   inProgress: "🔄",
   pending: "🔲",
+  cancelled: "❌",
 } as const;
+
+function todoStatus(todo: TodoItem): keyof typeof TODO_MARKERS {
+  switch (todo.status) {
+    case "completed":
+    case "cancelled":
+      return todo.status;
+    case "in_progress":
+      return "inProgress";
+    default:
+      return "pending";
+  }
+}
 
 export function countTodos(todos: readonly TodoItem[]): TodoCounts {
   const counts: TodoCounts = { completed: 0, inProgress: 0, pending: 0 };
 
   for (const todo of todos) {
-    switch (todo.status) {
-      case "completed":
-        counts.completed += 1;
-        break;
-      case "in_progress":
-        counts.inProgress += 1;
-        break;
-      default:
-        counts.pending += 1;
-        break;
-    }
+    const status = todoStatus(todo);
+    if (status !== "cancelled") counts[status] += 1;
   }
 
   return counts;
 }
 
-export function hasOpenTodos(counts: TodoCounts): boolean {
-  return counts.inProgress + counts.pending > 0;
+export function isOpenTodo(todo: TodoItem): boolean {
+  const status = todoStatus(todo);
+  return status === "inProgress" || status === "pending";
 }
 
 export function formatTodoCounts(counts: TodoCounts): string {
@@ -44,12 +49,5 @@ export function formatTodoCounts(counts: TodoCounts): string {
 }
 
 export function formatTodoItemLine(todo: TodoItem): string {
-  const marker =
-    todo.status === "completed"
-      ? TODO_MARKERS.completed
-      : todo.status === "in_progress"
-        ? TODO_MARKERS.inProgress
-        : TODO_MARKERS.pending;
-
-  return `${marker} ${todo.content}`;
+  return `${TODO_MARKERS[todoStatus(todo)]} ${todo.content}`;
 }

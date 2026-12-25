@@ -3,17 +3,18 @@ import {
   countTodos,
   formatTodoCounts,
   formatTodoItemLine,
-  hasOpenTodos,
+  isOpenTodo,
 } from "../../../src/app/formatters/todo-progress-formatter.js";
 
 describe("app/formatters/todo-progress-formatter", () => {
-  it("counts unknown statuses as pending", () => {
+  it("excludes cancelled todos from the counts and counts unknown statuses as pending", () => {
     expect(
       countTodos([
         { content: "Completed", status: "completed" },
         { content: "In progress", status: "in_progress" },
         { content: "Pending", status: "pending" },
         { content: "Cancelled", status: "cancelled" },
+        { content: "Unknown", status: "unknown" },
       ]),
     ).toEqual({ completed: 1, inProgress: 1, pending: 2 });
   });
@@ -27,10 +28,11 @@ describe("app/formatters/todo-progress-formatter", () => {
     );
   });
 
-  it("considers in-progress and pending todos open", () => {
-    expect(hasOpenTodos({ completed: 3, inProgress: 0, pending: 0 })).toBe(false);
-    expect(hasOpenTodos({ completed: 3, inProgress: 0, pending: 1 })).toBe(true);
-    expect(hasOpenTodos({ completed: 3, inProgress: 1, pending: 0 })).toBe(true);
+  it("considers completed and cancelled todos closed", () => {
+    expect(isOpenTodo({ content: "First", status: "completed" })).toBe(false);
+    expect(isOpenTodo({ content: "Second", status: "cancelled" })).toBe(false);
+    expect(isOpenTodo({ content: "Third", status: "pending" })).toBe(true);
+    expect(isOpenTodo({ content: "Fourth", status: "in_progress" })).toBe(true);
   });
 
   it("formats todo content with the status marker", () => {
@@ -39,9 +41,9 @@ describe("app/formatters/todo-progress-formatter", () => {
     );
   });
 
-  it("uses pending marker for statuses other than completed or in progress", () => {
+  it("uses a separate marker for cancelled todos", () => {
     expect(formatTodoItemLine({ content: "Review output", status: "cancelled" })).toBe(
-      "🔲 Review output",
+      "❌ Review output",
     );
   });
 });

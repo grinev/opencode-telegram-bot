@@ -1101,41 +1101,62 @@ describe("opencode/v2/client", () => {
     expect(result.data).toEqual(newestTodos);
   });
 
-  it("returns an empty list after scanning at most four assistant message pages", async () => {
-    fake.client.message.list
-      .mockResolvedValueOnce({
-        data: [assistantMessage("msg-1", [])],
-        cursor: { next: "cursor-1" },
-      })
-      .mockResolvedValueOnce({
-        data: [assistantMessage("msg-2", [])],
-        cursor: { next: "cursor-2" },
-      })
-      .mockResolvedValueOnce({
-        data: [assistantMessage("msg-3", [])],
-        cursor: { next: "cursor-3" },
-      })
-      .mockResolvedValueOnce({
-        data: [assistantMessage("msg-4", [])],
-        cursor: { next: "cursor-4" },
+  it("finds the latest todo list behind 200 newer assistant messages", async () => {
+    const todos = [todoItem("old", "Still open")];
+    for (let page = 1; page <= 4; page++) {
+      fake.client.message.list.mockResolvedValueOnce({
+        data: Array.from({ length: 50 }, (_, index) => assistantMessage(`msg-${page}-${index}`, [])),
+        cursor: { next: `cursor-${page}` },
       });
+    }
+    fake.client.message.list.mockResolvedValueOnce({
+      data: [assistantMessage("msg-old", [todoToolPart("call-old", "completed", [], todos)])],
+      cursor: { next: "cursor-5" },
+    });
 
     const result = await createClient().session.todo({ sessionID: "ses-1" });
 
-    expect(result.data).toEqual([]);
-    expect(fake.client.message.list).toHaveBeenCalledTimes(4);
+    expect(result.data).toEqual(todos);
+    expect(fake.client.message.list).toHaveBeenCalledTimes(5);
     expect(fake.client.message.list).toHaveBeenNthCalledWith(1, {
       sessionID: "ses-1",
       type: "assistant",
       order: "desc",
       limit: 50,
     });
-    expect(fake.client.message.list).toHaveBeenNthCalledWith(2, {
+    expect(fake.client.message.list).toHaveBeenNthCalledWith(5, {
       sessionID: "ses-1",
       type: "assistant",
-      cursor: "cursor-1",
+      cursor: "cursor-4",
       limit: 50,
     });
+  });
+
+  it("stops looking for todos when the signal is aborted between pages", async () => {
+    const controller = new AbortController();
+    fake.client.message.list.mockImplementationOnce(async () => {
+      controller.abort();
+      return { data: [], cursor: { next: "cursor-1" } };
+    });
+
+    const result = await createClient().session.todo(
+      { sessionID: "ses-1" },
+      { signal: controller.signal },
+    );
+
+    expect(result.data).toBeUndefined();
+    expect(result.error).toMatchObject({ name: "AbortError" });
+    expect(fake.client.message.list).toHaveBeenCalledTimes(1);
+  });
+
+  it("reports an incomplete read when OpenCode repeats a todo history cursor", async () => {
+    fake.client.message.list.mockResolvedValue({ data: [], cursor: { next: "cursor-1" } });
+
+    const result = await createClient().session.todo({ sessionID: "ses-1" });
+
+    expect(result.data).toBeUndefined();
+    expect(result.error).toMatchObject({ message: expect.stringContaining("repeated cursor") });
+    expect(fake.client.message.list).toHaveBeenCalledTimes(2);
   });
 
   it("runs a skill through a prompt and other commands through the command endpoint", async () => {

@@ -195,12 +195,14 @@ describe("on-demand dashboard", () => {
       todos: [
         { content: "Read *the* config [literally]", status: "completed" },
         { content: "Fix _the_ parser", status: "in_progress" },
+        { content: "Discard this step", status: "cancelled" },
       ],
     });
     const block = [
       "📝 TODO: ✅ 1 · 🔄 1 · 🔲 0",
       "✅ Read *the* config [literally]",
       "🔄 Fix _the_ parser",
+      "❌ Discard this step",
     ].join("\n");
 
     expect(result.text).toContain(`Cost: $0.42 spent\n\n${block}\n\n📄 Files: 1 (+2 -1)`);
@@ -284,13 +286,13 @@ describe("on-demand dashboard", () => {
     expect(blockLines.at(-1)).toBe(t("pinned.files.more", { count: hiddenCount }));
   });
 
-  it("hides completed items before cutting open items when the open list fits", () => {
-    const completed = Array.from({ length: 60 }, (_, index) => ({
-      content: `Finished ${index} ${"x".repeat(100)}`,
-      status: "completed",
+  it("hides completed and cancelled items before cutting open items when the open list fits", () => {
+    const closed = Array.from({ length: 60 }, (_, index) => ({
+      content: `Closed ${index} ${"x".repeat(100)}`,
+      status: index % 2 === 0 ? "completed" : "cancelled",
     }));
     const todos = [
-      ...completed,
+      ...closed,
       { content: "Open 1", status: "in_progress" },
       { content: "Open 2", status: "pending" },
     ];
@@ -306,7 +308,7 @@ describe("on-demand dashboard", () => {
     const blockLines = result.text.slice(entity.offset, entity.offset + entity.length).split("\n");
 
     expect(blockLines).toEqual([
-      "📝 TODO: ✅ 60 · 🔄 1 · 🔲 1",
+      "📝 TODO: ✅ 30 · 🔄 1 · 🔲 1",
       "🔄 Open 1",
       "🔲 Open 2",
       t("pinned.files.more", { count: 60 }),
