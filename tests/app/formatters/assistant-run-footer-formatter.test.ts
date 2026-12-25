@@ -133,6 +133,52 @@ describe("app/formatters/assistant-run-footer-formatter", () => {
     ).toBe("🛠️ Build · 🧠 openai/gpt-5 · 🕒 1s · ⚡ 42.0 tok/s · ⏹ прерван");
   });
 
+  it("appends open todo counts to the footer", () => {
+    setRuntimeLocale("en");
+
+    expect(
+      formatAssistantRunFooter({
+        agent: "build",
+        providerID: "openai",
+        modelID: "gpt-5",
+        elapsedMs: 1_000,
+        todos: { completed: 2, inProgress: 3, pending: 2 },
+      }),
+    ).toBe("🛠️ Build · 🧠 openai/gpt-5 · 🕒 1s · ✅ 2 · 🔄 3 · 🔲 2");
+  });
+
+  it("puts open todo counts after the speed and before the interruption marker", () => {
+    setRuntimeLocale("en");
+
+    expect(
+      formatAssistantRunFooter({
+        agent: "build",
+        providerID: "openai",
+        modelID: "gpt-5",
+        elapsedMs: 1_000,
+        interrupted: true,
+        steps: [{ messageID: "a", created: 0, streamed: 1_000, output: 42, reasoning: 0 }],
+        todos: { completed: 2, inProgress: 3, pending: 2 },
+      }),
+    ).toBe(
+      "🛠️ Build · 🧠 openai/gpt-5 · 🕒 1s · ⚡ 42.0 tok/s · ✅ 2 · 🔄 3 · 🔲 2 · ⏹ interrupted",
+    );
+  });
+
+  it("omits todo counts when every todo is completed", () => {
+    setRuntimeLocale("en");
+
+    expect(
+      formatAssistantRunFooter({
+        agent: "build",
+        providerID: "openai",
+        modelID: "gpt-5",
+        elapsedMs: 1_000,
+        todos: { completed: 3, inProgress: 0, pending: 0 },
+      }),
+    ).toBe("🛠️ Build · 🧠 openai/gpt-5 · 🕒 1s");
+  });
+
   it("hides a zero or unmeasurable speed", () => {
     expect(
       assistantRunTokensPerSecond([

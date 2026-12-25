@@ -13,6 +13,7 @@ const selected = vi.hoisted(() => ({
   session: { id: "session", title: "Full session title", directory: "/repo" },
   getCurrentProject: vi.fn(),
   getCurrentSession: vi.fn(),
+  readTodos: vi.fn(),
   git: vi.fn(),
 }));
 
@@ -22,6 +23,9 @@ vi.mock("../../../src/app/stores/settings-store.js", () => ({
 }));
 vi.mock("../../../src/app/services/worktree-service.js", () => ({
   getGitWorktreeDisplayContext: selected.git,
+}));
+vi.mock("../../../src/app/services/session-todo-service.js", () => ({
+  readSessionTodos: selected.readTodos,
 }));
 
 function fixture(label = "📋 [Project] Full session title") {
@@ -58,6 +62,7 @@ describe("on-demand dashboard", () => {
     vi.resetAllMocks();
     selected.getCurrentProject.mockReturnValue(selected.project);
     selected.getCurrentSession.mockReturnValue(selected.session);
+    selected.readTodos.mockResolvedValue(null);
     selected.git.mockResolvedValue({
       mainProjectPath: "/repo", activeWorktreePath: "/repo", branch: "main", isLinkedWorktree: false,
     });
@@ -70,7 +75,10 @@ describe("on-demand dashboard", () => {
 
     expect(deps.keyboardManager.sendKeyboardUpdate).toHaveBeenCalledBefore(api.sendMessage);
     expect(api.sendMessage).toHaveBeenCalledTimes(2);
-    expect(api.sendMessage).toHaveBeenCalledWith(1, expect.stringMatching(/Full session title[\s\S]*\$0\.42[\s\S]*a\.ts \(\+2 -1\)/), {
+    expect(api.sendMessage.mock.calls[0]?.[0]).toBe(1);
+    expect(api.sendMessage.mock.calls[0]?.[1]).toMatch(/Full session title[\s\S]*\$0\.42[\s\S]*a\.ts \(\+2 -1\)/);
+    expect(api.sendMessage.mock.calls[0]?.[2]).toMatchObject({
+      entities: [expect.objectContaining({ type: "expandable_blockquote" })],
       link_preview_options: { is_disabled: true },
       reply_markup: { inline_keyboard: [[{ text: "❌ Close", callback_data: "dashboard:close" }]] },
     });
@@ -137,6 +145,7 @@ describe("on-demand dashboard", () => {
     expect(deps.sessionMetricsManager.snapshot).not.toHaveBeenCalled();
     expect(api.sendMessage.mock.calls[0]?.[1]).toContain("Session not selected. Use /sessions or /new.");
     expect(api.sendMessage.mock.calls[0]?.[1]).toContain("Project (/repo): main");
+    expect(selected.readTodos).not.toHaveBeenCalled();
   });
 
   it("keeps a deep relative Files path when Git metadata is unavailable", async () => {
@@ -150,12 +159,12 @@ describe("on-demand dashboard", () => {
     await open();
 
     expect(api.sendMessage.mock.calls[0]?.[1]).toContain(
-      "Files (1):\n  packages/app/src/views/screen.ts (+2)",
+      "📄 Files: 1 (+2)\npackages/app/src/views/screen.ts (+2)",
     );
   });
 
   it("fits extreme title and project headings into one card without dropping cost and file totals", () => {
-    const text = renderDashboard({
+    const { text } = renderDashboard({
       session: { ...selected.session, title: "🚀".repeat(2000) },
       project: { ...selected.project, name: "P".repeat(600) },
       git: null,
@@ -164,11 +173,276 @@ describe("on-demand dashboard", () => {
         tokensUsed: 1_000, tokensLimit: 200_000, cost: 0.42,
         changedFiles: [{ file: "a.ts", additions: 2, deletions: 1 }],
       },
+      todos: null,
     });
     expect(text.length).toBeLessThanOrEqual(TELEGRAM_TEXT_MESSAGE_LIMIT);
     expect(text).toContain("…");
     expect(text).toContain("Current goal");
     expect(text).toContain("$0.42");
-    expect(text).toContain("Files (1)");
+    expect(text).toContain("📄 Files: 1 (+2 -1)");
+  });
+
+  it("renders TODO lines between the cost and files block inside one expandable blockquote", () => {
+    const result = renderDashboard({
+      project: selected.project,
+      session: { ...selected.session, title: "🚀 Full session title" },
+      git: null,
+      goal: null,
+      metrics: {
+        tokensUsed: 1_000, tokensLimit: 200_000, cost: 0.42,
+        changedFiles: [{ file: "/repo/a.ts", additions: 2, deletions: 1 }],
+      },
+      todos: [
+        { content: "Read *the* config [literally]", status: "completed" },
+        { content: "Fix _the_ parser", status: "in_progress" },
+      ],
+    });
+    const block = [
+      "📝 TODO: ✅ 1 · 🔄 1 · 🔲 0",
+      "✅ Read *the* config [literally]",
+      "🔄 Fix _the_ parser",
+    ].join("\n");
+
+    expect(result.text).toContain(`Cost: $0.42 spent\n\n${block}\n\n📄 Files: 1 (+2 -1)`);
+    expect(result.entities).toHaveLength(2);
+    expect(result.entities[0]).toMatchObject({
+      type: "expandable_blockquote",
+      offset: result.text.indexOf(block.split("\n")[0]!),
+      length: block.length,
+    });
+    const entity = result.entities[0]!;
+    expect(result.text.slice(entity.offset, entity.offset + entity.length)).toBe(block);
+  });
+
+  it("omits the TODO section for empty or unavailable lists without changing the card text", () => {
+    const base = {
+      project: selected.project,
+      session: selected.session,
+      git: null,
+      goal: null,
+      metrics: {
+        tokensUsed: 1_000, tokensLimit: 200_000, cost: 0.42,
+        changedFiles: [{ file: "/repo/a.ts", additions: 2, deletions: 1 }],
+      },
+    };
+
+    const unavailable = renderDashboard({ ...base, todos: null });
+    const empty = renderDashboard({ ...base, todos: [] });
+
+    expect(unavailable.entities).toHaveLength(1);
+    expect(empty).toEqual(unavailable);
+    expect(unavailable.text).toBe([
+      "Full session title",
+      "Project: Project (/repo)",
+      "Context: 1K / 200K (1%)",
+      "Cost: $0.42 spent",
+      "",
+      "📄 Files: 1 (+2 -1)",
+      "a.ts (+2 -1)",
+    ].join("\n"));
+    expect(unavailable.text).not.toContain("📝 TODO:");
+  });
+
+  it("budgets TODOs after files and prioritizes open items in an oversized card", () => {
+    const changedFiles = Array.from({ length: 12 }, (_, index) => ({
+      file: `/repo/file-${index}.ts`, additions: 1, deletions: 0,
+    }));
+    const todos = Array.from({ length: 300 }, (_, index) => ({
+      content: `todo-${String(index).padStart(3, "0")}-${"x".repeat(80)}`,
+      status: index % 2 === 0 ? "completed" : "in_progress",
+    }));
+    const dashboard = {
+      project: selected.project,
+      session: selected.session,
+      git: null,
+      goal: null,
+      metrics: { tokensUsed: null, tokensLimit: 200_000, cost: null, changedFiles },
+    };
+    const withoutTodos = renderDashboard({ ...dashboard, todos: null });
+    const withTodos = renderDashboard({ ...dashboard, todos });
+    const fileTitle = "📄 Files: 12 (+12)";
+    const filesPart = (text: string) => text.slice(text.indexOf(fileTitle));
+    const expectedFilesPart = [
+      fileTitle,
+      ...Array.from({ length: 10 }, (_, index) => `file-${index}.ts (+1)`),
+      t("pinned.files.more", { count: 2 }),
+    ].join("\n");
+    const entity = withTodos.entities[0]!;
+    const blockLines = withTodos.text.slice(entity.offset, entity.offset + entity.length).split("\n");
+    const shownItems = blockLines.slice(1, -1);
+    const shownIndices = shownItems.map((line) => Number(line.match(/^🔄 todo-(\d{3})-/)?.[1]));
+    const hiddenCount = todos.length - shownItems.length;
+
+    expect(withTodos.text.length).toBeLessThanOrEqual(TELEGRAM_TEXT_MESSAGE_LIMIT);
+    expect(filesPart(withoutTodos.text)).toBe(expectedFilesPart);
+    expect(filesPart(withTodos.text)).toBe(filesPart(withoutTodos.text));
+    expect(blockLines[0]).toBe("📝 TODO: ✅ 150 · 🔄 150 · 🔲 0");
+    expect(shownItems.length).toBeGreaterThan(0);
+    expect(shownItems[0]).toBe(`🔄 todo-001-${"x".repeat(80)}`);
+    expect(shownItems.every((line) => line.startsWith("🔄 todo-"))).toBe(true);
+    expect(shownIndices).toEqual([...shownIndices].sort((left, right) => left - right));
+    expect(blockLines.at(-1)).toBe(t("pinned.files.more", { count: hiddenCount }));
+  });
+
+  it("hides completed items before cutting open items when the open list fits", () => {
+    const completed = Array.from({ length: 60 }, (_, index) => ({
+      content: `Finished ${index} ${"x".repeat(100)}`,
+      status: "completed",
+    }));
+    const todos = [
+      ...completed,
+      { content: "Open 1", status: "in_progress" },
+      { content: "Open 2", status: "pending" },
+    ];
+    const result = renderDashboard({
+      project: selected.project,
+      session: selected.session,
+      git: null,
+      goal: null,
+      metrics: { tokensUsed: null, tokensLimit: 200_000, cost: null, changedFiles: [] },
+      todos,
+    });
+    const entity = result.entities[0]!;
+    const blockLines = result.text.slice(entity.offset, entity.offset + entity.length).split("\n");
+
+    expect(blockLines).toEqual([
+      "📝 TODO: ✅ 60 · 🔄 1 · 🔲 1",
+      "🔄 Open 1",
+      "🔲 Open 2",
+      t("pinned.files.more", { count: 60 }),
+    ]);
+  });
+
+  it("sends TODO entities without parse mode and still sends when todo lookup returns null", async () => {
+    selected.readTodos.mockResolvedValueOnce([
+      { content: "Keep *this* [literal]", status: "in_progress" },
+    ]);
+    const { api, open } = fixture();
+
+    await open();
+
+    const [chatId, text, options] = api.sendMessage.mock.calls[0]!;
+    expect(chatId).toBe(1);
+    expect(text).toContain("🔄 Keep *this* [literal]");
+    expect(options).toMatchObject({
+      entities: [
+        expect.objectContaining({ type: "expandable_blockquote" }),
+        expect.objectContaining({ type: "expandable_blockquote" }),
+      ],
+    });
+    expect(options).not.toHaveProperty("parse_mode");
+    expect(selected.readTodos).toHaveBeenCalledExactlyOnceWith({ id: "session", directory: "/repo" });
+
+    selected.readTodos.mockResolvedValueOnce(null);
+    const nullLookup = fixture();
+    await nullLookup.open();
+
+    expect(nullLookup.api.sendMessage).toHaveBeenCalledTimes(1);
+    expect(nullLookup.api.sendMessage.mock.calls[0]?.[2]).toMatchObject({
+      entities: [expect.objectContaining({ type: "expandable_blockquote" })],
+    });
+  });
+
+  describe("collapsible files block", () => {
+    const filesDashboard = (
+      changedFiles: { file: string; additions: number; deletions: number }[],
+      todos: { content: string; status: string }[] | null = null,
+    ) =>
+      renderDashboard({
+        project: selected.project,
+        session: selected.session,
+        git: null,
+        goal: null,
+        metrics: { tokensUsed: null, tokensLimit: 200_000, cost: null, changedFiles },
+        todos,
+      });
+    const quoted = (result: ReturnType<typeof renderDashboard>, index: number) => {
+      const entity = result.entities[index]!;
+      return result.text.slice(entity.offset, entity.offset + entity.length);
+    };
+
+    it("renders an overview line with totals and unindented file lines", () => {
+      const result = filesDashboard([
+        { file: "/repo/a.ts", additions: 40, deletions: 5 },
+        { file: "/repo/b.ts", additions: 2, deletions: 2 },
+        { file: "/repo/c.ts", additions: 0, deletions: 0 },
+      ]);
+
+      expect(result.text).toContain("\n📄 Files: 3 (+42 -7)\na.ts (+40 -5)\nb.ts (+2 -2)\nc.ts");
+      expect(result.text.endsWith("\nc.ts")).toBe(true);
+    });
+
+    it("omits zero sides of the totals", () => {
+      const additionsOnly = filesDashboard([
+        { file: "/repo/a.ts", additions: 3, deletions: 0 },
+        { file: "/repo/b.ts", additions: 2, deletions: 0 },
+      ]);
+      const deletionsOnly = filesDashboard([{ file: "/repo/a.ts", additions: 0, deletions: 2 }]);
+      const unchanged = filesDashboard([{ file: "/repo/a.ts", additions: 0, deletions: 0 }]);
+
+      expect(additionsOnly.text).toContain("📄 Files: 2 (+5)\n");
+      expect(deletionsOnly.text).toContain("📄 Files: 1 (-2)\n");
+      expect(unchanged.text).toContain("📄 Files: 1\na.ts");
+    });
+
+    it("lists at most 10 files but counts and sums all of them", () => {
+      const result = filesDashboard(
+        Array.from({ length: 12 }, (_, index) => ({ file: `/repo/f${index}.ts`, additions: 1, deletions: 1 })),
+      );
+
+      expect(quoted(result, 0)).toBe([
+        "📄 Files: 12 (+12 -12)",
+        ...Array.from({ length: 10 }, (_, index) => `f${index}.ts (+1 -1)`),
+        "... and 2 more",
+      ].join("\n"));
+    });
+
+    it("wraps the files section from the overview through the last line in one entity", () => {
+      const result = filesDashboard([
+        { file: "/repo/a.ts", additions: 1, deletions: 0 },
+        { file: "/repo/b.ts", additions: 0, deletions: 1 },
+      ]);
+
+      expect(result.entities).toHaveLength(1);
+      expect(result.entities[0]).toMatchObject({ type: "expandable_blockquote" });
+      expect(quoted(result, 0)).toBe("📄 Files: 2 (+1 -1)\na.ts (+1)\nb.ts (-1)");
+      expect(result.text.endsWith(quoted(result, 0))).toBe(true);
+    });
+
+    it("uses two non-overlapping entities with the todo section first", () => {
+      const result = filesDashboard(
+        [{ file: "/repo/a.ts", additions: 2, deletions: 1 }],
+        [{ content: "Fix parser", status: "in_progress" }],
+      );
+      const [todo, files] = result.entities;
+
+      expect(result.entities).toHaveLength(2);
+      expect(quoted(result, 0)).toBe("📝 TODO: ✅ 0 · 🔄 1 · 🔲 0\n🔄 Fix parser");
+      expect(quoted(result, 1)).toBe("📄 Files: 1 (+2 -1)\na.ts (+2 -1)");
+      expect(todo!.offset + todo!.length).toBeLessThan(files!.offset);
+      expect(result.text.slice(todo!.offset + todo!.length, files!.offset)).toBe("\n\n");
+    });
+
+    it("renders paths with markdown characters literally", () => {
+      const result = filesDashboard([{ file: "/repo/src/my_file[1]*.ts", additions: 1, deletions: 0 }]);
+
+      expect(quoted(result, 0)).toBe("📄 Files: 1 (+1)\nsrc/my_file[1]*.ts (+1)");
+    });
+
+    it("adds no files entity when there are no changed files", () => {
+      const todos = [{ content: "Fix parser", status: "in_progress" }];
+      const result = filesDashboard([], todos);
+
+      expect(result.entities).toHaveLength(1);
+      expect(result.text).toBe([
+        "Full session title",
+        "Project: Project (/repo)",
+        "",
+        "📝 TODO: ✅ 0 · 🔄 1 · 🔲 0",
+        "🔄 Fix parser",
+      ].join("\n"));
+      expect(quoted(result, 0)).toBe("📝 TODO: ✅ 0 · 🔄 1 · 🔲 0\n🔄 Fix parser");
+      expect(filesDashboard([])).toEqual({ text: "Full session title\nProject: Project (/repo)", entities: [] });
+    });
   });
 });
