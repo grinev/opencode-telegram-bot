@@ -143,7 +143,6 @@ const HEARTBEAT_INTERVAL_MS = 10_000;
 const MESSAGE_PAGE_SIZE = 200;
 const MAX_MESSAGE_PAGES = 50;
 const TODO_MESSAGE_PAGE_SIZE = 50;
-const MAX_TODO_MESSAGE_PAGES = 4;
 const SESSION_PAGE_SIZE = 100;
 const COMPLETION_POLL_INTERVAL_MS = 250;
 const COMPLETION_POLL_ATTEMPTS = 40;
@@ -803,8 +802,11 @@ export function createV2OpencodeClient(options: V2ClientOptions): OpencodeClient
         options?: { signal?: AbortSignal },
       ) =>
         run(async () => {
+          const signal = options?.signal;
+          const seenCursors = new Set<string>();
           let cursor: string | undefined;
-          for (let pageIndex = 0; pageIndex < MAX_TODO_MESSAGE_PAGES; pageIndex++) {
+          for (;;) {
+            signal?.throwIfAborted();
             const request: Parameters<OpenCodeClient["message"]["list"]>[0] = {
               sessionID: params.sessionID,
               type: "assistant",
@@ -812,8 +814,8 @@ export function createV2OpencodeClient(options: V2ClientOptions): OpencodeClient
               ...location(params.directory),
               ...(cursor ? { cursor } : { order: "desc" }),
             };
-            const page = options?.signal
-              ? await client.message.list(request, { signal: options.signal })
+            const page = signal
+              ? await client.message.list(request, { signal })
               : await client.message.list(request);
             for (const message of page.data) {
               const mapped = toV1Message(message, params.sessionID, params.directory ?? "");
@@ -828,11 +830,14 @@ export function createV2OpencodeClient(options: V2ClientOptions): OpencodeClient
 
             const next = page.cursor?.next;
             if (!next) {
-              break;
+              return [];
             }
+            if (seenCursors.has(next)) {
+              throw new Error("OpenCode returned a repeated cursor while reading session todos");
+            }
+            seenCursors.add(next);
             cursor = next;
           }
-          return [];
         }),
       message: (params: { sessionID: string; messageID: string }) =>
         run(async () => {

@@ -1,9 +1,6 @@
 import type { AssistantRunInfo } from "../../../app/managers/assistant-run-state-manager.js";
 import { formatAssistantRunFooter } from "../../../app/formatters/assistant-run-footer-formatter.js";
-import { countTodos, hasOpenTodos } from "../../../app/formatters/todo-progress-formatter.js";
-import { readSessionTodos } from "../../../app/services/session-todo-service.js";
 import {
-  getCurrentSession,
   getDeleteCompactProgressOnFinish,
   getShowAssistantRunFooter,
 } from "../../../app/stores/settings-store.js";
@@ -46,16 +43,6 @@ export async function closeForegroundRun(
     return;
   }
 
-  const elapsedMs = Date.now() - completedRun.startedAt;
-  const currentSession = getCurrentSession();
-  const directory = currentSession?.id === sessionId ? currentSession.directory : undefined;
-  const sessionTodos = await readSessionTodos({
-    id: sessionId,
-    ...(directory === undefined ? {} : { directory }),
-  });
-  const todoCounts = sessionTodos === null ? undefined : countTodos(sessionTodos);
-  const todos = todoCounts && hasOpenTodos(todoCounts) ? todoCounts : undefined;
-
   const keyboard = getReplyKeyboard(deps);
   await runtime.delivery.sendText(
     destination,
@@ -63,9 +50,8 @@ export async function closeForegroundRun(
       agent,
       providerID,
       modelID,
-      elapsedMs,
+      elapsedMs: Date.now() - completedRun.startedAt,
       steps: completedRun.steps,
-      ...(todos ? { todos } : {}),
       interrupted: completedRun.interrupted,
     }),
     {
