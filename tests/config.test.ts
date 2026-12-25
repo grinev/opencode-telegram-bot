@@ -480,6 +480,14 @@ describe("config boolean env parsing", () => {
     expect(config.tts.model).toBe("eleven_flash_v2_5");
     expect(config.tts.voice).toBe("21m00Tcm4TlvDq8ikWAM");
   });
+
+  it("reads TTS note prompt", async () => {
+    vi.stubEnv("TTS_NOTE_PROMPT", "Your reply will be converted to speech.");
+
+    const config = await loadConfig();
+
+    expect(config.tts.notePrompt).toBe("Your reply will be converted to speech.");
+  });
 });
 
 describe("config telegram reverse-proxy", () => {

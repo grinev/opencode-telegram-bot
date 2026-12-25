@@ -13,7 +13,10 @@ import { AttachManager } from "../managers/attach-manager.js";
 import { BackgroundSessionTracker } from "../managers/background-session-manager.js";
 import { DashboardCardManager } from "../managers/dashboard-card-manager.js";
 import { SessionMetricsManager } from "../managers/session-metrics-manager.js";
-import { ExternalUserInputSuppressionManager } from "../managers/external-input-suppression-manager.js";
+import {
+  ExternalUserInputSuppressionManager,
+  setActiveExternalUserInputSuppressionManager,
+} from "../managers/external-input-suppression-manager.js";
 import { ForegroundSessionState } from "../managers/foreground-session-state-manager.js";
 import { GoalManager } from "../managers/goal-manager.js";
 import { InteractionManager, type InteractionErrorScope } from "../managers/interaction-manager.js";
@@ -182,6 +185,7 @@ export function createAppContainer(): AppContainer {
   };
 
   const eventSubscriptionService = createEventSubscriptionService(container);
+  setActiveExternalUserInputSuppressionManager(container.externalUserInputSuppressionManager);
 
   return container;
 }

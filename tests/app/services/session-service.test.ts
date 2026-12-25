@@ -1,10 +1,12 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const settingsSession = vi.hoisted(() => ({ current: null as { id: string } | null }));
 const sessionGet = vi.hoisted(() => vi.fn());
+const inboxCancel = vi.hoisted(() => vi.fn());
 
 vi.mock("../../../src/opencode/client.js", () => ({
   opencodeClient: { session: { get: sessionGet } },
+  opencodeV2Client: { session: { inbox: { cancel: inboxCancel } } },
 }));
 
 vi.mock("../../../src/app/stores/settings-store.js", () => ({
@@ -20,6 +22,10 @@ vi.mock("../../../src/app/stores/settings-store.js", () => ({
 import { promptQueue } from "../../../src/app/managers/prompt-queue-manager.js";
 import { promptAttachment } from "../../../src/app/managers/prompt-attachment-manager.js";
 import {
+  ExternalUserInputSuppressionManager,
+  setActiveExternalUserInputSuppressionManager,
+} from "../../../src/app/managers/external-input-suppression-manager.js";
+import {
   clearSession,
   fetchSessionTitle,
   setCurrentSession,
@@ -27,12 +33,27 @@ import {
 import { createIncomingPrompt } from "../../../src/app/types/prompt.js";
 
 const SESSION = { id: "session-1", title: "Session 1", directory: "D:\\Projects\\Repo" };
+let suppression: ExternalUserInputSuppressionManager;
+
+function mirrorInboxPrompt(sessionId: string, inboxId: string): void {
+  promptQueue.confirmReservation(promptQueue.reserve()!, {
+    displayText: "queued inbox prompt",
+    inbox: { sessionId, inboxId, delivery: "steer" },
+  });
+}
 
 describe("app/services/session-service", () => {
   beforeEach(() => {
     settingsSession.current = null;
     promptQueue.__resetForTests();
     promptAttachment.__resetForTests();
+    suppression = new ExternalUserInputSuppressionManager();
+    setActiveExternalUserInputSuppressionManager(suppression);
+    inboxCancel.mockReset().mockResolvedValue({ data: true, error: undefined });
+  });
+
+  afterEach(() => {
+    setActiveExternalUserInputSuppressionManager(null);
   });
 
   it("drops queued prompts when switching to another session", () => {
@@ -42,6 +63,28 @@ describe("app/services/session-service", () => {
     setCurrentSession({ ...SESSION, id: "session-2" });
 
     expect(promptQueue.size()).toBe(0);
+  });
+
+  it("clears inbox suppression when switching to another session", async () => {
+    setCurrentSession(SESSION);
+    mirrorInboxPrompt("session-1", "msg-1");
+    suppression.registerInbox("session-1", "msg-1");
+
+    setCurrentSession({ ...SESSION, id: "session-2" });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(suppression.consumeInbox("session-1", "msg-1")).toBe(false);
+  });
+
+  it("clears inbox suppression when the session is cleared", async () => {
+    setCurrentSession(SESSION);
+    mirrorInboxPrompt("session-1", "msg-1");
+    suppression.registerInbox("session-1", "msg-1");
+
+    clearSession();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(suppression.consumeInbox("session-1", "msg-1")).toBe(false);
   });
 
   it("keeps queued prompts when the same session is only renamed", () => {

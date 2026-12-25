@@ -20,10 +20,11 @@ import { opencodeServerVersion } from "../../opencode/client.js";
 import { logger } from "../../utils/logger.js";
 import { sendBotText } from "../messages/telegram-text.js";
 import { isReplyKeyboardButtonText } from "../message-patterns.js";
+import { applyInboxPromptPickup } from "../events/handlers/inbox-prompt-pickup.js";
 import {
   admitPromptToInbox,
   processUserPrompt,
-  startInboxPromptRun,
+  resolveEffectivePromptResponseMode,
   type ProcessPromptDeps,
 } from "./prompt.js";
 import { handOverPreparedPrompt } from "./prompt-handover.js";
@@ -157,17 +158,33 @@ async function sendPromptToInbox(
     return;
   }
 
-  const admitted = await admitPromptToInbox(ctx, input, deps, delivery);
+  const currentSession = getCurrentSession();
+  const responseMode = resolveEffectivePromptResponseMode(
+    currentSession?.id ?? "",
+    delivery,
+    input.responseMode,
+  );
+  const admitted = await admitPromptToInbox(ctx, { ...input, responseMode }, deps, delivery);
   if (!admitted) {
     promptQueue.releaseReservation(reservationId);
     promptQueue.releaseHandedOverReservation(reservationId);
     return;
   }
 
-  const inbox = { sessionId: admitted.sessionId, inboxId: admitted.inboxId, delivery } as const;
+  const inbox = {
+    sessionId: admitted.sessionId,
+    inboxId: admitted.inboxId,
+    delivery,
+    responseMode,
+  } as const;
 
   // Handed over by /detach while on its way: it stays with that session, and nothing is shown.
   if (promptQueue.releaseHandedOverReservation(reservationId)) {
+    if (promptQueue.wasInboxIdDelivered(admitted.inboxId)) {
+      deps.externalUserInputSuppressionManager.clearInbox(admitted.sessionId, admitted.inboxId);
+      await applyInboxPromptPickup(deps, admitted.sessionId, delivery, responseMode);
+      return;
+    }
     promptHandover.addInboxEntry(inbox);
     return;
   }
@@ -175,15 +192,11 @@ async function sendPromptToInbox(
   // OpenCode may deliver the prompt before the send returns (the turn had just ended):
   // the pickup has already been shown, so there is no button, only the run to open.
   if (promptQueue.wasInboxIdDelivered(admitted.inboxId)) {
+    deps.externalUserInputSuppressionManager.clearInbox(admitted.sessionId, admitted.inboxId);
     if (!promptQueue.releaseReservation(reservationId)) {
       return;
     }
-    if (!deps.assistantRunState.hasBotRun(admitted.sessionId)) {
-      const session = getCurrentSession();
-      if (session?.id === admitted.sessionId) {
-        await startInboxPromptRun(session, deps, input.responseMode);
-      }
-    }
+    await applyInboxPromptPickup(deps, admitted.sessionId, delivery, responseMode);
     await replyInboxAdmission(ctx, delivery);
     return;
   }
@@ -191,11 +204,15 @@ async function sendPromptToInbox(
   const item = promptQueue.confirmReservation(reservationId, {
     displayText: input.displayText ?? input.text,
     inbox,
-    ...(input.responseMode ? { responseMode: input.responseMode } : {}),
+    responseMode,
   });
   if (!item) {
     // Cleared by /abort or a session change while the prompt was on its way.
-    await cancelInboxPrompt(inbox, "withdrawn_during_admission");
+    await cancelInboxPrompt(
+      inbox,
+      "withdrawn_during_admission",
+      deps.externalUserInputSuppressionManager,
+    );
     return;
   }
 
@@ -285,7 +302,7 @@ export async function dispatchNextQueuedPrompt(): Promise<void> {
   if (usesOpencodeInbox()) {
     const session = getCurrentSession();
     if (session) {
-      await reconcileInboxPrompts(session.id);
+      await reconcileInboxPrompts(session.id, promptDeps?.externalUserInputSuppressionManager);
     }
     return;
   }

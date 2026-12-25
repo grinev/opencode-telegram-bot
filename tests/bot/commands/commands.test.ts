@@ -45,6 +45,7 @@ const mocked = vi.hoisted(() => ({
   ensureEventSubscriptionMock: vi.fn(),
   safeBackgroundTaskMock: vi.fn(),
   suppressionRegisterMock: vi.fn(),
+  suppressionClearTextMock: vi.fn(),
   attachToSessionMock: vi.fn(),
 }));
 
@@ -170,6 +171,7 @@ function createDeps(): ExecuteCommandDeps {
     } as never,
     externalUserInputSuppressionManager: {
       register: mocked.suppressionRegisterMock,
+      clearText: mocked.suppressionClearTextMock,
     } as never,
     bot: {} as Bot<Context>,
   };
@@ -228,6 +230,7 @@ describe("bot/commands/commands", () => {
     mocked.ensureEventSubscriptionMock.mockReset();
     mocked.safeBackgroundTaskMock.mockReset();
     mocked.suppressionRegisterMock.mockReset();
+    mocked.suppressionClearTextMock.mockReset();
     mocked.attachToSessionMock.mockReset();
     mocked.attachToSessionMock.mockResolvedValue({
       busy: false,
@@ -479,6 +482,7 @@ describe("bot/commands/commands", () => {
     backgroundTask.onSuccess?.({ error: new Error("command failed") });
 
     expect(handled).toBe(true);
+    expect(mocked.suppressionClearTextMock).toHaveBeenCalledWith("session-1", "/poem");
     expect(ctx.api.sendMessage).toHaveBeenCalledWith(777, t("commands.execute_error"));
   });
 
@@ -506,6 +510,7 @@ describe("bot/commands/commands", () => {
     });
 
     expect(handled).toBe(true);
+    expect(mocked.suppressionClearTextMock).toHaveBeenCalledWith("session-1", "/poem");
     expect(ctx.api.sendMessage).toHaveBeenCalledWith(777, t("commands.execute_error"));
   });
 

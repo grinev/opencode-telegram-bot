@@ -53,16 +53,38 @@ describe("app/managers/prompt-handover-manager", () => {
     expect(promptHandover.wasDetachedSince({ sessionId: "ses-2", detachSeq: 0 })).toBe(false);
   });
 
-  it("forgets an inbox entry once OpenCode picked it up", () => {
+  it("forgets an inbox entry once OpenCode picked it up and returns it", () => {
     promptHandover.recordDetach(SESSION, SELECTION);
     promptHandover.addInboxEntry({ sessionId: "ses-1", inboxId: "msg-1", delivery: "steer" });
     promptHandover.addInboxEntry({ sessionId: "ses-1", inboxId: "msg-2", delivery: "steer" });
 
-    promptHandover.forgetInboxId("msg-1");
+    expect(promptHandover.forgetInboxId("msg-1")).toEqual({
+      sessionId: "ses-1",
+      inboxId: "msg-1",
+      delivery: "steer",
+    });
 
     expect(promptHandover.withdraw("ses-1", "abort_command")).toEqual([
       { sessionId: "ses-1", inboxId: "msg-2", delivery: "steer" },
     ]);
+  });
+
+  it("keeps the response mode captured at detach and stored on inbox entries", () => {
+    promptHandover.recordDetach(SESSION, SELECTION, "text_and_tts");
+    promptHandover.addInboxEntry({
+      sessionId: "ses-1",
+      inboxId: "msg-1",
+      delivery: "queue",
+      responseMode: "text_and_tts",
+    });
+
+    expect(promptHandover.get("ses-1")?.responseMode).toBe("text_and_tts");
+    expect(promptHandover.forgetInboxId("msg-1")).toEqual({
+      sessionId: "ses-1",
+      inboxId: "msg-1",
+      delivery: "queue",
+      responseMode: "text_and_tts",
+    });
   });
 
   it("withdraws one session and leaves the others", () => {

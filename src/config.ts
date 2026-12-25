@@ -376,6 +376,7 @@ export const config = {
       model: getEnvVar("TTS_MODEL", false) || defaultModel,
       voice: getEnvVar("TTS_VOICE", false) || defaultVoice,
       responseFormat: getOptionalTtsResponseFormatEnvVar("TTS_RESPONSE_FORMAT", "mp3"),
+      notePrompt: getEnvVar("TTS_NOTE_PROMPT", false),
     };
   })(),
 };

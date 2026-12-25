@@ -1,5 +1,6 @@
 import { t } from "../../i18n/index.js";
 import { buildQuotedNotification } from "./quoted-notification.js";
+import { stripTtsNoteForDisplay } from "./tts-note-service.js";
 
 const EXTERNAL_USER_INPUT_MAX_DISPLAY_LENGTH = 2000;
 
@@ -21,7 +22,7 @@ export function truncateExternalUserInputText(text: string): string {
 }
 
 export function buildExternalUserInputNotification(text: string): ExternalUserInputNotification | null {
-  const normalizedText = normalizeExternalUserInputText(text);
+  const normalizedText = normalizeExternalUserInputText(stripTtsNoteForDisplay(text));
   if (!normalizedText) {
     return null;
   }

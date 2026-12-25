@@ -25,7 +25,8 @@ export type OpencodeStopCommandDeps = Pick<
   | "opencodeReadyLifecycle"
   | "resetInteractions"
   | "resetRuntimeStreams"
-> & Partial<Pick<AppContainer, "manualCompaction">>;
+> &
+  Partial<Pick<AppContainer, "manualCompaction" | "externalUserInputSuppressionManager">>;
 
 const STOP_REASON = "opencode_stop";
 
@@ -91,7 +92,7 @@ export async function opencodeStopCommand(
 
     // The OpenCode V2 inbox outlives the process, so waiting prompts are withdrawn first,
     // those handed over at /detach included.
-    await withdrawPromptQueue(STOP_REASON);
+    await withdrawPromptQueue(STOP_REASON, deps.externalUserInputSuppressionManager);
     await withdrawAllHandedOverPrompts(STOP_REASON);
     await deps.manualCompaction?.withdrawBeforeStop();
 

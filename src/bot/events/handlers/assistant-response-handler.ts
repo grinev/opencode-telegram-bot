@@ -4,14 +4,17 @@ import {
   getShowAssistantRunFooter,
   getShowThinkingContent,
 } from "../../../app/stores/settings-store.js";
-import { clearPromptResponseMode, startInboxPromptRun } from "../../handlers/prompt.js";
+import { clearPromptResponseMode } from "../../handlers/prompt.js";
 import { promptQueue, type QueuedPrompt } from "../../../app/managers/prompt-queue-manager.js";
 import { promptHandover } from "../../../app/managers/prompt-handover-manager.js";
 import { buildExternalUserInputNotification } from "../../../app/services/external-user-input-service.js";
 import { getCurrentSession } from "../../../app/services/session-service.js";
 import { markSessionReplyRead } from "../../../app/services/session-reply-read-service.js";
 import { sendBotText } from "../../messages/telegram-text.js";
-import { closeForegroundRun } from "./run-close.js";
+import {
+  applyInboxPromptPickup,
+  setActiveInboxPromptPickupHandler,
+} from "./inbox-prompt-pickup.js";
 import { finalizeAssistantResponse } from "../../streaming/finalize-assistant-response.js";
 import { sendTtsResponseForSession } from "../../handlers/tts-response-handler.js";
 import { deliverThinkingMessage } from "../../messages/thinking-message.js";
@@ -67,30 +70,25 @@ async function pickUpInboxPrompt(
 ): Promise<void> {
   const { policy } = deps;
   const destination = policy.getDestination(sessionId);
-  if (!destination || !policy.isForegroundSession(sessionId)) {
-    return;
-  }
 
   logger.info(
     `[PromptQueue] Inbox prompt picked up: inboxId=${item.inbox?.inboxId}, delivery=${item.inbox?.delivery}`,
   );
 
   try {
-    if (item.inbox?.delivery === "queue" && deps.assistantRunState.hasRun(sessionId)) {
-      deps.assistantRunState.sealRun(sessionId);
-      const completedRun = deps.assistantRunState.finishRun(sessionId, "inbox_queue_pickup");
-      clearPromptResponseMode(sessionId);
-      await closeForegroundRun(deps, sessionId, destination, completedRun, "inbox_queue_pickup");
-    }
-
-    if (!deps.assistantRunState.hasBotRun(sessionId)) {
-      const session = getCurrentSession();
-      if (session?.id === sessionId) {
-        await startInboxPromptRun(session, deps, item.responseMode);
-      }
-    }
+    const delivery = item.inbox?.delivery ?? "queue";
+    await applyInboxPromptPickup(
+      deps,
+      sessionId,
+      delivery,
+      item.inbox?.responseMode ?? item.responseMode,
+    );
   } catch (err) {
     logger.error("[PromptQueue] Failed to switch runs on inbox pickup:", err);
+  }
+
+  if (!destination || !policy.isForegroundSession(sessionId)) {
+    return;
   }
 
   const notification = buildExternalUserInputNotification(item.displayText);
@@ -357,6 +355,9 @@ export function closeCompactCardBeforeNextActivity(
 /** Streamed replies, their completion, thinking and external user input. */
 export function registerAssistantResponseHandlers(deps: AssistantResponseDeps): void {
   const { runtime, policy, summaryAggregator } = deps;
+  setActiveInboxPromptPickupHandler((sessionId, delivery, responseMode) =>
+    applyInboxPromptPickup(deps, sessionId, delivery, responseMode),
+  );
 
   summaryAggregator.setOnAssistantReplyState((sessionId, messageId, state) => {
     if (state === "no_reply") {
@@ -665,6 +666,7 @@ export function registerAssistantResponseHandlers(deps: AssistantResponseDeps): 
       // A V2 user message carries the inbox id it waited under.
       const mirrored = promptQueue.findByInboxId(messageId);
       if (mirrored) {
+        deps.externalUserInputSuppressionManager.clearInbox(sessionId, messageId);
         const minimalClosed = endMinimal?.();
         if (minimalClosed) await minimalClosed;
         promptQueue.removeById(mirrored.id);
@@ -674,7 +676,23 @@ export function registerAssistantResponseHandlers(deps: AssistantResponseDeps): 
       // The admission of this prompt may still be on its way back from OpenCode.
       promptQueue.rememberDeliveredInboxId(messageId);
       // A prompt handed over at /detach can no longer be withdrawn once picked up.
-      promptHandover.forgetInboxId(messageId);
+      const handedOver = promptHandover.forgetInboxId(messageId);
+      const suppressedInbox = deps.externalUserInputSuppressionManager.consumeInbox(
+        sessionId,
+        messageId,
+      );
+      if (handedOver) {
+        try {
+          await applyInboxPromptPickup(
+            deps,
+            handedOver.sessionId,
+            handedOver.delivery,
+            handedOver.responseMode,
+          );
+        } catch (err) {
+          logger.error("[PromptHandover] Failed to apply inbox pickup mode:", err);
+        }
+      }
 
       const destination = policy.getDestination(sessionId);
       if (!destination) {
@@ -689,6 +707,7 @@ export function registerAssistantResponseHandlers(deps: AssistantResponseDeps): 
           sessionId,
           text: messageText,
           consumeSuppressedInput: (incomingSessionId, incomingText) =>
+            suppressedInbox ||
             deps.externalUserInputSuppressionManager.consume(incomingSessionId, incomingText),
         });
       } catch (err) {

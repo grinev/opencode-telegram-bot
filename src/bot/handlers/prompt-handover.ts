@@ -19,9 +19,15 @@ import { opencodeClient, opencodeServerVersion } from "../../opencode/client.js"
 import { formatErrorDetails } from "../../utils/error-format.js";
 import { logger } from "../../utils/logger.js";
 import { isOpencodeNotFoundError } from "../../utils/opencode-error.js";
+import { applyInboxPromptPickup } from "../events/handlers/inbox-prompt-pickup.js";
 import {
   admitHandedOverPromptToInbox,
+  clearPromptResponseMode,
+  getPromptResponseMode,
   prepareHandedOverPrompt,
+  resolveEffectivePromptResponseMode,
+  resolvePromptResponseMode,
+  setPromptResponseMode,
   type ProcessPromptDeps,
 } from "./prompt.js";
 
@@ -64,11 +70,17 @@ async function readSelection(): Promise<HandoverSelection> {
  */
 export async function handOverPromptQueue(session: SessionInfo): Promise<void> {
   const selection = await readSelection();
-  promptHandover.recordDetach(session, selection);
+  const activeResponseMode = getPromptResponseMode(session.id);
+  promptHandover.recordDetach(session, selection, activeResponseMode ?? undefined);
 
   for (const item of promptQueue.handOver(session.id, "detach_command")) {
     if (item.inbox) {
-      promptHandover.addInboxEntry(item.inbox);
+      promptHandover.addInboxEntry({
+        ...item.inbox,
+        ...(item.inbox.responseMode || !item.responseMode
+          ? {}
+          : { responseMode: item.responseMode }),
+      });
       continue;
     }
     promptHandover.addPrompt(session.id, {
@@ -76,6 +88,7 @@ export async function handOverPromptQueue(session: SessionInfo): Promise<void> {
       fileParts: item.fileParts,
       photos: item.photos,
       selection,
+      ...(item.responseMode ? { responseMode: item.responseMode } : {}),
     });
   }
 
@@ -105,15 +118,26 @@ export async function handOverPreparedPrompt(
       fileParts: [...input.fileParts],
       photos: [...input.photos],
       selection: record.selection,
+      ...(input.responseMode ? { responseMode: input.responseMode } : {}),
     });
     startDeliveryLoop(record.sessionId);
     return true;
   }
 
   const delivery = getPromptQueueMode() === "steer" ? "steer" : "queue";
+  const activeForSteer =
+    delivery === "steer"
+      ? (getPromptResponseMode(record.sessionId) ?? record.responseMode ?? null)
+      : null;
+  const responseMode = resolveEffectivePromptResponseMode(
+    record.sessionId,
+    delivery,
+    input.responseMode,
+    activeForSteer,
+  );
   const inboxId = await admitHandedOverPromptToInbox(
     ctx.api,
-    input,
+    { ...input, responseMode },
     { id: record.sessionId, directory: record.directory },
     record.selection,
     delivery,
@@ -124,10 +148,22 @@ export async function handOverPreparedPrompt(
     return true;
   }
 
-  const inbox = { sessionId: record.sessionId, inboxId, delivery } as const;
+  if (promptQueue.wasInboxIdDelivered(inboxId)) {
+    handoverDeps.externalUserInputSuppressionManager.clearInbox(record.sessionId, inboxId);
+    if (isLive(record)) {
+      await applyInboxPromptPickup(handoverDeps, record.sessionId, delivery, responseMode);
+    }
+    return true;
+  }
+
+  const inbox = { sessionId: record.sessionId, inboxId, delivery, responseMode } as const;
   if (!promptHandover.addInboxEntry(inbox)) {
     // Withdrawn by /abort or /opencode_stop while the prompt was on its way.
-    await cancelInboxPrompt(inbox, "withdrawn_during_handover");
+    await cancelInboxPrompt(
+      inbox,
+      "withdrawn_during_handover",
+      handoverDeps.externalUserInputSuppressionManager,
+    );
   }
   return true;
 }
@@ -137,7 +173,11 @@ export async function withdrawHandedOverPrompts(sessionId: string, reason: strin
   promptQueue.withdrawHandedOverReservations(sessionId);
   const inboxEntries = promptHandover.withdraw(sessionId, reason);
   wakers.get(sessionId)?.();
-  await Promise.all(inboxEntries.map((inbox) => cancelInboxPrompt(inbox, reason)));
+  await Promise.all(
+    inboxEntries.map((inbox) =>
+      cancelInboxPrompt(inbox, reason, handoverDeps?.externalUserInputSuppressionManager),
+    ),
+  );
 }
 
 /** /opencode_stop: everything handed over to any session is withdrawn. */
@@ -147,7 +187,11 @@ export async function withdrawAllHandedOverPrompts(reason: string): Promise<void
   for (const wake of wakers.values()) {
     wake();
   }
-  await Promise.all(inboxEntries.map((inbox) => cancelInboxPrompt(inbox, reason)));
+  await Promise.all(
+    inboxEntries.map((inbox) =>
+      cancelInboxPrompt(inbox, reason, handoverDeps?.externalUserInputSuppressionManager),
+    ),
+  );
 }
 
 /** A session went idle or failed: its delivery loop checks the status now. */
@@ -288,6 +332,8 @@ async function sendHandedOverPrompt(
   }
 
   const session = { id: record.sessionId, directory: record.directory };
+  const responseMode = resolvePromptResponseMode(prompt.responseMode);
+  let registeredWireText: string | null = null;
   try {
     const promptOptions = await prepareHandedOverPrompt(
       deps.bot.api,
@@ -295,6 +341,7 @@ async function sendHandedOverPrompt(
       session,
       prompt.selection,
       deps,
+      responseMode,
     );
     if (!promptOptions) {
       logger.warn(`[PromptHandover] Handed-over prompt has nothing to send: session=${session.id}`);
@@ -304,12 +351,26 @@ async function sendHandedOverPrompt(
       return false;
     }
 
+    const textPart = promptOptions.parts.find((part) => part.type === "text");
+    const wireText = textPart && textPart.type === "text" ? textPart.text : "";
+    if (wireText.trim().length > 0) {
+      deps.externalUserInputSuppressionManager.register(session.id, wireText);
+      registeredWireText = wireText;
+    }
+
+    setPromptResponseMode(session.id, responseMode);
     logger.info(`[PromptHandover] Sending handed-over prompt: session=${session.id}`);
     const { error } = await opencodeClient.session.promptAsync(promptOptions);
     if (!error) {
       return true;
     }
 
+    if (registeredWireText) {
+      deps.externalUserInputSuppressionManager.clearText(session.id, registeredWireText);
+    }
+    if (getPromptResponseMode(session.id) === responseMode) {
+      clearPromptResponseMode(session.id);
+    }
     logger.error(
       `[PromptHandover] OpenCode refused the handed-over prompt: session=${session.id}`,
       formatErrorDetails(error, 6000),
@@ -318,6 +379,12 @@ async function sendHandedOverPrompt(
       promptHandover.withdraw(session.id, "session_not_found");
     }
   } catch (err) {
+    if (registeredWireText) {
+      deps.externalUserInputSuppressionManager.clearText(session.id, registeredWireText);
+    }
+    if (getPromptResponseMode(session.id) === responseMode) {
+      clearPromptResponseMode(session.id);
+    }
     logger.error(`[PromptHandover] Failed to send handed-over prompt: session=${session.id}`, err);
   }
 

@@ -7,7 +7,9 @@ vi.mock("../../../src/opencode/client.js", () => ({
 }));
 
 import { promptQueue, type QueuedPrompt } from "../../../src/app/managers/prompt-queue-manager.js";
+import { ExternalUserInputSuppressionManager } from "../../../src/app/managers/external-input-suppression-manager.js";
 import {
+  cancelInboxPrompt,
   reconcileInboxPrompts,
   withdrawInboxPrompt,
   withdrawPromptQueue,
@@ -67,6 +69,39 @@ describe("app/services/prompt-inbox-service", () => {
 
       expect(promptQueue.size()).toBe(1);
     });
+
+    it("clears inbox suppression when the prompt is withdrawn or already gone", async () => {
+      const suppression = new ExternalUserInputSuppressionManager();
+      const item = mirror("msg-1");
+      suppression.registerInbox("ses-1", "msg-1");
+      inboxMock.list.mockResolvedValue({ data: ["msg-1"], error: undefined });
+
+      await withdrawInboxPrompt(item, suppression);
+      expect(suppression.consumeInbox("ses-1", "msg-1")).toBe(false);
+
+      const goneItem = mirror("msg-2");
+      suppression.registerInbox("ses-1", "msg-2");
+      inboxMock.list.mockResolvedValue({ data: [], error: undefined });
+
+      await withdrawInboxPrompt(goneItem, suppression);
+      expect(suppression.consumeInbox("ses-1", "msg-2")).toBe(false);
+    });
+  });
+
+  describe("cancelInboxPrompt", () => {
+    it("clears inbox suppression even when OpenCode refuses the cancellation", async () => {
+      const suppression = new ExternalUserInputSuppressionManager();
+      suppression.registerInbox("ses-1", "msg-1");
+      inboxMock.cancel.mockResolvedValue({ data: undefined, error: new Error("refused") });
+
+      await cancelInboxPrompt(
+        { sessionId: "ses-1", inboxId: "msg-1", delivery: "steer" },
+        "abort_command",
+        suppression,
+      );
+
+      expect(suppression.consumeInbox("ses-1", "msg-1")).toBe(false);
+    });
   });
 
   describe("withdrawPromptQueue", () => {
@@ -98,6 +133,19 @@ describe("app/services/prompt-inbox-service", () => {
 
       expect(promptQueue.size()).toBe(0);
     });
+
+    it("clears inbox suppression for every withdrawn prompt", async () => {
+      const suppression = new ExternalUserInputSuppressionManager();
+      mirror("msg-1");
+      mirror("msg-2");
+      suppression.registerInbox("ses-1", "msg-1");
+      suppression.registerInbox("ses-1", "msg-2");
+
+      await withdrawPromptQueue("abort_command", suppression);
+
+      expect(suppression.consumeInbox("ses-1", "msg-1")).toBe(false);
+      expect(suppression.consumeInbox("ses-1", "msg-2")).toBe(false);
+    });
   });
 
   describe("reconcileInboxPrompts", () => {
@@ -116,6 +164,20 @@ describe("app/services/prompt-inbox-service", () => {
       await reconcileInboxPrompts("ses-1");
 
       expect(inboxMock.list).not.toHaveBeenCalled();
+    });
+
+    it("clears inbox suppression for dropped stale mirrors but keeps waiting ones", async () => {
+      const suppression = new ExternalUserInputSuppressionManager();
+      mirror("msg-1");
+      mirror("msg-2");
+      suppression.registerInbox("ses-1", "msg-1");
+      suppression.registerInbox("ses-1", "msg-2");
+      inboxMock.list.mockResolvedValue({ data: ["msg-2"], error: undefined });
+
+      await reconcileInboxPrompts("ses-1", suppression);
+
+      expect(suppression.consumeInbox("ses-1", "msg-1")).toBe(false);
+      expect(suppression.consumeInbox("ses-1", "msg-2")).toBe(true);
     });
   });
 });

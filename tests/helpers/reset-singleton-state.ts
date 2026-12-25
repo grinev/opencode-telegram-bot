@@ -19,6 +19,8 @@ export async function resetSingletonState(): Promise<void> {
     attachServiceModule,
     settingsModule,
     { setUpgradeRunning },
+    { setActiveExternalUserInputSuppressionManager },
+    { clearActiveInboxPromptPickupHandler },
   ] = await Promise.all([
     import("../../src/opencode/events.js"),
     import("../../src/app/services/session-cache-service.js"),
@@ -39,6 +41,8 @@ export async function resetSingletonState(): Promise<void> {
     import("../../src/app/services/attach-service.js"),
     import("../../src/app/stores/settings-store.js"),
     import("../../src/opencode/upgrade-lock.js"),
+    import("../../src/app/managers/external-input-suppression-manager.js"),
+    import("../../src/bot/events/handlers/inbox-prompt-pickup.js"),
   ]);
 
   stopEventListening();
@@ -53,6 +57,8 @@ export async function resetSingletonState(): Promise<void> {
   __resetServerHealthStateForTests();
   __resetOpencodeServerTargetForTests();
   setUpgradeRunning(false);
+  setActiveExternalUserInputSuppressionManager(null);
+  clearActiveInboxPromptPickupHandler();
 
   if ("flushSettings" in settingsModule && typeof settingsModule.flushSettings === "function") {
     await settingsModule.flushSettings();

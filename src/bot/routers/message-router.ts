@@ -101,7 +101,10 @@ export function registerMessageRouter(bot: Bot<Context>, deps: MessageRouterDeps
     const queuedPrompt = label ? findQueuedPromptByButtonLabel(label) : null;
 
     if (queuedPrompt?.inbox) {
-      const result = await withdrawInboxPrompt(queuedPrompt);
+      const result = await withdrawInboxPrompt(
+        queuedPrompt,
+        container.externalUserInputSuppressionManager,
+      );
       const keyboard = container.keyboardManager.getKeyboard();
       const replyKey =
         result === "removed"
