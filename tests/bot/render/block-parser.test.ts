@@ -174,6 +174,14 @@ describe("bot/render/block-parser", () => {
     ]);
   });
 
+  it("keeps the numbers of a list nested too deep to stay a list", () => {
+    const input = ["> > > > > > 3. third", "> > > > > > 4. fourth"].join("\n");
+
+    expect(JSON.stringify(parseTelegramBlocks(input))).toContain(
+      JSON.stringify({ type: "plain", text: "3. third\n4. fourth" }),
+    );
+  });
+
   it("keeps a quote nested inside a quote", () => {
     const input = ["> outer", ">", "> > inner"].join("\n");
 

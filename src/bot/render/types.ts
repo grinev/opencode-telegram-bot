@@ -51,7 +51,7 @@ export type TelegramBlock =
   | { type: "paragraph"; inlines: InlineNode[] }
   | { type: "heading"; level: number; inlines: InlineNode[] }
   | { type: "blockquote"; blocks: TelegramBlock[] }
-  /** `start` continues the numbering when a list is written out in pieces. */
+  /** `start` is the number of the first item when it is not 1. */
   | { type: "list"; ordered: boolean; items: TelegramListItem[]; start?: number }
   | { type: "code"; language?: string | undefined; text: string }
   /** A display formula in LaTeX; rendered by Telegram as a native math block. */
