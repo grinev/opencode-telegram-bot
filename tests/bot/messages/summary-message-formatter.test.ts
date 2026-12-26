@@ -572,6 +572,28 @@ describe("bot/messages/summary-message-formatter", () => {
     expect(oversized).toBeNull();
   });
 
+  it("keeps changed lines that start with -- or ++ in edit payloads", () => {
+    const diff = [
+      "Index: db/schema.sql",
+      "===================================================================",
+      "--- db/schema.sql",
+      "+++ db/schema.sql",
+      "@@ -1,3 +1,3 @@",
+      "--- old comment",
+      "+-- new comment",
+      "---counter;",
+      "+++counter;",
+      " SELECT 1;",
+    ].join("\n");
+    const body = prepareCodeFile(diff, "db/schema.sql", "edit")?.buffer.toString("utf8") ?? "";
+
+    expect(body.split("\n\n").pop()).toBe(
+      ["- -- old comment", "+ -- new comment", "- --counter;", "+ ++counter;", " SELECT 1;"].join(
+        "\n",
+      ),
+    );
+  });
+
   it("starts file payloads with a UTF-8 BOM so readers do not guess the system code page", () => {
     const writeFile = prepareCodeFile("const x = 1;", "src/app.ts", "write");
     expect(writeFile?.buffer.subarray(0, 3).toString("hex")).toBe("efbbbf");
@@ -667,6 +689,23 @@ describe("bot/messages/summary-message-formatter", () => {
       );
 
       expect(text).toBe("🩹 apply_patch src/main/ChatConfig.kt (+2 -1)");
+    });
+
+    it("counts changed lines that start with -- or ++", () => {
+      const diff = [
+        "--- db/schema.sql",
+        "+++ db/schema.sql",
+        "@@ -1,3 +1,2 @@",
+        "--- first comment",
+        "--- second comment",
+        "+++counter;",
+        " SELECT 1;",
+      ].join("\n");
+      const text = formatToolInfo(
+        patchInfo("completed", { metadata: { files: [{ relativePath: "db/schema.sql", diff }] } }),
+      );
+
+      expect(text).toBe("🩹 apply_patch db/schema.sql (+1 -2)");
     });
 
     it("lists every file of a multi-file patch on its own line", () => {
