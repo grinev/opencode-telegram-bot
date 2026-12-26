@@ -247,17 +247,29 @@ function formatDiffLineInfo(filediff: {
   return parts.length > 0 ? ` (${parts.join(" ")})` : "";
 }
 
-function countDiffChangesFromText(text: string): { additions: number; deletions: number } {
+/**
+ * A `---`/`+++` file header is always a pair of adjacent lines. On its own, such a line is a change
+ * whose content starts with `--` or `++`, like a removed SQL comment.
+ */
+function isDiffFileHeader(lines: string[], index: number): boolean {
+  const isPairAt = (start: number): boolean =>
+    Boolean(lines[start]?.startsWith("--- ") && lines[start + 1]?.startsWith("+++ "));
+  return isPairAt(index) || isPairAt(index - 1);
+}
+
+export function countDiffChangesFromText(text: string): { additions: number; deletions: number } {
   let additions = 0;
   let deletions = 0;
+  const lines = text.split("\n");
 
-  for (const line of text.split("\n")) {
-    if (line.startsWith("+") && !line.startsWith("+++")) {
-      additions++;
+  for (const [index, line] of lines.entries()) {
+    if (isDiffFileHeader(lines, index)) {
       continue;
     }
 
-    if (line.startsWith("-") && !line.startsWith("---")) {
+    if (line.startsWith("+")) {
+      additions++;
+    } else if (line.startsWith("-")) {
       deletions++;
     }
   }
@@ -524,11 +536,11 @@ function formatDiff(diff: string): string {
   const lines = diff.split("\n");
   const formattedLines: string[] = [];
 
-  for (const line of lines) {
+  for (const [index, line] of lines.entries()) {
     if (line.startsWith("@@")) {
       continue;
     }
-    if (line.startsWith("---") || line.startsWith("+++")) {
+    if (isDiffFileHeader(lines, index)) {
       continue;
     }
     if (line.startsWith("Index:")) {
