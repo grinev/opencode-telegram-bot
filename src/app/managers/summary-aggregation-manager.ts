@@ -2,6 +2,7 @@ import { Event, ToolState } from "@opencode-ai/sdk/v2";
 import type { Bot } from "grammy";
 import type { CodeFileData } from "../formatters/summary-formatter.js";
 import {
+  countDiffChangesFromText,
   formatPatchFileLine,
   getPatchFileChanges,
   normalizePathForDisplay,
@@ -376,24 +377,6 @@ function extractFirstUpdatedFileFromTitle(title: string): string {
     }
   }
   return "";
-}
-
-function countDiffChangesFromText(text: string): { additions: number; deletions: number } {
-  let additions = 0;
-  let deletions = 0;
-
-  for (const line of text.split("\n")) {
-    if (line.startsWith("+") && !line.startsWith("+++")) {
-      additions++;
-      continue;
-    }
-
-    if (line.startsWith("-") && !line.startsWith("---")) {
-      deletions++;
-    }
-  }
-
-  return { additions, deletions };
 }
 
 function normalizeSnapshotValue(value: unknown): unknown {

@@ -4,6 +4,7 @@ import {
   formatSummaryWithMode,
 } from "../../../src/bot/messages/summary-message-formatter.js";
 import {
+  countDiffChangesFromText,
   formatCollapsedTodoSnapshot,
   formatCompactToolActivity,
   formatRunningTaskLine,
@@ -549,9 +550,9 @@ describe("bot/messages/summary-message-formatter", () => {
     expect(writeFile?.buffer.toString("utf8")).toContain("Write File/Path: src/app.ts");
 
     const diff = [
-      "@@ -1,2 +1,2 @@",
       "--- a/src/app.ts",
       "+++ b/src/app.ts",
+      "@@ -1,2 +1,2 @@",
       " line1",
       "-line2",
       "+line2-updated",
@@ -570,6 +571,53 @@ describe("bot/messages/summary-message-formatter", () => {
 
     const oversized = prepareCodeFile("a".repeat(101 * 1024), "src/large.ts", "write");
     expect(oversized).toBeNull();
+  });
+
+  it("keeps changed lines that start with -- or ++ in edit payloads", () => {
+    const diff = [
+      "Index: db/schema.sql",
+      "===================================================================",
+      "--- db/schema.sql",
+      "+++ db/schema.sql",
+      "@@ -1,3 +1,3 @@",
+      "--- old comment",
+      "+-- new comment",
+      "---counter;",
+      "+++counter;",
+      " SELECT 1;",
+    ].join("\n");
+    const body = prepareCodeFile(diff, "db/schema.sql", "edit")?.buffer.toString("utf8") ?? "";
+
+    expect(body.split("\n\n").pop()).toBe(
+      ["- -- old comment", "+ -- new comment", "- --counter;", "+ ++counter;", " SELECT 1;"].join(
+        "\n",
+      ),
+    );
+  });
+
+  it("drops the header of every file in a diff but no change that looks like one", () => {
+    const diff = [
+      "--- a/one.c",
+      "+++ b/one.c",
+      "@@ -1,2 +1,2 @@",
+      " int counter;",
+      "--- counter;",
+      "+++ counter;",
+      "--- a/two.c",
+      "+++ b/two.c",
+      "@@ -1 +1 @@",
+      "--- total;",
+      "+++ total;",
+    ].join("\n");
+    const body = prepareCodeFile(diff, "one.c", "edit")?.buffer.toString("utf8") ?? "";
+
+    expect(body.split("\n\n").pop()).toBe(
+      [" int counter;", "- -- counter;", "+ ++ counter;", "- -- total;", "+ ++ total;"].join("\n"),
+    );
+    expect(countDiffChangesFromText(diff)).toEqual({ additions: 2, deletions: 2 });
+
+    const patchText = "*** Update File: one.c\n@@\n--- counter;\n+++ counter;\n*** End Patch";
+    expect(countDiffChangesFromText(patchText)).toEqual({ additions: 1, deletions: 1 });
   });
 
   it("starts file payloads with a UTF-8 BOM so readers do not guess the system code page", () => {
@@ -667,6 +715,23 @@ describe("bot/messages/summary-message-formatter", () => {
       );
 
       expect(text).toBe("🩹 apply_patch src/main/ChatConfig.kt (+2 -1)");
+    });
+
+    it("counts changed lines that start with -- or ++", () => {
+      const diff = [
+        "--- db/schema.sql",
+        "+++ db/schema.sql",
+        "@@ -1,3 +1,2 @@",
+        "--- first comment",
+        "--- second comment",
+        "+++counter;",
+        " SELECT 1;",
+      ].join("\n");
+      const text = formatToolInfo(
+        patchInfo("completed", { metadata: { files: [{ relativePath: "db/schema.sql", diff }] } }),
+      );
+
+      expect(text).toBe("🩹 apply_patch db/schema.sql (+1 -2)");
     });
 
     it("lists every file of a multi-file patch on its own line", () => {

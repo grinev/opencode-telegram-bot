@@ -3435,6 +3435,67 @@ describe("summary/aggregator", () => {
     ]);
   });
 
+  it("shows a change that looks like a file header in the apply_patch document and its line", () => {
+    const onToolFile = vi.fn();
+    summaryAggregator.setOnToolFile(onToolFile);
+    summaryAggregator.setSession("session-1");
+
+    summaryAggregator.processEvent({
+      type: "message.updated",
+      properties: {
+        info: {
+          id: "message-counter",
+          sessionID: "session-1",
+          role: "assistant",
+          time: { created: Date.now() },
+        },
+      },
+    } as unknown as Event);
+
+    summaryAggregator.processEvent({
+      type: "message.part.updated",
+      properties: {
+        part: {
+          id: "part-counter",
+          sessionID: "session-1",
+          messageID: "message-counter",
+          type: "tool",
+          callID: "call-apply-patch-counter",
+          tool: "apply_patch",
+          state: {
+            status: "completed",
+            title: "Success. Updated the following files:\nM src/counter.c",
+            input: { patchText: "*** Begin Patch" },
+            metadata: {
+              files: [
+                {
+                  relativePath: "src/counter.c",
+                  type: "update",
+                  diff: [
+                    "--- a/src/counter.c",
+                    "+++ b/src/counter.c",
+                    "@@ -1 +1 @@",
+                    "--- counter;",
+                    "+++ counter;",
+                  ].join("\n"),
+                },
+              ],
+            },
+          },
+        },
+      },
+    } as unknown as Event);
+
+    const filePayload = defined(onToolFile.mock.calls[0]?.[0]) as {
+      files: Array<{ fileData: { buffer: Buffer }; line?: string }>;
+    };
+    const file = defined(filePayload.files[0]);
+    expect(file.fileData.buffer.toString("utf8").split("\n\n").pop()).toBe(
+      "- -- counter;\n+ ++ counter;",
+    );
+    expect(file.line).toBe("🩹 apply_patch src/counter.c (+1 -1)");
+  });
+
   it("leaves an oversized apply_patch file as a text line and keeps the other documents", () => {
     const onToolFile = vi.fn();
     const onFileChange = vi.fn();

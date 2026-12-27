@@ -247,17 +247,46 @@ function formatDiffLineInfo(filediff: {
   return parts.length > 0 ? ` (${parts.join(" ")})` : "";
 }
 
-function countDiffChangesFromText(text: string): { additions: number; deletions: number } {
-  let additions = 0;
-  let deletions = 0;
+/**
+ * The lines of a diff without its `---`/`+++` file headers, which are adjacent pairs outside hunks.
+ * Any other such line is a change whose content starts with `--` or `++`, like a removed SQL comment.
+ */
+function getDiffLinesWithoutFileHeaders(diff: string): string[] {
+  const lines = diff.split("\n");
+  const result: string[] = [];
+  // A `--- ` line is a removal while the hunk still has lines of the old file to come
+  let oldLinesLeft = 0;
 
-  for (const line of text.split("\n")) {
-    if (line.startsWith("+") && !line.startsWith("+++")) {
-      additions++;
+  for (let index = 0; index < lines.length; index++) {
+    const line = lines[index] ?? "";
+
+    if (line.startsWith("@@")) {
+      const range = /^@@ -\d+(?:,(\d+))? /.exec(line);
+      // apply_patch hunks have no line counts, and that format has no file headers to drop
+      oldLinesLeft = range ? Number(range[1] ?? 1) : Infinity;
+    } else if (oldLinesLeft > 0) {
+      if (!line.startsWith("+") && !line.startsWith("\\")) {
+        oldLinesLeft--;
+      }
+    } else if (line.startsWith("--- ") && lines[index + 1]?.startsWith("+++ ")) {
+      index++;
       continue;
     }
 
-    if (line.startsWith("-") && !line.startsWith("---")) {
+    result.push(line);
+  }
+
+  return result;
+}
+
+export function countDiffChangesFromText(text: string): { additions: number; deletions: number } {
+  let additions = 0;
+  let deletions = 0;
+
+  for (const line of getDiffLinesWithoutFileHeaders(text)) {
+    if (line.startsWith("+")) {
+      additions++;
+    } else if (line.startsWith("-")) {
       deletions++;
     }
   }
@@ -521,14 +550,10 @@ export interface CodeFileData {
 }
 
 function formatDiff(diff: string): string {
-  const lines = diff.split("\n");
   const formattedLines: string[] = [];
 
-  for (const line of lines) {
+  for (const line of getDiffLinesWithoutFileHeaders(diff)) {
     if (line.startsWith("@@")) {
-      continue;
-    }
-    if (line.startsWith("---") || line.startsWith("+++")) {
       continue;
     }
     if (line.startsWith("Index:")) {
