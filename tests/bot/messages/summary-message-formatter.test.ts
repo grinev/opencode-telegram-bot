@@ -4,6 +4,7 @@ import {
   formatSummaryWithMode,
 } from "../../../src/bot/messages/summary-message-formatter.js";
 import {
+  countDiffChangesFromText,
   formatCollapsedTodoSnapshot,
   formatCompactToolActivity,
   formatRunningTaskLine,
@@ -549,9 +550,9 @@ describe("bot/messages/summary-message-formatter", () => {
     expect(writeFile?.buffer.toString("utf8")).toContain("Write File/Path: src/app.ts");
 
     const diff = [
-      "@@ -1,2 +1,2 @@",
       "--- a/src/app.ts",
       "+++ b/src/app.ts",
+      "@@ -1,2 +1,2 @@",
       " line1",
       "-line2",
       "+line2-updated",
@@ -592,6 +593,31 @@ describe("bot/messages/summary-message-formatter", () => {
         "\n",
       ),
     );
+  });
+
+  it("drops the header of every file in a diff but no change that looks like one", () => {
+    const diff = [
+      "--- a/one.c",
+      "+++ b/one.c",
+      "@@ -1,2 +1,2 @@",
+      " int counter;",
+      "--- counter;",
+      "+++ counter;",
+      "--- a/two.c",
+      "+++ b/two.c",
+      "@@ -1 +1 @@",
+      "--- total;",
+      "+++ total;",
+    ].join("\n");
+    const body = prepareCodeFile(diff, "one.c", "edit")?.buffer.toString("utf8") ?? "";
+
+    expect(body.split("\n\n").pop()).toBe(
+      [" int counter;", "- -- counter;", "+ ++ counter;", "- -- total;", "+ ++ total;"].join("\n"),
+    );
+    expect(countDiffChangesFromText(diff)).toEqual({ additions: 2, deletions: 2 });
+
+    const patchText = "*** Update File: one.c\n@@\n--- counter;\n+++ counter;\n*** End Patch";
+    expect(countDiffChangesFromText(patchText)).toEqual({ additions: 1, deletions: 1 });
   });
 
   it("starts file payloads with a UTF-8 BOM so readers do not guess the system code page", () => {

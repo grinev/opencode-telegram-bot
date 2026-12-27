@@ -248,25 +248,42 @@ function formatDiffLineInfo(filediff: {
 }
 
 /**
- * A `---`/`+++` file header is always a pair of adjacent lines. On its own, such a line is a change
- * whose content starts with `--` or `++`, like a removed SQL comment.
+ * The lines of a diff without its `---`/`+++` file headers, which are adjacent pairs outside hunks.
+ * Any other such line is a change whose content starts with `--` or `++`, like a removed SQL comment.
  */
-function isDiffFileHeader(lines: string[], index: number): boolean {
-  const isPairAt = (start: number): boolean =>
-    Boolean(lines[start]?.startsWith("--- ") && lines[start + 1]?.startsWith("+++ "));
-  return isPairAt(index) || isPairAt(index - 1);
+function getDiffLinesWithoutFileHeaders(diff: string): string[] {
+  const lines = diff.split("\n");
+  const result: string[] = [];
+  // A `--- ` line is a removal while the hunk still has lines of the old file to come
+  let oldLinesLeft = 0;
+
+  for (let index = 0; index < lines.length; index++) {
+    const line = lines[index] ?? "";
+
+    if (line.startsWith("@@")) {
+      const range = /^@@ -\d+(?:,(\d+))? /.exec(line);
+      // apply_patch hunks have no line counts, and that format has no file headers to drop
+      oldLinesLeft = range ? Number(range[1] ?? 1) : Infinity;
+    } else if (oldLinesLeft > 0) {
+      if (!line.startsWith("+") && !line.startsWith("\\")) {
+        oldLinesLeft--;
+      }
+    } else if (line.startsWith("--- ") && lines[index + 1]?.startsWith("+++ ")) {
+      index++;
+      continue;
+    }
+
+    result.push(line);
+  }
+
+  return result;
 }
 
 export function countDiffChangesFromText(text: string): { additions: number; deletions: number } {
   let additions = 0;
   let deletions = 0;
-  const lines = text.split("\n");
 
-  for (const [index, line] of lines.entries()) {
-    if (isDiffFileHeader(lines, index)) {
-      continue;
-    }
-
+  for (const line of getDiffLinesWithoutFileHeaders(text)) {
     if (line.startsWith("+")) {
       additions++;
     } else if (line.startsWith("-")) {
@@ -533,14 +550,10 @@ export interface CodeFileData {
 }
 
 function formatDiff(diff: string): string {
-  const lines = diff.split("\n");
   const formattedLines: string[] = [];
 
-  for (const [index, line] of lines.entries()) {
+  for (const line of getDiffLinesWithoutFileHeaders(diff)) {
     if (line.startsWith("@@")) {
-      continue;
-    }
-    if (isDiffFileHeader(lines, index)) {
       continue;
     }
     if (line.startsWith("Index:")) {
