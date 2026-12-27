@@ -187,9 +187,14 @@ function extractTableCellPlainText(cell: TableCell): string {
   return extractInlinePlainText(cell.children);
 }
 
-function extractListItemPlainText(item: ListItem, index: number, ordered: boolean): string {
+function extractListItemPlainText(
+  item: ListItem,
+  index: number,
+  ordered: boolean,
+  start: number,
+): string {
   const prefix = item.checked === true ? "✅ " : item.checked === false ? "🔲 " : "";
-  const marker = ordered ? `${index + 1}. ` : "- ";
+  const marker = ordered ? `${start + index}. ` : "- ";
   const body = item.children.map(extractBlockPlainText).filter(Boolean).join("\n");
 
   return `${marker}${prefix}${body}`.trimEnd();
@@ -208,7 +213,9 @@ function extractBlockPlainText(node: RootContent | ListItem): string {
         .join("\n");
     case "list":
       return node.children
-        .map((item, index) => extractListItemPlainText(item, index, Boolean(node.ordered)))
+        .map((item, index) =>
+          extractListItemPlainText(item, index, Boolean(node.ordered), node.start ?? 1),
+        )
         .filter(Boolean)
         .join("\n");
     case "listItem":
@@ -518,7 +525,10 @@ function parseListBlock(node: List, depth: number, context?: ImageContext): Tele
     return [];
   }
 
-  return [{ type: "list", ordered: Boolean(node.ordered), items }];
+  const start = node.start ?? 1;
+  return [
+    { type: "list", ordered: Boolean(node.ordered), items, ...(start !== 1 ? { start } : {}) },
+  ];
 }
 
 /** Fence languages that Telegram renders as a native formula instead of a code block. */

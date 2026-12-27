@@ -142,10 +142,17 @@ describe("bot/render/rich-blocks", () => {
       ).toEqual({ type: "paragraph", text: ["7. ", "seventh", "\n8. ", "eighth"] });
     });
 
-    it("renumbers an ordered list that markdown started elsewhere", () => {
+    it("keeps the number that an ordered list starts at in markdown", () => {
       expect(toRichBlock(parseSingleBlock("5. fifth\n6. sixth"))).toMatchObject({
         type: "paragraph",
-        text: ["1. ", "fifth", "\n2. ", "sixth"],
+        text: ["5. ", "fifth", "\n6. ", "sixth"],
+      });
+    });
+
+    it("keeps an ordered list that starts at zero", () => {
+      expect(toRichBlock(parseSingleBlock("0. zeroth\n1. first"))).toMatchObject({
+        type: "paragraph",
+        text: ["0. ", "zeroth", "\n1. ", "first"],
       });
     });
 

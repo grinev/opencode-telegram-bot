@@ -35,6 +35,56 @@ describe("bot/render/pipeline", () => {
     ]);
   });
 
+  it.each([
+    ["a code block", "```sh\nnpm ci\n```"],
+    ["a paragraph", "Then wait."],
+    ["a bullet list", "- note"],
+  ])("keeps the step numbers when %s stands between the steps", (_name, between) => {
+    const markdown = ["1. one", between, "2. two", between, "3. three", "4. four"].join("\n\n");
+
+    const plainText = renderTelegramBlocks(markdown).map((rendered) => rendered.plainText);
+
+    expect(plainText.filter((text) => /^\d/.test(text))).toEqual([
+      "1. one",
+      "2. two",
+      "3. three\n4. four",
+    ]);
+  });
+
+  it("starts at 1 again when the markdown does", () => {
+    const markdown = ["1. one", "2. two", "", "Next part:", "", "1. first", "2. second"].join("\n");
+
+    expect(renderTelegramBlocks(markdown).map((rendered) => rendered.block)).toEqual([
+      { type: "paragraph", text: ["1. ", "one", "\n2. ", "two"] },
+      { type: "paragraph", text: "Next part:" },
+      { type: "paragraph", text: ["1. ", "first", "\n2. ", "second"] },
+    ]);
+  });
+
+  it("keeps the start of a numbered list nested in a numbered item", () => {
+    const markdown = ["2. two", "", "   3. sub c", "   4. sub d", "", "3. three"].join("\n");
+
+    expect(renderTelegramBlocks(markdown)).toEqual([
+      {
+        block: {
+          type: "paragraph",
+          text: ["2. ", "two", "\n   3. sub c\n   4. sub d", "\n3. ", "three"],
+        },
+        plainText: "2. two\n   3. sub c\n   4. sub d\n3. three",
+      },
+    ]);
+  });
+
+  it("continues from the markdown number after content is lifted out of an item", () => {
+    const markdown = ["4. four", "   - child", "5. five"].join("\n");
+
+    expect(renderTelegramBlocks(markdown).map((rendered) => rendered.block)).toEqual([
+      { type: "paragraph", text: ["4. ", "four"] },
+      { type: "list", items: [{ blocks: [{ type: "paragraph", text: "child" }] }] },
+      { type: "paragraph", text: ["5. ", "five"] },
+    ]);
+  });
+
   it("keeps a sub-list that is written out as text indented inside its item", () => {
     const markdown = ["1. one", "   1. sub a", "   2. sub b", "2. two"].join("\n");
 
