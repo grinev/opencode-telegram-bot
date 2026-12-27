@@ -89,6 +89,7 @@ describe("bot Telegram 5xx retry policy", () => {
       "sendRichMessage",
       "sendDocument",
       "sendAudio",
+      "sendVoice",
       "deleteMessage",
       "unknownMethod",
     ]) {
@@ -110,12 +111,25 @@ describe("bot Telegram 5xx retry policy", () => {
     expect(mocked.fetch).toHaveBeenCalledTimes(2);
   });
 
-  it("does not retry a transient server error when creating a message", async () => {
-    mocked.fetch.mockResolvedValueOnce(telegramApiResponse(502));
+  it.each(["sendMessage", "sendVoice"] as const)(
+    "does not retry a transient server error for %s",
+    async (method) => {
+      mocked.fetch.mockResolvedValueOnce(telegramApiResponse(502));
+      const bot = createBot(container);
+
+      await expect(bot.api[method](123, "test")).rejects.toMatchObject({ error_code: 502 });
+      expect(mocked.fetch).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  it("counts a successful voice send as a chat delivery for outage notices", async () => {
+    vi.useFakeTimers();
+    mocked.fetch.mockResolvedValueOnce(telegramApiResponse(200, { message_id: 1 }));
     const bot = createBot(container);
 
-    await expect(bot.api.sendMessage(123, "hello")).rejects.toMatchObject({ error_code: 502 });
-    expect(mocked.fetch).toHaveBeenCalledTimes(1);
+    await bot.api.sendVoice(123, "voice-file-id");
+
+    expect(telegramOutageNoticeService.msUntilAllowedSend()).toBe(1000);
   });
 
   it("retries a rate limit error when creating a message", async () => {
