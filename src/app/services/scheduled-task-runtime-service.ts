@@ -1,6 +1,7 @@
 import type { Bot, Context } from "grammy";
 import { config } from "../../config.js";
 import { t } from "../../i18n/index.js";
+import { clipText, sliceOnSafeBoundary } from "../../utils/error-format.js";
 import { logger } from "../../utils/logger.js";
 import { safeBackgroundTask } from "../../utils/safe-background-task.js";
 import {
@@ -23,6 +24,7 @@ import type { QueuedScheduledTaskDelivery, ScheduledTask } from "../types/schedu
 
 const MAX_TIMER_DELAY_MS = 2_147_483_647;
 const TASK_DESCRIPTION_PREVIEW_LENGTH = 64;
+const TELEGRAM_TEXT_MESSAGE_LIMIT = 4096;
 const RESTART_INTERRUPTED_ERROR = "Interrupted by bot restart during scheduled task execution.";
 
 export interface ScheduledTaskDeliverySender {
@@ -35,7 +37,7 @@ function normalizeTaskPrompt(prompt: string): string {
     return normalized;
   }
 
-  return `${normalized.slice(0, TASK_DESCRIPTION_PREVIEW_LENGTH)}...`;
+  return `${sliceOnSafeBoundary(normalized, TASK_DESCRIPTION_PREVIEW_LENGTH)}...`;
 }
 
 function calculateElapsedMs(startedAt: string, finishedAt: string): number {
@@ -82,16 +84,18 @@ function buildErrorDelivery(
   runAt: string,
   errorMessage: string,
 ): QueuedScheduledTaskDelivery {
+  const notificationText = t("task.run.error", {
+    description: normalizeTaskPrompt(task.prompt),
+    error: errorMessage,
+  });
+
   return {
     taskId: task.id,
     scheduleSummary: task.scheduleSummary,
     prompt: task.prompt,
     runAt,
     status: "error",
-    notificationText: t("task.run.error", {
-      description: normalizeTaskPrompt(task.prompt),
-      error: errorMessage,
-    }),
+    notificationText: clipText(notificationText, TELEGRAM_TEXT_MESSAGE_LIMIT),
   };
 }
 

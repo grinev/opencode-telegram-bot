@@ -1,6 +1,7 @@
 import { config } from "../../config.js";
 import { t } from "../../i18n/index.js";
 import { opencodeClient } from "../../opencode/client.js";
+import { clipText } from "../../utils/error-format.js";
 import { logger } from "../../utils/logger.js";
 import { extractErrorMessage } from "../../utils/opencode-error.js";
 import { checkFolderPresence } from "./folder-presence-service.js";
@@ -21,15 +22,23 @@ const COMPLETED_EMPTY_RESULT_RECHECK_INTERVAL_MS = 500;
 const MAX_COMPLETED_EMPTY_RESULT_RECHECKS = 3;
 const MODELS_DOCS_URL = "https://opencode.ai/docs/config/#models";
 const EXECUTION_TIMEOUT_ERROR_PREFIX = "Scheduled task exceeded bot execution timeout";
+const MAX_INTERACTIVE_ERROR_LENGTH = 4096;
 const INTERACTIVE_PERMISSION_REJECT_MESSAGE =
   "Scheduled task cannot continue because it requires interactive permission.";
 
 type InteractiveRequestKind = "question" | "permission";
 
+type PendingQuestion = {
+  question: string;
+  header?: string;
+  options?: Array<{ label: string; description?: string }>;
+  multiple?: boolean;
+};
+
 type PendingQuestionRequest = {
   id: string;
   sessionID: string;
-  questions?: unknown[];
+  questions?: PendingQuestion[];
 };
 
 type PendingPermissionRequest = {
@@ -75,15 +84,18 @@ class ScheduledTaskEmptyAssistantResponseError extends Error {
 }
 
 class ScheduledTaskInteractiveRequestError extends Error {
-  constructor(kind: InteractiveRequestKind) {
-    super(
-      t(
-        kind === "question"
-          ? "task.run.error.interactive_question"
-          : "task.run.error.interactive_permission",
-      ),
+  readonly baseMessage: string;
+
+  constructor(kind: InteractiveRequestKind, details: string) {
+    const baseMessage = t(
+      kind === "question"
+        ? "task.run.error.interactive_question"
+        : "task.run.error.interactive_permission",
     );
+    const message = details ? `${baseMessage}\n\n${details}` : baseMessage;
+    super(clipText(message, MAX_INTERACTIVE_ERROR_LENGTH));
     this.name = "ScheduledTaskInteractiveRequestError";
+    this.baseMessage = baseMessage;
   }
 }
 
@@ -123,6 +135,10 @@ function normalizeScheduledTaskErrorMessage(message: string): string {
 }
 
 function toErrorMessage(error: unknown): string {
+  if (error instanceof ScheduledTaskInteractiveRequestError) {
+    return error.message;
+  }
+
   const message = extractErrorMessage(error);
   if (message) {
     return normalizeScheduledTaskErrorMessage(message);
@@ -372,6 +388,59 @@ async function abortScheduledTaskSession(sessionId: string, directory: string): 
   }
 }
 
+function nonBlankText(value: unknown): string {
+  return typeof value === "string" && value.trim() ? value : "";
+}
+
+function formatQuestionDetails(questions: PendingQuestionRequest["questions"]): string {
+  if (!Array.isArray(questions)) {
+    return "";
+  }
+
+  const lines: string[] = [];
+  let questionNumber = 0;
+  for (const question of questions) {
+    const text = nonBlankText(question?.question);
+    if (!text) {
+      continue;
+    }
+
+    questionNumber += 1;
+    const header = nonBlankText(question.header);
+    const heading = header && header !== text ? ` (${header})` : "";
+    const marker =
+      question.multiple === true ? `[${t("task.run.error.question_multi_select")}] ` : "";
+    lines.push(`${questionNumber}. ${marker}${text}${heading}`);
+
+    if (Array.isArray(question.options)) {
+      for (const option of question.options) {
+        const label = nonBlankText(option?.label);
+        if (label) {
+          const description = nonBlankText(option.description);
+          lines.push(`  - ${label}${description ? ` — ${description}` : ""}`);
+        }
+      }
+    }
+  }
+
+  return lines.join("\n");
+}
+
+function formatPermissionDetails(request: PendingPermissionRequest): string {
+  const permission = nonBlankText(request.permission);
+  const lines = permission ? [permission] : [];
+  if (Array.isArray(request.patterns)) {
+    for (const entry of request.patterns) {
+      const pattern = nonBlankText(entry);
+      if (pattern) {
+        lines.push(`  - ${pattern}`);
+      }
+    }
+  }
+
+  return lines.join("\n");
+}
+
 async function failIfInteractiveRequest(
   taskId: string,
   sessionId: string,
@@ -382,23 +451,27 @@ async function failIfInteractiveRequest(
     return;
   }
 
+  const questions =
+    interactiveRequest.kind === "question" ? interactiveRequest.request.questions : undefined;
+  const details =
+    interactiveRequest.kind === "question"
+      ? formatQuestionDetails(questions)
+      : formatPermissionDetails(interactiveRequest.request);
+  const error = new ScheduledTaskInteractiveRequestError(interactiveRequest.kind, details);
+
   logger.warn("[ScheduledTaskExecutor] Scheduled task requested interactive action", {
     taskId,
     sessionId,
     directory,
     kind: interactiveRequest.kind,
     requestId: interactiveRequest.request.id,
-    ...(interactiveRequest.kind === "question"
-      ? { questionCount: interactiveRequest.request.questions?.length ?? 0 }
-      : {
-          permission: interactiveRequest.request.permission,
-          patterns: interactiveRequest.request.patterns,
-        }),
+    message: error.message,
+    ...(Array.isArray(questions) ? { questionCount: questions.length } : {}),
   });
 
   await rejectInteractiveRequest(interactiveRequest, directory);
   await abortScheduledTaskSession(sessionId, directory);
-  throw new ScheduledTaskInteractiveRequestError(interactiveRequest.kind);
+  throw error;
 }
 
 async function loadAssistantResult(
@@ -613,8 +686,10 @@ export async function executeScheduledTask(
       );
     }
 
+    const loggedMessage =
+      error instanceof ScheduledTaskInteractiveRequestError ? error.baseMessage : errorMessage;
     logger.warn(
-      `[ScheduledTaskExecutor] Task execution failed: id=${task.id}, message=${errorMessage}`,
+      `[ScheduledTaskExecutor] Task execution failed: id=${task.id}, message=${loggedMessage}`,
     );
 
     return {

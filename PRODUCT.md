@@ -253,6 +253,7 @@ Agent picker behavior:
 - [x] Search skills by full name or description in `/skills`, with paginated results and the existing confirmation
 - [x] Scheduled task creation flow (`/task`), remembering the agent selected at creation and showing it (alongside the model) in the task confirmation and task details
 - [x] Scheduled task runtime execution with deferred Telegram delivery and conditional `[SILENT]` result suppression
+- [x] When a scheduled task stops for an interactive request, Telegram and the bot log show the questions and options or the permission name and patterns; long errors fit in one plain-text Telegram message
 - [x] Scheduled task list and deletion flow (`/tasklist`), with individual recurring tasks enabled or disabled without deleting them
 - [x] Persistent settings between restarts (`settings.json`)
 - [x] UI localization support via i18n files

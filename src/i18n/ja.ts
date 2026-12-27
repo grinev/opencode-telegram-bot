@@ -720,6 +720,7 @@ export const ja: I18nDictionary = {
     "定期タスクが対話的な質問を要求したため、無人では続行できません。",
   "task.run.error.interactive_permission":
     "定期タスクが対話的な権限の承認を要求したため、無人では続行できません。",
+  "task.run.error.question_multi_select": "複数選択可",
 
   "tasklist.empty": "📭 定期タスクはまだありません。",
   "tasklist.select": "定期タスクを選択してください：",

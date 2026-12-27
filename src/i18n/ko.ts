@@ -658,6 +658,7 @@ export const ko: I18nDictionary = {
     "예약 작업이 대화형 질문을 요청하여 무인 실행을 계속할 수 없습니다.",
   "task.run.error.interactive_permission":
     "예약 작업이 대화형 권한 승인을 요청하여 무인 실행을 계속할 수 없습니다.",
+  "task.run.error.question_multi_select": "복수 선택 가능",
 
   "tasklist.empty": "📭 아직 예약 작업이 없습니다.",
   "tasklist.select": "예약 작업을 선택하세요:",

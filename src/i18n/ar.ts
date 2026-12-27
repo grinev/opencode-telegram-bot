@@ -636,6 +636,7 @@ export const ar: I18nDictionary = {
     "طلبت المهمة المجدولة سؤالًا تفاعليًا ولا يمكنها المتابعة دون تدخل المستخدم.",
   "task.run.error.interactive_permission":
     "طلبت المهمة المجدولة صلاحية تفاعلية ولا يمكنها المتابعة دون تدخل المستخدم.",
+  "task.run.error.question_multi_select": "يمكن اختيار أكثر من إجابة",
   "tasklist.empty": "📭 لا توجد مهام مجدولة حتى الآن.",
   "tasklist.select": "اختر مهمة مجدولة:",
   "task.scheduling": "Scheduling",

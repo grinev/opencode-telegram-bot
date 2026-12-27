@@ -659,6 +659,7 @@ export const it: I18nDictionary = {
     "L'attività pianificata ha richiesto una domanda interattiva e non può proseguire senza supervisione.",
   "task.run.error.interactive_permission":
     "L'attività pianificata ha richiesto un permesso interattivo e non può proseguire senza supervisione.",
+  "task.run.error.question_multi_select": "Sono ammesse più risposte",
 
   "tasklist.empty": "📭 Nessuna attività pianificata.",
   "tasklist.select": "Seleziona un'attività pianificata:",

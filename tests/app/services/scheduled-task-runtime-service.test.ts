@@ -425,6 +425,93 @@ describe("app/services/scheduled-task-runtime-service", () => {
     }
   });
 
+  it("flushes a bounded interactive error as one raw message after the foreground becomes idle", async () => {
+    const { ScheduledTaskRuntime } =
+      await import("../../../src/app/services/scheduled-task-runtime-service.js");
+    const { ForegroundSessionState } =
+      await import("../../../src/app/managers/foreground-session-state-manager.js");
+    const foregroundSessionState = new ForegroundSessionState();
+    const runtime = new ScheduledTaskRuntime(foregroundSessionState);
+    const explanation =
+      "Scheduled task requested an interactive question and cannot continue unattended.";
+    const firstDetail = "\n\n1. Continue?\n  - **Yes** 🧪";
+    const errorPrefix = explanation + firstDetail;
+    const errorMessage = errorPrefix + "🧪".repeat(Math.floor((4096 - errorPrefix.length) / 2));
+    const prompt = "x".repeat(63) + "🔧 extra";
+    mocked.tasks = [createTask({ prompt })];
+    mocked.executeScheduledTaskMock.mockResolvedValue({
+      status: "error",
+      finishedAt: "2026-03-16T10:01:00.000Z",
+      resultText: null,
+      errorMessage,
+    });
+
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-03-16T10:00:00.000Z"));
+    foregroundSessionState.markBusy("session-1", "D:\\Projects\\Repo");
+
+    try {
+      await runtime.initialize({ api: {} } as Bot<Context>, await createDeliverySender());
+      await vi.advanceTimersByTimeAsync(0);
+      expect(mocked.tasks[0]?.lastError).toBe(errorMessage);
+      expect(mocked.sendBotTextMock).not.toHaveBeenCalled();
+
+      foregroundSessionState.markIdle("session-1");
+      await runtime.flushDeferredDeliveries();
+
+      const notice = `🔴 Scheduled task failed: ${"x".repeat(63)}...\n\nError: ${errorPrefix}`;
+      expect(mocked.sendBotTextMock).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({
+          chatId: 777,
+          format: "raw",
+          text: expect.stringContaining(notice),
+        }),
+      );
+      const text: string = defined(mocked.sendBotTextMock.mock.calls[0])[0].text;
+      expect(text.length).toBeLessThanOrEqual(4096);
+      expect(text.endsWith("...")).toBe(true);
+      expect(Buffer.from(text, "utf8").toString("utf8")).toBe(text);
+    } finally {
+      runtime.shutdown();
+      vi.useRealTimers();
+    }
+  });
+
+  it("bounds ordinary execution errors before direct delivery", async () => {
+    const { ScheduledTaskRuntime } =
+      await import("../../../src/app/services/scheduled-task-runtime-service.js");
+    const { ForegroundSessionState } =
+      await import("../../../src/app/managers/foreground-session-state-manager.js");
+    const runtime = new ScheduledTaskRuntime(new ForegroundSessionState());
+    const sendMessage = vi.fn();
+    mocked.tasks = [createTask()];
+    mocked.executeScheduledTaskMock.mockResolvedValue({
+      status: "error",
+      finishedAt: "2026-03-16T10:01:00.000Z",
+      resultText: null,
+      errorMessage: "Server error: " + "界".repeat(5000),
+    });
+
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-03-16T10:00:00.000Z"));
+
+    try {
+      await runtime.initialize({ api: { sendMessage } } as unknown as Bot<Context>);
+      await vi.advanceTimersByTimeAsync(0);
+
+      expect(sendMessage).toHaveBeenCalledExactlyOnceWith(
+        777,
+        expect.stringContaining("Error: Server error: 界"),
+      );
+      const text: string = defined(sendMessage.mock.calls[0])[1];
+      expect(text).toHaveLength(4096);
+      expect(text.endsWith("...")).toBe(true);
+    } finally {
+      runtime.shutdown();
+      vi.useRealTimers();
+    }
+  });
+
   it("keeps recurring task after execution error and schedules next run", async () => {
     ({ ScheduledTaskRuntime: ScheduledTaskRuntimeClass } =
       await import("../../../src/app/services/scheduled-task-runtime-service.js"));
