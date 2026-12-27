@@ -185,7 +185,7 @@ After confirming manual context compaction in Telegram, the bot remains responsi
 
 On OpenCode V2, sessions, projects and worktrees whose folder the server reports as no longer existing are left out of `/recent`, `/sessions`, `/projects` and `/worktree`. A current project in such a folder stays selected and named in `/status` and the bottom keyboard; a prompt, `/new` or `/task` there answers that the folder is gone and points to `/projects` (or to `/worktree` for a worktree whose main repository still exists, where `/worktree` then lists that repository's worktrees) instead of reaching OpenCode. A scheduled task in such a folder fails each run with that reason and stays in the list.
 
-Text messages (non-commands) are treated as prompts for OpenCode only when no blocking interaction is active. Voice/audio messages are transcribed and then sent as prompts when STT is configured. When TTS mode in `/settings` is set to `all`, completed assistant replies include a generated audio file if TTS is configured. When it is set to `auto`, audio replies are sent only after voice/audio prompts.
+Text messages (non-commands) are treated as prompts for OpenCode only when no blocking interaction is active. Voice/audio messages are transcribed and then sent as prompts when STT is configured. When TTS mode in `/settings` is set to `all` and TTS is configured, completed assistant replies are also sent as Telegram voice messages. When it is set to `auto`, voice replies are sent only after voice/audio prompts.
 
 Interaction routing rules:
 
@@ -263,7 +263,7 @@ Agent picker behavior:
 - [x] Text file attachments support (send code/config/log files from Telegram to OpenCode)
 - [x] Unsupported document fallback: files the model cannot ingest are saved unchanged to a local inbox and passed to the agent by absolute path, with clear size/save failures and retention-based cleanup
 - [x] Voice/audio transcription via Whisper-compatible APIs (OpenAI/Groq/Together and compatible providers)
-- [x] Optional audio replies with `/settings` modes via OpenAI-compatible APIs
+- [x] Optional Telegram voice replies with `/settings` modes via the configured TTS provider
 - [x] Dynamic subagent activity display during task execution
 - [x] Git worktree switching and main-project status display for git repositories (`/worktree`)
 - [x] Create new OpenCode projects directly from Telegram

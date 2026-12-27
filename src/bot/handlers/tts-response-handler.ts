@@ -4,13 +4,13 @@ import { t } from "../../i18n/index.js";
 import { logger } from "../../utils/logger.js";
 import { getPromptResponseMode } from "./prompt.js";
 
-interface TelegramAudioApi {
-  sendAudio: (chatId: number, audio: InputFile) => Promise<unknown>;
+interface TelegramTtsApi {
+  sendVoice: (chatId: number, voice: InputFile) => Promise<unknown>;
   sendMessage: (chatId: number, text: string) => Promise<unknown>;
 }
 
 interface SendTtsResponseParams {
-  api: TelegramAudioApi;
+  api: TelegramTtsApi;
   sessionId: string;
   chatId: number;
   text: string;
@@ -41,7 +41,7 @@ export async function sendTtsResponseForSession({
       return false;
     }
 
-    await api.sendAudio(chatId, new InputFile(prepared.speech.buffer, prepared.speech.filename));
+    await api.sendVoice(chatId, new InputFile(prepared.speech.buffer, prepared.speech.filename));
     logger.info(`[TTS] Sent audio reply for session ${sessionId}`);
     return true;
   } catch (error) {

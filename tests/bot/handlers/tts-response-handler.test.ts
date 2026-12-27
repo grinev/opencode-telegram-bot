@@ -21,7 +21,7 @@ describe("bot/handlers/tts-response-handler", () => {
   afterEach(() => clearPromptResponseMode("session-1"));
 
   it("speaks every assistant reply until the turn response mode is cleared", async () => {
-    const sendAudioMock = vi.fn().mockResolvedValue(undefined);
+    const sendVoiceMock = vi.fn().mockResolvedValue(undefined);
     const sendMessageMock = vi.fn().mockResolvedValue(undefined);
     const synthesizeSpeechMock = vi.fn().mockResolvedValue({
       buffer: Buffer.from("mp3"),
@@ -29,7 +29,7 @@ describe("bot/handlers/tts-response-handler", () => {
       mimeType: "audio/mpeg",
     });
     const params = {
-      api: { sendAudio: sendAudioMock, sendMessage: sendMessageMock },
+      api: { sendVoice: sendVoiceMock, sendMessage: sendMessageMock },
       sessionId: "session-1",
       chatId: 123,
       isTtsConfigured: () => true,
@@ -40,26 +40,29 @@ describe("bot/handlers/tts-response-handler", () => {
     await sendTtsResponseForSession({ ...params, text: "First message" });
     await sendTtsResponseForSession({ ...params, text: "Main answer" });
 
-    expect(sendAudioMock).toHaveBeenCalledTimes(2);
+    expect(sendVoiceMock).toHaveBeenCalledTimes(2);
     expect(synthesizeSpeechMock).toHaveBeenNthCalledWith(1, "First message");
     expect(synthesizeSpeechMock).toHaveBeenNthCalledWith(2, "Main answer");
 
     clearPromptResponseMode("session-1");
     expect(await sendTtsResponseForSession({ ...params, text: "Later turn" })).toBe(false);
-    expect(sendAudioMock).toHaveBeenCalledTimes(2);
+    expect(sendVoiceMock).toHaveBeenCalledTimes(2);
   });
 
-  it("sends audio when the session response mode requires TTS", async () => {
-    const sendAudioMock = vi.fn().mockResolvedValue(undefined);
+  it("sends the original MP3 as a voice message without extra options", async () => {
+    const sendVoiceMock = vi
+      .fn<(chatId: number, voice: InputFile) => Promise<void>>()
+      .mockResolvedValue(undefined);
     const sendMessageMock = vi.fn().mockResolvedValue(undefined);
+    const buffer = Buffer.from("mp3");
     const synthesizeSpeechMock = vi.fn().mockResolvedValue({
-      buffer: Buffer.from("mp3"),
+      buffer,
       filename: "assistant-reply.mp3",
       mimeType: "audio/mpeg",
     });
 
     const result = await sendTtsResponseForSession({
-      api: { sendAudio: sendAudioMock, sendMessage: sendMessageMock },
+      api: { sendVoice: sendVoiceMock, sendMessage: sendMessageMock },
       sessionId: "session-1",
       chatId: 123,
       text: "Hello from audio",
@@ -70,21 +73,20 @@ describe("bot/handlers/tts-response-handler", () => {
 
     expect(result).toBe(true);
     expect(synthesizeSpeechMock).toHaveBeenCalledWith("Hello from audio");
-    expect(sendAudioMock).toHaveBeenCalledTimes(1);
-    const call = defined(sendAudioMock.mock.calls[0]);
-    const [chatId, inputFile] = call;
-    expect(chatId).toBe(123);
-    expect(inputFile).toBeInstanceOf(InputFile);
+    expect(sendVoiceMock).toHaveBeenCalledExactlyOnceWith(123, expect.any(InputFile));
+    const [, inputFile] = defined(sendVoiceMock.mock.calls[0]);
+    expect(inputFile.filename).toBe("assistant-reply.mp3");
+    await expect(inputFile.toRaw()).resolves.toBe(buffer);
     expect(sendMessageMock).not.toHaveBeenCalled();
   });
 
   it("skips audio when the session response mode is text only", async () => {
-    const sendAudioMock = vi.fn().mockResolvedValue(undefined);
+    const sendVoiceMock = vi.fn().mockResolvedValue(undefined);
     const sendMessageMock = vi.fn().mockResolvedValue(undefined);
     const synthesizeSpeechMock = vi.fn();
 
     const result = await sendTtsResponseForSession({
-      api: { sendAudio: sendAudioMock, sendMessage: sendMessageMock },
+      api: { sendVoice: sendVoiceMock, sendMessage: sendMessageMock },
       sessionId: "session-1",
       chatId: 123,
       text: "Hello from text",
@@ -95,17 +97,17 @@ describe("bot/handlers/tts-response-handler", () => {
 
     expect(result).toBe(false);
     expect(synthesizeSpeechMock).not.toHaveBeenCalled();
-    expect(sendAudioMock).not.toHaveBeenCalled();
+    expect(sendVoiceMock).not.toHaveBeenCalled();
     expect(sendMessageMock).not.toHaveBeenCalled();
   });
 
   it("skips audio when TTS is not configured", async () => {
-    const sendAudioMock = vi.fn().mockResolvedValue(undefined);
+    const sendVoiceMock = vi.fn().mockResolvedValue(undefined);
     const sendMessageMock = vi.fn().mockResolvedValue(undefined);
     const synthesizeSpeechMock = vi.fn();
 
     const result = await sendTtsResponseForSession({
-      api: { sendAudio: sendAudioMock, sendMessage: sendMessageMock },
+      api: { sendVoice: sendVoiceMock, sendMessage: sendMessageMock },
       sessionId: "session-1",
       chatId: 123,
       text: "Hello from audio",
@@ -116,30 +118,37 @@ describe("bot/handlers/tts-response-handler", () => {
 
     expect(result).toBe(false);
     expect(synthesizeSpeechMock).not.toHaveBeenCalled();
-    expect(sendAudioMock).not.toHaveBeenCalled();
+    expect(sendVoiceMock).not.toHaveBeenCalled();
     expect(sendMessageMock).not.toHaveBeenCalled();
   });
 
-  it("sends a user-facing error when audio generation fails", async () => {
-    const sendAudioMock = vi.fn().mockRejectedValue(new Error("tts failed"));
-    const sendMessageMock = vi.fn().mockResolvedValue(undefined);
-    const synthesizeSpeechMock = vi.fn().mockResolvedValue({
-      buffer: Buffer.from("mp3"),
-      filename: "assistant-reply.mp3",
-      mimeType: "audio/mpeg",
-    });
+  it.each(["synthesis", "voice delivery"])(
+    "sends a user-facing error when %s fails",
+    async (failure) => {
+      const sendVoiceMock = vi.fn().mockRejectedValue(new Error("voice delivery failed"));
+      const sendMessageMock = vi.fn().mockResolvedValue(undefined);
+      const synthesizeSpeechMock = vi.fn().mockResolvedValue({
+        buffer: Buffer.from("mp3"),
+        filename: "assistant-reply.mp3",
+        mimeType: "audio/mpeg",
+      });
+      if (failure === "synthesis") {
+        synthesizeSpeechMock.mockRejectedValue(new Error("synthesis failed"));
+      }
 
-    const result = await sendTtsResponseForSession({
-      api: { sendAudio: sendAudioMock, sendMessage: sendMessageMock },
-      sessionId: "session-1",
-      chatId: 123,
-      text: "Hello from audio",
-      getResponseMode: () => "text_and_tts",
-      isTtsConfigured: () => true,
-      synthesizeSpeech: synthesizeSpeechMock,
-    });
+      const result = await sendTtsResponseForSession({
+        api: { sendVoice: sendVoiceMock, sendMessage: sendMessageMock },
+        sessionId: "session-1",
+        chatId: 123,
+        text: "Hello from audio",
+        getResponseMode: () => "text_and_tts",
+        isTtsConfigured: () => true,
+        synthesizeSpeech: synthesizeSpeechMock,
+      });
 
-    expect(result).toBe(false);
-    expect(sendMessageMock).toHaveBeenCalledWith(123, t("tts.failed"));
-  });
+      expect(result).toBe(false);
+      expect(sendVoiceMock).toHaveBeenCalledTimes(failure === "synthesis" ? 0 : 1);
+      expect(sendMessageMock).toHaveBeenCalledExactlyOnceWith(123, t("tts.failed"));
+    },
+  );
 });

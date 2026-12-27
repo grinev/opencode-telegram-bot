@@ -55,6 +55,7 @@ const CHAT_DELIVERY_TELEGRAM_METHODS = new Set([
   "editMessageText",
   "sendDocument",
   "sendAudio",
+  "sendVoice",
   "sendPhoto",
 ]);
 
