@@ -188,6 +188,7 @@ Scheduled tasks let you prepare prompts in advance and run them automatically la
 - Each task is created from the currently selected OpenCode project, model, and agent
 - The agent is fixed when the task is created and every run uses it; it is shown in the creation confirmation and in the task details in `/tasklist`
 - Tasks run outside your active chat session, so they do not interrupt or affect the current session flow
+- A task that needs an answer or permission stops instead of waiting. The Telegram error and bot log show the questions and their options, or the permission name and requested patterns. Long errors are shortened to fit in one Telegram message.
 - The minimum recurring interval is 5 minutes
 - If a recurring task is still running when its next interval arrives, the bot does not start a parallel copy of the same task and does not replay missed intervals later
 - By default, the bot waits up to 120 minutes for one scheduled task run; change this with `SCHEDULED_TASK_EXECUTION_TIMEOUT_MINUTES` if needed

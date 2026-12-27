@@ -670,6 +670,7 @@ export const pt: I18nDictionary = {
     "A tarefa agendada solicitou uma pergunta interativa e não pode continuar sem supervisão.",
   "task.run.error.interactive_permission":
     "A tarefa agendada solicitou uma permissão interativa e não pode continuar sem supervisão.",
+  "task.run.error.question_multi_select": "É possível escolher várias respostas",
 
   "tasklist.empty": "📭 Ainda não há tarefas agendadas.",
   "tasklist.select": "Selecione uma tarefa agendada:",

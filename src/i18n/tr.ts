@@ -652,6 +652,7 @@ export const tr: I18nDictionary = {
     "Zamanlanmış görev etkileşimli bir soru sordu ve gözetimsiz devam edemiyor.",
   "task.run.error.interactive_permission":
     "Zamanlanmış görev etkileşimli izin istedi ve gözetimsiz devam edemiyor.",
+  "task.run.error.question_multi_select": "Birden fazla yanıt seçilebilir",
 
   "tasklist.empty": "📭 Henüz zamanlanmış görev yok.",
   "tasklist.select": "Bir zamanlanmış görev seçin:",

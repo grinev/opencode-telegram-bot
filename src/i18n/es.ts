@@ -670,6 +670,7 @@ export const es: I18nDictionary = {
     "La tarea programada solicitó una pregunta interactiva y no puede continuar sin supervisión.",
   "task.run.error.interactive_permission":
     "La tarea programada solicitó un permiso interactivo y no puede continuar sin supervisión.",
+  "task.run.error.question_multi_select": "Se permiten varias respuestas",
 
   "tasklist.empty": "📭 Aún no hay tareas programadas.",
   "tasklist.select": "Elige una tarea programada:",

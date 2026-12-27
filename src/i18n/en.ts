@@ -702,6 +702,7 @@ export const en = {
     "Scheduled task requested an interactive question and cannot continue unattended.",
   "task.run.error.interactive_permission":
     "Scheduled task requested interactive permission and cannot continue unattended.",
+  "task.run.error.question_multi_select": "Multiple answers allowed",
 
   "tasklist.empty": "📭 No scheduled tasks yet.",
   "tasklist.select": "Select a scheduled task:",

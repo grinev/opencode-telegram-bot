@@ -693,6 +693,7 @@ export const pl: I18nDictionary = {
     "Zadanie cykliczne zażądało interakcyjnego pytania i nie może kontynuować bez nadzoru.",
   "task.run.error.interactive_permission":
     "Zadanie cykliczne zażądało interakcyjnego uprawnienia i nie może kontynuować bez nadzoru.",
+  "task.run.error.question_multi_select": "Można wybrać kilka odpowiedzi",
   "tasklist.empty": "📭 Jeszcze brak zadań cyklicznych.",
   "tasklist.select": "Wybierz zadanie cykliczne:",
   "task.scheduling": "Planowanie",

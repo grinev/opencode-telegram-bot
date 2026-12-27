@@ -95,6 +95,14 @@ function createTask(partial: Partial<ScheduledOnceTask> = {}): ScheduledOnceTask
   };
 }
 
+function mockTemporarySession(): void {
+  mocked.createMock.mockResolvedValueOnce({
+    data: { id: "session-1", directory: "D:\\Projects\\Repo", title: "Scheduled task run" },
+    error: null,
+  });
+  mocked.promptAsyncMock.mockResolvedValueOnce({ data: undefined, error: null });
+}
+
 function createAssistantMessage(
   text: string,
   options: {
@@ -603,33 +611,56 @@ describe("app/services/scheduled-task-executor-service", () => {
   });
 
   it("fails, rejects, aborts, and cleans up when scheduled task asks a question", async () => {
-    const { executeScheduledTask } = await import("../../../src/app/services/scheduled-task-executor-service.js");
+    const { executeScheduledTask } =
+      await import("../../../src/app/services/scheduled-task-executor-service.js");
 
-    mocked.createMock.mockResolvedValueOnce({
-      data: { id: "session-1", directory: "D:\\Projects\\Repo", title: "Scheduled task run" },
-      error: null,
-    });
-    mocked.promptAsyncMock.mockResolvedValueOnce({ data: undefined, error: null });
+    mockTemporarySession();
     mocked.questionListMock.mockResolvedValueOnce({
       data: [
         {
           id: "question-1",
           sessionID: "session-1",
-          questions: [{ header: "Choice", question: "Continue?", options: [] }],
+          questions: [
+            {
+              header: "Settings",
+              question: "Which timeout strategies should I use?",
+              multiple: true,
+              options: [{ label: "Retry", description: "Try again" }, { label: "Skip" }],
+            },
+            { header: "Continue?", question: "Continue?", options: [] },
+          ],
         },
       ],
       error: null,
     });
+    mocked.permissionListMock.mockResolvedValueOnce({
+      data: [{ id: "permission-1", sessionID: "session-1", permission: "edit", patterns: [] }],
+      error: null,
+    });
+
+    const errorMessage = [
+      t("task.run.error.interactive_question"),
+      "",
+      `1. [${t("task.run.error.question_multi_select")}] Which timeout strategies should I use? (Settings)`,
+      "  - Retry — Try again",
+      "  - Skip",
+      "2. Continue?",
+    ].join("\n");
 
     await expect(executeScheduledTask(createTask())).resolves.toMatchObject({
       status: "error",
       resultText: null,
-      errorMessage: "Scheduled task requested an interactive question and cannot continue unattended.",
+      errorMessage,
     });
+    expect(mocked.loggerWarnMock).toHaveBeenCalledWith(
+      "[ScheduledTaskExecutor] Scheduled task requested interactive action",
+      expect.objectContaining({ kind: "question", questionCount: 2, message: errorMessage }),
+    );
     expect(mocked.questionRejectMock).toHaveBeenCalledWith({
       requestID: "question-1",
       directory: "D:\\Projects\\Repo",
     });
+    expect(mocked.permissionReplyMock).not.toHaveBeenCalled();
     expect(mocked.abortMock).toHaveBeenCalledWith({
       sessionID: "session-1",
       directory: "D:\\Projects\\Repo",
@@ -639,32 +670,48 @@ describe("app/services/scheduled-task-executor-service", () => {
   });
 
   it("fails, rejects, aborts, and cleans up when scheduled task asks permission", async () => {
-    const { executeScheduledTask } = await import("../../../src/app/services/scheduled-task-executor-service.js");
+    const { executeScheduledTask } =
+      await import("../../../src/app/services/scheduled-task-executor-service.js");
 
-    mocked.createMock.mockResolvedValueOnce({
-      data: { id: "session-1", directory: "D:\\Projects\\Repo", title: "Scheduled task run" },
-      error: null,
-    });
-    mocked.promptAsyncMock.mockResolvedValueOnce({ data: undefined, error: null });
+    mockTemporarySession();
     mocked.permissionListMock.mockResolvedValueOnce({
       data: [
         {
           id: "permission-1",
           sessionID: "session-1",
           permission: "edit",
-          patterns: ["src/index.ts"],
-          metadata: {},
+          patterns: ["src/index.ts", "*_{literal}", "notes.txt "],
+          metadata: { private: "NOT FOR THE LOG OR CHAT" },
           always: [],
         },
       ],
       error: null,
     });
 
+    const errorMessage = [
+      t("task.run.error.interactive_permission"),
+      "",
+      "edit",
+      "  - src/index.ts",
+      "  - *_{literal}",
+      "  - notes.txt ",
+    ].join("\n");
     await expect(executeScheduledTask(createTask())).resolves.toMatchObject({
       status: "error",
       resultText: null,
-      errorMessage: "Scheduled task requested interactive permission and cannot continue unattended.",
+      errorMessage,
     });
+    expect(mocked.loggerWarnMock).toHaveBeenCalledWith(
+      "[ScheduledTaskExecutor] Scheduled task requested interactive action",
+      {
+        taskId: "task-1",
+        sessionId: "session-1",
+        directory: "D:\\Projects\\Repo",
+        kind: "permission",
+        requestId: "permission-1",
+        message: errorMessage,
+      },
+    );
     expect(mocked.permissionReplyMock).toHaveBeenCalledWith({
       requestID: "permission-1",
       directory: "D:\\Projects\\Repo",
@@ -677,6 +724,74 @@ describe("app/services/scheduled-task-executor-service", () => {
     });
     expect(mocked.deleteMock).toHaveBeenCalledWith({ sessionID: "session-1" });
     expect(mocked.messagesMock).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { kind: "question", payload: { questions: [] }, details: "" },
+    { kind: "question", payload: { questions: { question: "Not a list" } }, details: "" },
+    {
+      kind: "question",
+      payload: {
+        questions: [
+          null,
+          { question: "What's next?", options: [null, { label: "Wait", description: 42 }] },
+        ],
+      },
+      details: "\n\n1. What's next?\n  - Wait",
+    },
+    {
+      kind: "permission",
+      payload: { permission: "edit", patterns: "not a list" },
+      details: "\n\nedit",
+    },
+    { kind: "permission", payload: { permission: null, patterns: [42, " "] }, details: "" },
+  ] as const)("handles incomplete $kind details ($details)", async ({ kind, payload, details }) => {
+    const { executeScheduledTask } =
+      await import("../../../src/app/services/scheduled-task-executor-service.js");
+    mockTemporarySession();
+    const listMock = kind === "question" ? mocked.questionListMock : mocked.permissionListMock;
+    listMock.mockResolvedValueOnce({
+      data: [{ id: "request-1", sessionID: "session-1", ...payload }],
+      error: null,
+    });
+
+    const baseMessage = t(
+      kind === "question"
+        ? "task.run.error.interactive_question"
+        : "task.run.error.interactive_permission",
+    );
+    await expect(executeScheduledTask(createTask())).resolves.toMatchObject({
+      status: "error",
+      errorMessage: baseMessage + details,
+    });
+    expect(mocked.deleteMock).toHaveBeenCalledWith({ sessionID: "session-1" });
+  });
+
+  it("bounds oversized question details before returning and logging the error", async () => {
+    const { executeScheduledTask } =
+      await import("../../../src/app/services/scheduled-task-executor-service.js");
+    mockTemporarySession();
+    mocked.questionListMock.mockResolvedValueOnce({
+      data: [
+        {
+          id: "question-1",
+          sessionID: "session-1",
+          questions: [{ question: "Proceed?", options: [{ label: "🧪".repeat(3000) }] }],
+        },
+      ],
+      error: null,
+    });
+
+    const { errorMessage } = await executeScheduledTask(createTask());
+    const message = errorMessage ?? "";
+    expect(message).toContain(`${t("task.run.error.interactive_question")}\n\n1. Proceed?\n  - 🧪`);
+    expect(message.endsWith("...")).toBe(true);
+    expect(message.length).toBeLessThanOrEqual(4096);
+    expect(Buffer.from(message, "utf8").toString("utf8")).toBe(message);
+    expect(mocked.loggerWarnMock).toHaveBeenCalledWith(
+      "[ScheduledTaskExecutor] Scheduled task requested interactive action",
+      expect.objectContaining({ message }),
+    );
   });
 
   it("ignores pending interactive requests for other sessions", async () => {

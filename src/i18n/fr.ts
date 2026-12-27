@@ -674,6 +674,7 @@ export const fr: I18nDictionary = {
     "La tâche planifiée a demandé une question interactive et ne peut pas continuer sans intervention.",
   "task.run.error.interactive_permission":
     "La tâche planifiée a demandé une autorisation interactive et ne peut pas continuer sans intervention.",
+  "task.run.error.question_multi_select": "Plusieurs réponses possibles",
 
   "tasklist.empty": "📭 Aucune tâche planifiée pour le moment.",
   "tasklist.select": "Sélectionnez une tâche planifiée :",

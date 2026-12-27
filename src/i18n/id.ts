@@ -649,6 +649,7 @@ export const id: I18nDictionary = {
     "Tugas terjadwal meminta pertanyaan interaktif, jadi tidak bisa lanjut tanpa pengawasan.",
   "task.run.error.interactive_permission":
     "Tugas terjadwal meminta izin interaktif, jadi tidak bisa lanjut tanpa pengawasan.",
+  "task.run.error.question_multi_select": "Boleh memilih lebih dari satu jawaban",
 
   "tasklist.empty": "📭 Belum ada tugas terjadwal.",
   "tasklist.select": "Pilih tugas terjadwal:",

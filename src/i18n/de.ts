@@ -672,6 +672,7 @@ export const de: I18nDictionary = {
     "Die geplante Aufgabe hat eine interaktive Frage gestellt und kann unbeaufsichtigt nicht fortfahren.",
   "task.run.error.interactive_permission":
     "Die geplante Aufgabe hat eine interaktive Berechtigung angefordert und kann unbeaufsichtigt nicht fortfahren.",
+  "task.run.error.question_multi_select": "Mehrfachauswahl möglich",
 
   "tasklist.empty": "📭 Noch keine geplanten Aufgaben.",
   "tasklist.select": "Wähle eine geplante Aufgabe:",
