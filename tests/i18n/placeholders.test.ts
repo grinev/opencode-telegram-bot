@@ -11,6 +11,7 @@ import { ko } from "../../src/i18n/ko.js";
 import { pl } from "../../src/i18n/pl.js";
 import { pt } from "../../src/i18n/pt.js";
 import { ru } from "../../src/i18n/ru.js";
+import { th } from "../../src/i18n/th.js";
 import { tr } from "../../src/i18n/tr.js";
 import { zh } from "../../src/i18n/zh.js";
 
@@ -29,6 +30,7 @@ const LOCALES: Record<string, I18nDictionary> = {
   pl,
   pt,
   ru,
+  th,
   tr,
   zh,
 };
