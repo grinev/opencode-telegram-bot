@@ -134,8 +134,6 @@ export const pl: I18nDictionary = {
     "⚠️ Nieznana komenda: {command}. Użyj /help, aby zobaczyć dostępne komendy.",
   "bot.photo_downloading": "⏳ Pobieranie zdjęcia...",
   "bot.photo_too_large": "⚠️ Zdjęcie jest zbyt duże (maks. {maxSizeMb}MB)",
-  "bot.photo_model_no_image":
-    "⚠️ Bieżący model nie obsługuje wejścia obrazem. Wysyłanie tylko tekstu.",
   "bot.photo_download_error": "🔴 Nie udało się pobrać zdjęcia",
   "bot.photo_no_caption":
     "💡 Wskazówka: Dodaj podpis, aby opisać, co chcesz zrobić z tym zdjęciem.",
@@ -152,7 +150,6 @@ export const pl: I18nDictionary = {
   "bot.media_group_download_error":
     "🔴 Nie udało się pobrać jednego z plików. Nic nie zostało wysłane do OpenCode.",
   "bot.document_extraction_error": "🔴 Nie udało się wyodrębnić tekstu dokumentu.",
-  "bot.text_file_too_large": "⚠️ Plik tekstowy jest zbyt duży (maks. {maxSizeKb}KB)",
   "status.header_running": "🟢 Serwer OpenCode działa",
   "status.health.healthy": "Sprawny",
   "status.health.unhealthy": "Niesprawny",

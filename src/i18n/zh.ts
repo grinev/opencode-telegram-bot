@@ -120,7 +120,6 @@ export const zh: I18nDictionary = {
   "bot.unknown_command": "⚠️ 未知命令：{command}。使用 /help 查看可用命令。",
   "bot.photo_downloading": "⏳ 正在下载照片...",
   "bot.photo_too_large": "⚠️ 照片过大（最大 {maxSizeMb}MB）",
-  "bot.photo_model_no_image": "⚠️ 当前模型不支持图像输入。将仅发送文本。",
   "bot.photo_download_error": "🔴 下载照片失败",
   "bot.photo_no_caption": "💡 提示：添加说明文字以描述你希望对这张照片做什么。",
   "bot.file_downloading": "⏳ 正在下载文件...",
@@ -134,7 +133,6 @@ export const zh: I18nDictionary = {
     "⚠️ 此相册中有一个或多个文件无法处理。未向 OpenCode 发送任何内容。",
   "bot.media_group_download_error": "🔴 无法下载其中一个文件。未向 OpenCode 发送任何内容。",
   "bot.document_extraction_error": "🔴 文档文本提取失败。",
-  "bot.text_file_too_large": "⚠️ 文本文件过大（最大 {maxSizeKb}KB）",
 
   "status.header_running": "🟢 OpenCode 服务器正在运行",
   "status.health.healthy": "健康",

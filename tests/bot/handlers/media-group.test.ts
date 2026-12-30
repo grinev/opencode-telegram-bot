@@ -1,3 +1,4 @@
+import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Context, NextFunction } from "grammy";
 
@@ -100,7 +101,7 @@ function createPhotoContext(options: {
   });
 }
 
-function createUnsupportedMediaContext(messageId: number): {
+function createVideoContext(messageId: number): {
   ctx: Context;
   replyMock: ReturnType<typeof vi.fn>;
 } {
@@ -128,7 +129,7 @@ function createDeps(overrides: Partial<MediaGroupHandlerDeps> = {}): {
     buffer: Buffer.from(`content:${fileId}`),
     filePath: `documents/${fileId}`,
   }));
-  const saveFileMock = vi.fn(async (_buffer: Buffer, filename: string) => ({
+  const saveFileMock = vi.fn(async (_source: Buffer | string, filename: string) => ({
     filePath: `/bot/inbox/1-abc/${filename}`,
     filename,
   }));
@@ -490,9 +491,7 @@ describe("bot/handlers/media-group", () => {
     expect(promptQueue.mediaSize()).toBe(0);
   });
 
-  it("preserves the individual text-file limit", async () => {
-    vi.spyOn(settingsStore, "getPromptQueueMode").mockReturnValue("queue");
-    container.foregroundSessionState.markBusy("session-1", "/repo");
+  it("saves a text file above the embedding limit locally", async () => {
     const text = createDocumentContext({
       messageId: 20,
       fileId: "large-text",
@@ -500,15 +499,19 @@ describe("bot/handlers/media-group", () => {
       mimeType: "text/plain",
       fileSize: config.files.maxFileSizeKb * 1024 + 1,
     });
-    const { deps, downloadMock } = createDeps();
+    const { deps, processPromptMock, saveFileMock } = createDeps();
     const handler = new MediaGroupAttachmentHandler(deps, { debounceMs: 10_000 });
 
     await addToHandler(handler, text.ctx);
     await handler.flushAll();
 
-    expect(text.replyMock).toHaveBeenCalledWith(t("bot.media_group_not_processed"));
-    expect(downloadMock).not.toHaveBeenCalled();
-    expect(promptQueue.size()).toBe(0);
+    expect(saveFileMock).toHaveBeenCalledWith(Buffer.from("content:large-text"), "large.txt");
+    expect(processPromptMock).toHaveBeenCalledWith(
+      text.ctx,
+      expect.stringContaining("/bot/inbox/1-abc/large.txt"),
+      deps,
+      [],
+    );
   });
 
   it.each(["idle", "off"] as const)("preserves text-size validation when %s", async (mode) => {
@@ -807,28 +810,100 @@ describe("bot/handlers/media-group", () => {
     expect(processPromptMock).not.toHaveBeenCalled();
   });
 
-  it("rejects the whole media group when the model lacks image support", async () => {
+  it("never embeds a text file above 20 MB, whatever the configured limit", async () => {
+    const { maxFileSizeKb } = config.files;
+    const { apiRoot } = config.telegram;
+    config.files.maxFileSizeKb = 999_999;
+    config.telegram.apiRoot = "http://127.0.0.1:8081";
+    try {
+      const log = createDocumentContext({
+        messageId: 57,
+        fileId: "huge-log",
+        filename: "huge.log",
+        mimeType: "text/plain",
+        fileSize: MAX_FILE_SIZE_BYTES + 1,
+      });
+      const localPath = path.resolve("bot-api-data", "file_1.log");
+      (log.ctx as unknown as { api: unknown }).api = {
+        getFile: vi.fn().mockResolvedValue({ file_path: localPath }),
+      };
+      const { deps, downloadMock, saveFileMock } = createDeps();
+      const handler = new MediaGroupAttachmentHandler(deps, { debounceMs: 10_000 });
+
+      await addToHandler(handler, log.ctx);
+      await handler.flushAll();
+
+      expect(downloadMock).not.toHaveBeenCalled();
+      expect(saveFileMock).toHaveBeenCalledWith(localPath, "huge.log");
+    } finally {
+      config.files.maxFileSizeKb = maxFileSizeKb;
+      config.telegram.apiRoot = apiRoot;
+    }
+  });
+
+  it("saves images and photos locally when the model lacks image support", async () => {
     const image = createDocumentContext({
       messageId: 60,
       fileId: "image-file",
       filename: "screen.png",
       mimeType: "image/png",
     });
-    const { deps, processPromptMock, downloadMock } = createDeps({
+    const photo = createPhotoContext({
+      messageId: 61,
+      smallFileId: "small-photo",
+      largeFileId: "large-photo",
+    });
+    const pdf = createDocumentContext({
+      messageId: 62,
+      fileId: "pdf-file",
+      filename: "spec.pdf",
+      mimeType: "application/pdf",
+    });
+    const { deps, processPromptMock, saveFileMock } = createDeps({
       getModelCapabilities: vi.fn().mockResolvedValue({ input: { image: false, pdf: true } }),
     });
     const handler = new MediaGroupAttachmentHandler(deps, { debounceMs: 10_000 });
 
     await addToHandler(handler, image.ctx);
+    await addToHandler(handler, photo.ctx);
+    await addToHandler(handler, pdf.ctx);
     await handler.flushAll();
 
-    expect(image.replyMock).toHaveBeenCalledWith(t("bot.media_group_not_processed"));
-    expect(downloadMock).not.toHaveBeenCalled();
-    expect(processPromptMock).not.toHaveBeenCalled();
+    expect(saveFileMock.mock.calls.map(([, filename]) => filename)).toEqual([
+      "screen.png",
+      "photo-61.jpg",
+    ]);
+    expect(processPromptMock).toHaveBeenCalledWith(image.ctx, expect.any(String), deps, [
+      expect.objectContaining({ filename: "spec.pdf" }),
+    ]);
   });
 
-  it("rejects unsupported non-document media in a media group", async () => {
-    const unsupported = createUnsupportedMediaContext(70);
+  it("keeps a mixed photo and video album in one prompt", async () => {
+    const photo = createPhotoContext({
+      messageId: 70,
+      smallFileId: "small-photo",
+      largeFileId: "large-photo",
+    });
+    const video = createVideoContext(71);
+    const { deps, processPromptMock, saveFileMock } = createDeps();
+    const handler = new MediaGroupAttachmentHandler(deps, { debounceMs: 10_000 });
+
+    await addToHandler(handler, photo.ctx);
+    await addToHandler(handler, video.ctx);
+    await handler.flushAll();
+
+    expect(saveFileMock).toHaveBeenCalledWith(Buffer.from("content:video-file-id"), "video.mp4");
+    expect(processPromptMock).toHaveBeenCalledOnce();
+    expect(processPromptMock).toHaveBeenCalledWith(
+      photo.ctx,
+      expect.stringContaining("/bot/inbox/1-abc/video.mp4"),
+      deps,
+      [expect.objectContaining({ filename: "photo-70.jpg" })],
+    );
+  });
+
+  it("rejects unsupported media in a media group", async () => {
+    const unsupported = createBaseContext({ message_id: 72, sticker: {} });
     const { deps, processPromptMock, downloadMock } = createDeps();
     const handler = new MediaGroupAttachmentHandler(deps, { debounceMs: 10_000 });
 

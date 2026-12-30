@@ -131,7 +131,6 @@ export const ja: I18nDictionary = {
   "bot.unknown_command": "⚠️ 不明なコマンドです：{command}。使えるコマンドは /help で確認できます。",
   "bot.photo_downloading": "⏳ 写真をダウンロードしています...",
   "bot.photo_too_large": "⚠️ 写真が大きすぎます（最大{maxSizeMb}MB）",
-  "bot.photo_model_no_image": "⚠️ 現在のモデルは画像入力に対応していません。テキストのみ送信します。",
   "bot.photo_download_error": "🔴 写真をダウンロードできませんでした",
   "bot.photo_no_caption": "💡 ヒント：この写真で何をしたいか、キャプションに書き添えてください。",
   "bot.file_downloading": "⏳ ファイルをダウンロードしています...",
@@ -146,7 +145,6 @@ export const ja: I18nDictionary = {
   "bot.media_group_download_error":
     "🔴 いずれかのファイルをダウンロードできませんでした。OpenCodeには何も送信されていません。",
   "bot.document_extraction_error": "🔴 ドキュメントのテキストを抽出できませんでした。",
-  "bot.text_file_too_large": "⚠️ テキストファイルが大きすぎます（最大{maxSizeKb}KB）",
 
   "status.header_running": "🟢 OpenCodeサーバーは稼働中です",
   "status.health.healthy": "正常",

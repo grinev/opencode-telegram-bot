@@ -4,6 +4,8 @@ import { config } from "../../config.js";
 import { processUserPrompt, type ProcessPromptDeps } from "./prompt.js";
 import {
   downloadTelegramFile,
+  exceedsTelegramDownloadLimit,
+  fetchTelegramFileSource,
   toDataUri,
   isTextMimeType,
   isFileSizeAllowed,
@@ -34,7 +36,6 @@ export interface DocumentHandlerDeps extends ProcessPromptDeps {
     api: Context["api"],
     fileId: string,
   ) => Promise<{ buffer: Buffer; filePath: string }>;
-  saveFile?: (buffer: Buffer, filename: string) => Promise<StoredFile>;
   getModelCapabilities?: (
     providerId: string,
     modelId: string,
@@ -73,6 +74,21 @@ function resolveImageMimeType(mimeType: string, filename: string): string | null
   return IMAGE_MIME_TYPES_BY_EXTENSION[extension] ?? null;
 }
 
+/** Videos have no native prompt form, so they are stored like an unsupported document. */
+export function getTelegramVideo(
+  message: Context["message"],
+): { file_id: string; file_name: string; file_size?: number | undefined } | null {
+  if (message?.video) {
+    const { file_id, file_name, file_size } = message.video;
+    return { file_id, file_name: file_name || "video.mp4", file_size };
+  }
+  if (message?.video_note) {
+    const { file_id, file_size } = message.video_note;
+    return { file_id, file_name: "video-note.mp4", file_size };
+  }
+  return null;
+}
+
 export async function handleDocumentMessage(
   ctx: Context,
   deps: DocumentHandlerDeps,
@@ -83,8 +99,9 @@ export async function handleDocumentMessage(
   const getStored = deps.getStoredModel ?? getStoredModel;
   const processPrompt = deps.processPrompt ?? processUserPrompt;
 
-  const doc = ctx.message?.document;
-  if (!doc) {
+  const video = getTelegramVideo(ctx.message);
+  const doc = ctx.message?.document ?? video;
+  if (!ctx.message || !doc) {
     return;
   }
 
@@ -92,7 +109,7 @@ export async function handleDocumentMessage(
   const ticket = takeArrivalTicket();
 
   const caption = ctx.message.caption || "";
-  const mimeType = doc.mime_type || "";
+  const mimeType = ctx.message.document?.mime_type || "";
   const filename = doc.file_name || "document";
   const submitPrompt = async (
     text: string,
@@ -121,20 +138,20 @@ export async function handleDocumentMessage(
    * agent. The file is downloaded as-is: no parsing or conversion happens here.
    */
   const saveAndSubmit = async (downloaded?: { buffer: Buffer }): Promise<void> => {
-    let buffer: Buffer;
+    let source: Buffer | string;
     if (downloaded) {
-      buffer = downloaded.buffer;
+      source = downloaded.buffer;
     } else {
       await ctx.reply(t("bot.file_downloading"), { disable_notification: true });
       if (await rejectQueuedMediaBeforePreparation(ctx, 0)) {
         return;
       }
-      buffer = (await downloadFile(ctx.api, doc.file_id)).buffer;
+      source = await fetchTelegramFileSource(ctx.api, doc.file_id, downloadFile);
     }
 
     let stored: StoredFile;
     try {
-      stored = await saveFile(buffer, filename);
+      stored = await saveFile(source, filename);
     } catch (err) {
       logger.error(`[Document] Failed to save ${filename} to local storage:`, err);
       await ctx.reply(t("bot.file_save_error"));
@@ -149,14 +166,25 @@ export async function handleDocumentMessage(
   };
 
   try {
+    if (exceedsTelegramDownloadLimit(doc.file_size)) {
+      logger.warn(
+        `[Document] File exceeds the Telegram Bot API download limit: ${filename} (${doc.file_size} bytes)`,
+      );
+      await ctx.reply(t("bot.file_too_large", { maxSizeMb: MAX_FILE_SIZE_MB }));
+      return;
+    }
+
+    if (video || (doc.file_size && doc.file_size > MAX_FILE_SIZE_BYTES)) {
+      await saveAndSubmit();
+      return;
+    }
+
     if (isTextMimeType(mimeType, filename)) {
       if (!isFileSizeAllowed(doc.file_size, config.files.maxFileSizeKb)) {
-        logger.warn(
-          `[Document] Text file too large: ${filename} (${doc.file_size} bytes > ${config.files.maxFileSizeKb}KB)`,
+        logger.info(
+          `[Document] Text file too large to embed: ${filename} (${doc.file_size} bytes > ${config.files.maxFileSizeKb}KB); saving locally`,
         );
-        await ctx.reply(
-          t("bot.text_file_too_large", { maxSizeKb: String(config.files.maxFileSizeKb) }),
-        );
+        await saveAndSubmit();
         return;
       }
 
@@ -185,13 +213,9 @@ export async function handleDocumentMessage(
 
       if (!supportsInput(capabilities, "image")) {
         logger.warn(
-          `[Document] Model ${storedModel.providerID}/${storedModel.modelID} doesn't support image input`,
+          `[Document] Model ${storedModel.providerID}/${storedModel.modelID} doesn't support image input; saving ${filename} locally`,
         );
-        await ctx.reply(t("bot.photo_model_no_image"));
-
-        if (caption.trim().length > 0) {
-          await submitPrompt(caption);
-        }
+        await saveAndSubmit();
         return;
       }
 
@@ -215,14 +239,6 @@ export async function handleDocumentMessage(
       );
 
       await submitPrompt(caption, [filePart], doc.file_size);
-      return;
-    }
-
-    if (doc.file_size && doc.file_size > MAX_FILE_SIZE_BYTES) {
-      logger.warn(
-        `[Document] File exceeds the Telegram Bot API download limit: ${filename} (${doc.file_size} bytes)`,
-      );
-      await ctx.reply(t("bot.file_too_large", { maxSizeMb: MAX_FILE_SIZE_MB }));
       return;
     }
 

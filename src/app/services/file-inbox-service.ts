@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { mkdir, readdir, rm, stat, writeFile } from "node:fs/promises";
+import { chmod, copyFile, mkdir, readdir, rm, stat, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { config } from "../../config.js";
@@ -115,11 +115,12 @@ function createUploadDirName(): string {
 }
 
 /**
- * Saves the original Telegram document bytes unchanged. Every upload gets its
- * own directory so the original filename survives without collisions.
+ * Saves the original Telegram document unchanged, from its bytes or from a path on
+ * this machine. Every upload gets its own directory so the original filename
+ * survives without collisions.
  */
 export async function saveTelegramFile(
-  buffer: Buffer,
+  source: Buffer | string,
   originalName: string,
   inboxDir: string = resolveInboxDir(),
 ): Promise<StoredFile> {
@@ -128,9 +129,20 @@ export async function saveTelegramFile(
   const filePath = path.join(uploadDir, filename);
 
   await mkdir(uploadDir, { recursive: true, mode: INBOX_DIR_MODE });
-  await writeFile(filePath, buffer, { mode: INBOX_FILE_MODE });
+  try {
+    if (typeof source === "string") {
+      await copyFile(source, filePath);
+      await chmod(filePath, INBOX_FILE_MODE);
+    } else {
+      await writeFile(filePath, source, { mode: INBOX_FILE_MODE });
+    }
+  } catch (err) {
+    // A full disk must not keep the partial copy of a large file.
+    await rm(uploadDir, { recursive: true, force: true }).catch(() => {});
+    throw err;
+  }
 
-  logger.debug(`[FileInbox] Saved ${buffer.length} bytes to ${filePath}`);
+  logger.debug(`[FileInbox] Saved ${filePath}`);
 
   // Cleanup is best effort: a failed sweep must not lose an already saved file.
   try {

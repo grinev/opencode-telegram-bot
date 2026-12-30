@@ -11,6 +11,8 @@ import { getStoredModel } from "../../app/services/model-selection-service.js";
 import { logger } from "../../utils/logger.js";
 import {
   downloadTelegramFile,
+  exceedsTelegramDownloadLimit,
+  fetchTelegramFileSource,
   isFileSizeAllowed,
   isTextMimeType,
   MAX_FILE_SIZE_BYTES,
@@ -24,6 +26,7 @@ import {
 import { processUserPrompt, type ProcessPromptDeps } from "./prompt.js";
 import type { ArrivalTicket } from "../../app/managers/prompt-handover-manager.js";
 import { createIncomingPrompt, type IncomingPrompt } from "../../app/types/prompt.js";
+import { getTelegramVideo } from "./document-handler.js";
 import { flushPendingPrompt } from "./message-merger.js";
 import { handleUnsupportedMessages } from "./unsupported-message-handler.js";
 import {
@@ -51,6 +54,10 @@ type PendingMediaGroupItem = {
       document: TelegramDocument;
     }
   | {
+      kind: "video";
+      video: NonNullable<ReturnType<typeof getTelegramVideo>>;
+    }
+  | {
       kind: "unsupported";
     }
 );
@@ -73,7 +80,7 @@ type ValidMediaGroupItem =
       fileSize?: number | undefined;
     }
   | {
-      /** A document the model cannot ingest: saved locally and passed by path. */
+      /** A file the model cannot ingest: saved locally and passed by path. */
       kind: "stored";
       ctx: Context;
       fileId: string;
@@ -109,7 +116,6 @@ export interface MediaGroupHandlerDeps extends ProcessPromptDeps {
     api: Context["api"],
     fileId: string,
   ) => Promise<{ buffer: Buffer; filePath: string }>;
-  saveFile?: (buffer: Buffer, filename: string) => Promise<StoredFile>;
   getModelCapabilities?: (
     providerId: string,
     modelId: string,
@@ -228,6 +234,11 @@ export class MediaGroupAttachmentHandler {
         kind: "document",
         document: message.document,
       };
+    }
+
+    const video = getTelegramVideo(message);
+    if (video) {
+      return { ...baseItem, kind: "video", video };
     }
 
     return {
@@ -354,9 +365,7 @@ export class MediaGroupAttachmentHandler {
     items: PendingMediaGroupItem[],
   ): Promise<ValidatedMediaGroup | MediaGroupValidationError> {
     const storedModel = (this.deps.getStoredModel ?? getStoredModel)();
-    let validItems: ValidMediaGroupItem[] = [];
-    let needsImageSupport = false;
-    let needsPdfSupport = false;
+    const validItems: ValidMediaGroupItem[] = [];
 
     for (const item of items) {
       if (item.kind === "unsupported") {
@@ -364,7 +373,6 @@ export class MediaGroupAttachmentHandler {
       }
 
       if (item.kind === "photo") {
-        needsImageSupport = true;
         const largestPhoto = item.photos[item.photos.length - 1];
         if (!largestPhoto) {
           return { reason: "unsupported_media_kind" };
@@ -381,15 +389,21 @@ export class MediaGroupAttachmentHandler {
         continue;
       }
 
-      const document = item.document;
-      const mimeType = document.mime_type || "";
+      const document = item.kind === "video" ? item.video : item.document;
+      const mimeType = (item.kind === "document" && item.document.mime_type) || "";
       const filename = document.file_name || "document";
 
-      if (isTextMimeType(mimeType, filename)) {
-        if (!isFileSizeAllowed(document.file_size, config.files.maxFileSizeKb)) {
-          return { reason: "text_file_too_large" };
-        }
+      if (exceedsTelegramDownloadLimit(document.file_size)) {
+        return { reason: `document_too_large:${mimeType || "unknown"}` };
+      }
 
+      const fitsPrompt = !document.file_size || document.file_size <= MAX_FILE_SIZE_BYTES;
+
+      if (
+        fitsPrompt &&
+        isTextMimeType(mimeType, filename) &&
+        isFileSizeAllowed(document.file_size, config.files.maxFileSizeKb)
+      ) {
         validItems.push({
           kind: "text",
           ctx: item.ctx,
@@ -400,8 +414,7 @@ export class MediaGroupAttachmentHandler {
         continue;
       }
 
-      if (mimeType.startsWith("image/")) {
-        needsImageSupport = true;
+      if (fitsPrompt && (mimeType.startsWith("image/") || mimeType === "application/pdf")) {
         validItems.push({
           kind: "file",
           ctx: item.ctx,
@@ -414,26 +427,8 @@ export class MediaGroupAttachmentHandler {
         continue;
       }
 
-      if (mimeType === "application/pdf") {
-        needsPdfSupport = true;
-        validItems.push({
-          kind: "file",
-          ctx: item.ctx,
-          messageId: item.messageId,
-          fileId: document.file_id,
-          mime: mimeType,
-          filename,
-          fileSize: document.file_size,
-        });
-        continue;
-      }
-
-      if (document.file_size && document.file_size > MAX_FILE_SIZE_BYTES) {
-        return { reason: `document_too_large:${mimeType || "unknown"}` };
-      }
-
-      // Nothing in the album can be handed to the model natively: save the
-      // original bytes so the agent can inspect them by path.
+      // This item cannot be handed to the model natively: save the original
+      // bytes so the agent can inspect them by path.
       validItems.push({
         kind: "stored",
         ctx: item.ctx,
@@ -443,37 +438,27 @@ export class MediaGroupAttachmentHandler {
       });
     }
 
-    if (needsImageSupport || needsPdfSupport) {
-      const getCapabilities = this.deps.getModelCapabilities ?? getModelCapabilities;
-      const capabilities = await getCapabilities(storedModel.providerID, storedModel.modelID);
+    if (!validItems.some((item) => item.kind === "file")) {
+      return { items: validItems };
+    }
 
-      if (needsImageSupport && !supportsInput(capabilities, "image")) {
-        return { reason: `model_no_image:${storedModel.providerID}/${storedModel.modelID}` };
-      }
+    const getCapabilities = this.deps.getModelCapabilities ?? getModelCapabilities;
+    const capabilities = await getCapabilities(storedModel.providerID, storedModel.modelID);
 
-      if (needsPdfSupport && !supportsInput(capabilities, "pdf")) {
-        const converted: ValidMediaGroupItem[] = [];
-        for (const item of validItems) {
-          if (item.kind === "file" && item.mime === "application/pdf") {
-            if (item.fileSize && item.fileSize > MAX_FILE_SIZE_BYTES) {
-              return { reason: "document_too_large:application/pdf" };
-            }
-            converted.push({
+    return {
+      items: validItems.map((item) =>
+        item.kind === "file" &&
+        !supportsInput(capabilities, item.mime === "application/pdf" ? "pdf" : "image")
+          ? {
               kind: "stored",
               ctx: item.ctx,
               fileId: item.fileId,
               filename: item.filename,
               fileSize: item.fileSize,
-            });
-            continue;
-          }
-          converted.push(item);
-        }
-        validItems = converted;
-      }
-    }
-
-    return { items: validItems };
+            }
+          : item,
+      ),
+    };
   }
 
   private async preparePrompt(
@@ -486,20 +471,11 @@ export class MediaGroupAttachmentHandler {
     const fileParts: FilePartInput[] = [];
 
     for (const item of validItems) {
-      const downloadedFile = await downloadFile(item.ctx.api, item.fileId);
-
-      if (item.kind === "text") {
-        const textContent = downloadedFile.buffer.toString("utf-8");
-        textSections.push(
-          `--- Content of ${item.filename} ---\n${textContent}\n--- End of file ---`,
-        );
-        continue;
-      }
-
       if (item.kind === "stored") {
+        const source = await fetchTelegramFileSource(item.ctx.api, item.fileId, downloadFile);
         let stored: StoredFile;
         try {
-          stored = await saveFile(downloadedFile.buffer, item.filename);
+          stored = await saveFile(source, item.filename);
         } catch (err) {
           logger.error(`[MediaGroup] Failed to save ${item.filename} locally:`, err);
           throw new MediaGroupSaveError(err);
@@ -508,6 +484,16 @@ export class MediaGroupAttachmentHandler {
           `[MediaGroup] Saved ${item.filename} locally for the agent: ${stored.filePath}`,
         );
         textSections.push(buildLocalFileSection(stored));
+        continue;
+      }
+
+      const downloadedFile = await downloadFile(item.ctx.api, item.fileId);
+
+      if (item.kind === "text") {
+        const textContent = downloadedFile.buffer.toString("utf-8");
+        textSections.push(
+          `--- Content of ${item.filename} ---\n${textContent}\n--- End of file ---`,
+        );
         continue;
       }
 

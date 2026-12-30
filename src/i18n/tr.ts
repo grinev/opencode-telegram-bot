@@ -130,8 +130,6 @@ export const tr: I18nDictionary = {
     "⚠️ Bilinmeyen komut: {command}. Kullanılabilir komutları görmek için /help kullanın.",
   "bot.photo_downloading": "⏳ Fotoğraf indiriliyor...",
   "bot.photo_too_large": "⚠️ Fotoğraf çok büyük (en fazla {maxSizeMb}MB)",
-  "bot.photo_model_no_image":
-    "⚠️ Geçerli model görsel girdisini desteklemiyor. Yalnızca metin gönderiliyor.",
   "bot.photo_download_error": "🔴 Fotoğraf indirilemedi",
   "bot.photo_no_caption":
     "💡 İpucu: Bu fotoğrafla ne yapmak istediğinizi anlatan bir açıklama ekleyin.",
@@ -147,7 +145,6 @@ export const tr: I18nDictionary = {
   "bot.media_group_download_error":
     "🔴 Dosyalardan biri indirilemedi. OpenCode'a hiçbir şey gönderilmedi.",
   "bot.document_extraction_error": "🔴 Belge metni çıkarılamadı.",
-  "bot.text_file_too_large": "⚠️ Metin dosyası çok büyük (en fazla {maxSizeKb}KB)",
 
   "status.header_running": "🟢 OpenCode Sunucusu çalışıyor",
   "status.health.healthy": "Sağlıklı",

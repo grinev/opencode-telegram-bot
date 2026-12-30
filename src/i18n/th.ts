@@ -105,7 +105,6 @@ export const th: I18nDictionary = {
   "bot.unknown_command": "⚠️ ไม่รู้จักคำสั่ง: {command} ใช้ /help เพื่อดูคำสั่งที่ใช้ได้",
   "bot.photo_downloading": "⏳ กำลังดาวน์โหลดภาพ...",
   "bot.photo_too_large": "⚠️ ภาพมีขนาดใหญ่เกินไป (สูงสุด {maxSizeMb}MB)",
-  "bot.photo_model_no_image": "⚠️ โมเดลปัจจุบันไม่รองรับภาพ จะส่งเฉพาะข้อความ",
   "bot.photo_download_error": "🔴 ดาวน์โหลดภาพไม่สำเร็จ",
   "bot.photo_no_caption": "💡 เคล็ดลับ: เพิ่มคำบรรยายเพื่อบอกว่าต้องการทำอะไรกับภาพนี้",
   "bot.file_downloading": "⏳ กำลังดาวน์โหลดไฟล์...",
@@ -120,7 +119,6 @@ export const th: I18nDictionary = {
   "bot.media_group_download_error":
     "🔴 ดาวน์โหลดไฟล์บางไฟล์ไม่สำเร็จ ยังไม่ได้ส่งข้อมูลไปยัง OpenCode",
   "bot.document_extraction_error": "🔴 ดึงข้อความจากเอกสารไม่สำเร็จ",
-  "bot.text_file_too_large": "⚠️ ไฟล์ข้อความมีขนาดใหญ่เกินไป (สูงสุด {maxSizeKb}KB)",
   "status.header_running": "🟢 เซิร์ฟเวอร์ OpenCode กำลังทำงาน",
   "status.health.healthy": "ปกติ",
   "status.health.unhealthy": "ผิดปกติ",

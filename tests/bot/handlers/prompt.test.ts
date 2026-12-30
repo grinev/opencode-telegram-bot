@@ -618,56 +618,51 @@ describe("bot/handlers/prompt", () => {
     );
   });
 
-  it("keeps the standalone-photo caption fallback for models without images", async () => {
-    const ctx = createContext();
-    const downloadFile = vi.fn();
-    const deps: ProcessPromptDeps = {
-      ...createDeps(),
-      downloadFile,
-      getModelCapabilities: vi.fn().mockResolvedValue({ input: { image: false } }),
-    };
+  it.each(["standalone", "rich"] as const)(
+    "hands over a %s photo by path when the model does not support images",
+    async (source) => {
+      const ctx = createContext();
+      const saveFile = vi.fn().mockResolvedValue({
+        filePath: "/bot/inbox/1-abc/photo.jpg",
+        filename: "photo.jpg",
+      });
+      const deps: ProcessPromptDeps = {
+        ...createDeps(),
+        downloadFile: vi.fn().mockResolvedValue({
+          buffer: Buffer.from("photo bytes"),
+          filePath: "photos/photo.jpg",
+        }),
+        saveFile,
+        getModelCapabilities: vi.fn().mockResolvedValue({ input: { image: false } }),
+      };
 
-    const handled = await processIncomingPrompt(
-      ctx,
-      createIncomingPrompt("Use this caption", {
-        photos: [{ fileId: "photo", filename: "photo.jpg", source: "standalone" }],
-      }),
-      deps,
-    );
+      const handled = await processIncomingPrompt(
+        ctx,
+        createIncomingPrompt("Use this caption", {
+          photos: [{ fileId: "photo", filename: "photo.jpg", source }],
+        }),
+        deps,
+      );
 
-    expect(handled).toBe(true);
-    expect(ctx.reply).toHaveBeenCalledWith(t("bot.photo_model_no_image"));
-    expect(downloadFile).not.toHaveBeenCalled();
+      expect(handled).toBe(true);
+      expect(saveFile).toHaveBeenCalledWith(Buffer.from("photo bytes"), "photo.jpg");
 
-    const backgroundTask = getScheduledBackgroundTask();
-    await backgroundTask.task();
-    expect(mocked.sessionPromptAsyncMock).toHaveBeenCalledWith(
-      expect.objectContaining({
-        parts: [{ type: "text", text: "Use this caption" }],
-      }),
-    );
-  });
-
-  it("rejects a rich photo envelope when the model does not support images", async () => {
-    const ctx = createContext();
-    const deps: ProcessPromptDeps = {
-      ...createDeps(),
-      downloadFile: vi.fn(),
-      getModelCapabilities: vi.fn().mockResolvedValue({ input: { image: false } }),
-    };
-
-    const handled = await processIncomingPrompt(
-      ctx,
-      createIncomingPrompt("Describe this", {
-        photos: [{ fileId: "photo", filename: "photo.jpg", source: "rich" }],
-      }),
-      deps,
-    );
-
-    expect(handled).toBe(false);
-    expect(ctx.reply).toHaveBeenCalledWith(t("bot.photo_model_no_image"));
-    expect(mocked.safeBackgroundTaskMock).not.toHaveBeenCalled();
-  });
+      const backgroundTask = getScheduledBackgroundTask();
+      await backgroundTask.task();
+      expect(mocked.sessionPromptAsyncMock).toHaveBeenCalledWith(
+        expect.objectContaining({
+          parts: [
+            {
+              type: "text",
+              text: expect.stringMatching(
+                /\/bot\/inbox\/1-abc\/photo\.jpg[\s\S]*Use this caption$/,
+              ),
+            },
+          ],
+        }),
+      );
+    },
+  );
 
   it("aborts a rich envelope when one photo download fails", async () => {
     const ctx = createContext();
@@ -742,11 +737,11 @@ describe("bot/handlers/prompt", () => {
     expect(downloadFile).not.toHaveBeenCalled();
   });
 
-  it("gates a photo sent into a running session's inbox by the model's capabilities", async () => {
+  it("checks the model's capabilities once for a photo sent into a running session's inbox", async () => {
     const ctx = createContext();
     const deps: ProcessPromptDeps = {
       ...createDeps(),
-      downloadFile: vi.fn(),
+      downloadFile: vi.fn().mockRejectedValue(new Error("download failed")),
       getModelCapabilities: vi.fn().mockResolvedValue({ input: { image: false } }),
     };
 
@@ -760,7 +755,7 @@ describe("bot/handlers/prompt", () => {
     );
 
     expect(admitted).toBeNull();
-    expect(ctx.reply).toHaveBeenCalledWith(t("bot.photo_model_no_image"));
+    expect(ctx.reply).toHaveBeenCalledWith(t("bot.photo_download_error"));
     expect(deps.getModelCapabilities).toHaveBeenCalledTimes(1);
   });
 
