@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const inboxMock = vi.hoisted(() => ({
   list: vi.fn(), cancel: vi.fn(), receipts: vi.fn(), tracked: vi.fn(), record: vi.fn(),
@@ -16,6 +16,10 @@ vi.mock("../../../src/app/services/session-reply-read-service.js", () => ({
 
 import { promptQueue, type QueuedPrompt } from "../../../src/app/managers/prompt-queue-manager.js";
 import {
+  ExternalUserInputSuppressionManager,
+  setActiveExternalUserInputSuppressionManager,
+} from "../../../src/app/managers/external-input-suppression-manager.js";
+import {
   reconcileInboxPrompts,
   reconcileReplyInbox,
   withdrawInboxPrompt,
@@ -32,13 +36,41 @@ function mirror(inboxId: string, sessionId = "ses-1"): QueuedPrompt {
 }
 
 describe("app/services/prompt-inbox-service", () => {
+  let suppression: ExternalUserInputSuppressionManager;
+
   beforeEach(() => {
     promptQueue.__resetForTests();
+    suppression = new ExternalUserInputSuppressionManager();
+    setActiveExternalUserInputSuppressionManager(suppression);
     inboxMock.list.mockReset().mockResolvedValue({ data: [], error: undefined });
     inboxMock.cancel.mockReset().mockResolvedValue({ data: true, error: undefined });
     inboxMock.tracked.mockReset().mockReturnValue({});
     inboxMock.receipts.mockReset().mockResolvedValue({ data: [], error: undefined });
     inboxMock.record.mockReset();
+  });
+
+  afterEach(() => {
+    setActiveExternalUserInputSuppressionManager(null);
+  });
+
+  it("clears inbox suppression on withdrawal, cancellation, and stale mirrors", async () => {
+    const item = mirror("msg-1");
+    suppression.registerInbox("ses-1", "msg-1");
+    inboxMock.list.mockResolvedValue({ data: ["msg-1"], error: undefined });
+    await withdrawInboxPrompt(item);
+    expect(suppression.consumeInbox("ses-1", "msg-1")).toBe(false);
+
+    mirror("msg-2");
+    suppression.registerInbox("ses-1", "msg-2");
+    inboxMock.cancel.mockResolvedValue({ data: undefined, error: new Error("refused") });
+    await withdrawPromptQueue("abort_command");
+    expect(suppression.consumeInbox("ses-1", "msg-2")).toBe(false);
+
+    mirror("msg-3");
+    suppression.registerInbox("ses-1", "msg-3");
+    inboxMock.list.mockResolvedValue({ data: [], error: undefined });
+    await reconcileInboxPrompts("ses-1");
+    expect(suppression.consumeInbox("ses-1", "msg-3")).toBe(false);
   });
 
   describe("withdrawInboxPrompt", () => {

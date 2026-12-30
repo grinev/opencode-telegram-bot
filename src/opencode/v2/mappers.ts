@@ -34,9 +34,16 @@ import type {
   SessionMessageUser,
   SessionStructuredError,
   SkillInfo,
+  JsonValue,
 } from "@opencode/client";
 import { isRecord } from "../../utils/type-guards.js";
 import { isGoalInternalMetadata } from "./goal-message.js";
+import {
+  getTtsNoteMetadata,
+  isTtsNotePart,
+  joinTtsNoteWireText,
+  splitTtsNoteWireText,
+} from "../../app/services/tts-note-service.js";
 
 type JsonRecord = Record<string, unknown>;
 
@@ -193,15 +200,27 @@ function toV1UserMessage(message: SessionMessageUser, sessionID: string): V1Mess
     agent: "",
     model: { providerID: "", modelID: "" },
   };
+  const split = splitTtsNoteWireText(message.text, message.metadata);
   const parts: Part[] = [
     {
       id: `${message.id}:text`,
       sessionID,
       messageID: message.id,
       type: "text",
-      text: message.text,
+      text: split.text,
     },
   ];
+  if (split.note) {
+    parts.push({
+      id: `${message.id}:tts-note`,
+      sessionID,
+      messageID: message.id,
+      type: "text",
+      text: split.note,
+      synthetic: true,
+      metadata: getTtsNoteMetadata(split.note),
+    });
+  }
   for (const [index, file] of (message.files ?? []).entries()) {
     parts.push({
       id: `${message.id}:file:${index}`,
@@ -642,13 +661,20 @@ export function toFormAnswer(
 export function toV2PromptInput(parts: ReadonlyArray<TextPartInput | FilePartInput>): {
   text: string;
   files: Array<{ uri: string; name?: string }>;
+  metadata?: Record<string, JsonValue>;
 } {
-  const text = parts
-    .filter((part): part is TextPartInput => part.type === "text")
-    .map((part) => part.text)
-    .join("\n\n");
+  const textParts = parts.filter((part): part is TextPartInput => part.type === "text");
+  const noteParts = textParts.filter(isTtsNotePart);
+  const noteText = noteParts.length === 1 ? noteParts[0]!.text : null;
+  const bodyParts = noteText ? textParts.filter((part) => !isTtsNotePart(part)) : textParts;
+  const ordinaryText = bodyParts.map((part) => part.text).join("\n\n");
+  const text = noteText ? joinTtsNoteWireText(ordinaryText, noteText) : ordinaryText;
   const files = parts
     .filter((part): part is FilePartInput => part.type === "file")
     .map((part) => ({ uri: part.url, ...(part.filename ? { name: part.filename } : {}) }));
-  return { text, files };
+  return {
+    text,
+    files,
+    ...(noteText ? { metadata: getTtsNoteMetadata(noteText) } : {}),
+  };
 }

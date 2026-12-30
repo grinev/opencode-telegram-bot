@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Context } from "grammy";
 import { createIncomingPrompt } from "../../../src/app/types/prompt.js";
+import { config } from "../../../src/config.js";
 import { t } from "../../../src/i18n/index.js";
 
 const mocked = vi.hoisted(() => ({
@@ -49,6 +50,10 @@ vi.mock("../../../src/app/services/session-service.js", async (importOriginal) =
 import { MAX_QUEUED_PROMPTS, promptQueue } from "../../../src/app/managers/prompt-queue-manager.js";
 import { promptHandover } from "../../../src/app/managers/prompt-handover-manager.js";
 import {
+  clearPromptResponseMode,
+  setPromptResponseMode,
+} from "../../../src/bot/handlers/prompt.js";
+import {
   __resetPromptQueueDispatchForTests,
   dispatchNextQueuedPrompt,
   initializePromptQueueDispatch,
@@ -73,7 +78,11 @@ const DEPS = {
 let replyMock: ReturnType<typeof vi.fn>;
 
 function makeContext(): Context {
-  return { chat: { id: 42 }, api: {}, reply: replyMock } as unknown as Context;
+  return {
+    chat: { id: 42 },
+    api: { sendMessage: vi.fn().mockResolvedValue({ message_id: 1 }) },
+    reply: replyMock,
+  } as unknown as Context;
 }
 
 describe("bot/handlers/prompt-queue-dispatch on OpenCode V2", () => {
@@ -275,5 +284,82 @@ describe("bot/handlers/prompt-queue-dispatch on OpenCode V2", () => {
 
     expect(mocked.reconcileInboxPrompts).toHaveBeenCalledWith("ses-1");
     expect(mocked.processUserPrompt).not.toHaveBeenCalled();
+  });
+
+  it("adds a conditional note to a voice steer into a text turn and stores the own mode", async () => {
+    const originalTts = { ...config.tts };
+    config.tts.provider = "openai";
+    config.tts.apiUrl = "https://api.openai.com/v1";
+    config.tts.apiKey = "sk-test-key";
+    config.tts.notePrompt = "Your reply will be converted to speech.";
+    try {
+      DEPS.assistantRunState.startRun("ses-1", { startedAt: Date.now() });
+      setPromptResponseMode("ses-1", "text_only");
+
+      await tryEnqueuePrompt(makeContext(), {
+        ...createIncomingPrompt("run tests"),
+        responseMode: "text_and_tts",
+      });
+
+      expect(mocked.admitPromptToInbox).toHaveBeenCalledWith(
+        expect.anything(),
+        expect.objectContaining({
+          responseMode: "text_and_tts",
+          noteText: expect.stringContaining("starts a new turn"),
+        }),
+        DEPS,
+        "steer",
+      );
+      expect(promptQueue.findByInboxId("msg-1")).toMatchObject({
+        responseMode: "text_and_tts",
+        inbox: { responseMode: "text_and_tts" },
+      });
+    } finally {
+      Object.assign(config.tts, originalTts);
+      clearPromptResponseMode("ses-1");
+    }
+  });
+
+  it("uses the active voiced mode for a text steer note while storing the own mode", async () => {
+    const originalTts = { ...config.tts };
+    config.tts.provider = "openai";
+    config.tts.apiUrl = "https://api.openai.com/v1";
+    config.tts.apiKey = "sk-test-key";
+    config.tts.notePrompt = "Your reply will be converted to speech.";
+    try {
+      DEPS.assistantRunState.startRun("ses-1", { startedAt: Date.now() });
+      setPromptResponseMode("ses-1", "text_and_tts");
+
+      await tryEnqueuePrompt(makeContext(), createIncomingPrompt("text follow-up"));
+
+      expect(mocked.admitPromptToInbox).toHaveBeenCalledWith(
+        expect.anything(),
+        expect.objectContaining({
+          responseMode: "text_only",
+          noteText: expect.stringContaining("steered into the current turn"),
+        }),
+        DEPS,
+        "steer",
+      );
+    } finally {
+      Object.assign(config.tts, originalTts);
+      clearPromptResponseMode("ses-1");
+    }
+  });
+
+  it("quotes a prompt delivered before admission returns exactly once", async () => {
+    const ctx = makeContext();
+    mocked.admitPromptToInbox.mockImplementation(async () => {
+      promptQueue.rememberDeliveredInboxId("msg-1");
+      return { sessionId: "ses-1", inboxId: "msg-1" };
+    });
+
+    await tryEnqueuePrompt(ctx, createIncomingPrompt("Picked up at once"));
+
+    const quotes = (ctx.api.sendMessage as ReturnType<typeof vi.fn>).mock.calls.filter((call) =>
+      String(call[1]).includes("Picked up at once"),
+    );
+    expect(quotes).toHaveLength(1);
+    expect(mocked.startInboxPromptRun).toHaveBeenCalledWith(SESSION, DEPS, undefined);
   });
 });

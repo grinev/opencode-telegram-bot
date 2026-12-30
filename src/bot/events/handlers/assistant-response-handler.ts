@@ -4,7 +4,12 @@ import {
   getShowAssistantRunFooter,
   getShowThinkingContent,
 } from "../../../app/stores/settings-store.js";
-import { clearPromptResponseMode, startInboxPromptRun } from "../../handlers/prompt.js";
+import {
+  clearPromptResponseMode,
+  resolvePromptResponseMode,
+  setPromptResponseMode,
+  startInboxPromptRun,
+} from "../../handlers/prompt.js";
 import { promptQueue, type QueuedPrompt } from "../../../app/managers/prompt-queue-manager.js";
 import { promptHandover } from "../../../app/managers/prompt-handover-manager.js";
 import { buildExternalUserInputNotification } from "../../../app/services/external-user-input-service.js";
@@ -75,6 +80,10 @@ async function pickUpInboxPrompt(
     `[PromptQueue] Inbox prompt picked up: inboxId=${item.inbox?.inboxId}, delivery=${item.inbox?.delivery}`,
   );
 
+  if (item.inbox?.inboxId) {
+    deps.externalUserInputSuppressionManager.clearInbox(sessionId, item.inbox.inboxId);
+  }
+
   try {
     if (item.inbox?.delivery === "queue" && deps.assistantRunState.hasRun(sessionId)) {
       deps.assistantRunState.sealRun(sessionId);
@@ -83,7 +92,13 @@ async function pickUpInboxPrompt(
       await closeForegroundRun(deps, sessionId, destination, completedRun, "inbox_queue_pickup");
     }
 
-    if (!deps.assistantRunState.hasBotRun(sessionId)) {
+    const steerActive =
+      item.inbox?.delivery === "steer" &&
+      deps.assistantRunState.getActiveBotRunToken(sessionId) !== null;
+    if (
+      !steerActive &&
+      (item.inbox?.delivery === "steer" || !deps.assistantRunState.hasBotRun(sessionId))
+    ) {
       const session = getCurrentSession();
       if (session?.id === sessionId) {
         await startInboxPromptRun(session, deps, item.responseMode);
@@ -687,7 +702,17 @@ export function registerAssistantResponseHandlers(deps: AssistantResponseDeps): 
       // The admission of this prompt may still be on its way back from OpenCode.
       promptQueue.rememberDeliveredInboxId(messageId);
       // A prompt handed over at /detach can no longer be withdrawn once picked up.
-      promptHandover.forgetInboxId(messageId);
+      const handedOver = promptHandover.forgetInboxId(messageId);
+      if (handedOver) {
+        setPromptResponseMode(
+          handedOver.sessionId,
+          handedOver.responseMode ?? resolvePromptResponseMode(undefined),
+        );
+      }
+      const suppressedInbox = deps.externalUserInputSuppressionManager.consumeInbox(
+        sessionId,
+        messageId,
+      );
 
       const destination = policy.getDestination(sessionId);
       if (!destination) {
@@ -702,6 +727,7 @@ export function registerAssistantResponseHandlers(deps: AssistantResponseDeps): 
           sessionId,
           text: messageText,
           consumeSuppressedInput: (incomingSessionId, incomingText) =>
+            suppressedInbox ||
             deps.externalUserInputSuppressionManager.consume(incomingSessionId, incomingText),
         });
       } catch (err) {

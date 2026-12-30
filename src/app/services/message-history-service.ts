@@ -1,5 +1,6 @@
 import { opencodeClient } from "../../opencode/client.js";
 import { logger } from "../../utils/logger.js";
+import { isTtsNoteText } from "./tts-note-service.js";
 
 const LATEST_ASSISTANT_RESPONSE_MESSAGES_LIMIT = 20;
 
@@ -29,12 +30,14 @@ type SessionMessageLike = {
       completed?: number;
     };
   };
-  parts: Array<{ type: string; text?: string }>;
+  parts: Array<{ type: string; text?: string; synthetic?: boolean; metadata?: unknown }>;
 };
 
-function extractTextParts(parts: Array<{ type: string; text?: string }>): string | null {
+function extractTextParts(
+  parts: Array<{ type: string; text?: string; synthetic?: boolean; metadata?: unknown }>,
+): string | null {
   const text = parts
-    .filter((part) => part.type === "text" && typeof part.text === "string")
+    .filter((part) => part.type === "text" && typeof part.text === "string" && !isTtsNoteText(part))
     .map((part) => part.text as string)
     .join("")
     .trim();

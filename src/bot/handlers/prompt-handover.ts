@@ -20,10 +20,16 @@ import { opencodeClient, opencodeServerVersion } from "../../opencode/client.js"
 import { formatErrorDetails } from "../../utils/error-format.js";
 import { logger } from "../../utils/logger.js";
 import { isOpencodeNotFoundError } from "../../utils/opencode-error.js";
+import { buildTtsNoteText } from "../../app/services/tts-note-service.js";
 import {
   admitHandedOverPromptToInbox,
+  clearPromptResponseMode,
+  getPromptResponseMode,
   prepareHandedOverPrompt,
+  resolveInboxOwnMode,
+  resolvePromptResponseMode,
   sendTelegramPrompt,
+  setPromptResponseMode,
   type ProcessPromptDeps,
 } from "./prompt.js";
 
@@ -70,7 +76,12 @@ export async function handOverPromptQueue(session: SessionInfo): Promise<void> {
 
   for (const item of promptQueue.handOver(session.id, "detach_command")) {
     if (item.inbox) {
-      promptHandover.addInboxEntry(item.inbox);
+      promptHandover.addInboxEntry({
+        ...item.inbox,
+        ...(item.inbox.responseMode || !item.responseMode
+          ? {}
+          : { responseMode: item.responseMode }),
+      });
       continue;
     }
     promptHandover.addPrompt(session.id, {
@@ -78,6 +89,7 @@ export async function handOverPromptQueue(session: SessionInfo): Promise<void> {
       fileParts: item.fileParts,
       photos: item.photos,
       selection,
+      ...(item.responseMode ? { responseMode: item.responseMode } : {}),
     });
   }
 
@@ -101,12 +113,15 @@ export async function handOverPreparedPrompt(
     `[PromptHandover] Prepared prompt follows its detached session: session=${record.sessionId}`,
   );
 
+  const responseMode = resolveInboxOwnMode(input.responseMode);
+  const noteText = buildTtsNoteText(responseMode);
   if (opencodeServerVersion !== "v2") {
     promptHandover.addPrompt(record.sessionId, {
       text: input.text,
       fileParts: [...input.fileParts],
       photos: [...input.photos],
       selection: record.selection,
+      ...(responseMode ? { responseMode } : {}),
     });
     startDeliveryLoop(record.sessionId);
     return true;
@@ -115,7 +130,11 @@ export async function handOverPreparedPrompt(
   const delivery = getPromptQueueMode() === "steer" ? "steer" : "queue";
   const inboxId = await admitHandedOverPromptToInbox(
     ctx.api,
-    input,
+    {
+      ...input,
+      ...(responseMode ? { responseMode } : {}),
+      ...(noteText ? { noteText } : {}),
+    },
     { id: record.sessionId, directory: record.directory },
     record.selection,
     delivery,
@@ -125,8 +144,20 @@ export async function handOverPreparedPrompt(
     await notifyDeliveryFailure(record.sessionId);
     return true;
   }
+  if (promptQueue.wasInboxIdDelivered(inboxId)) {
+    setPromptResponseMode(
+      record.sessionId,
+      responseMode ?? resolvePromptResponseMode(undefined),
+    );
+    return true;
+  }
 
-  const inbox = { sessionId: record.sessionId, inboxId, delivery } as const;
+  const inbox = {
+    sessionId: record.sessionId,
+    inboxId,
+    delivery,
+    ...(responseMode ? { responseMode } : {}),
+  } as const;
   if (!promptHandover.addInboxEntry(inbox)) {
     // Withdrawn by /abort or /opencode_stop while the prompt was on its way.
     await cancelInboxPrompt(inbox, "withdrawn_during_handover");
@@ -290,6 +321,7 @@ async function sendHandedOverPrompt(
   }
 
   const session = { id: record.sessionId, directory: record.directory };
+  const responseMode = prompt.responseMode ?? resolvePromptResponseMode(undefined);
   try {
     const promptOptions = await prepareHandedOverPrompt(
       deps.bot.api,
@@ -297,6 +329,8 @@ async function sendHandedOverPrompt(
       session,
       prompt.selection,
       deps,
+      responseMode,
+      buildTtsNoteText(responseMode),
     );
     if (!promptOptions) {
       logger.warn(`[PromptHandover] Handed-over prompt has nothing to send: session=${session.id}`);
@@ -306,12 +340,18 @@ async function sendHandedOverPrompt(
       return false;
     }
 
+    if (responseMode) {
+      setPromptResponseMode(session.id, responseMode);
+    }
     logger.info(`[PromptHandover] Sending handed-over prompt: session=${session.id}`);
     const { error } = await sendTelegramPrompt(promptOptions, () => isLive(record));
     if (!error) {
       return true;
     }
 
+    if (responseMode && getPromptResponseMode(session.id) === responseMode) {
+      clearPromptResponseMode(session.id);
+    }
     logger.error(
       `[PromptHandover] OpenCode refused the handed-over prompt: session=${session.id}`,
       formatErrorDetails(error, 6000),
@@ -320,6 +360,9 @@ async function sendHandedOverPrompt(
       promptHandover.withdraw(session.id, "session_not_found");
     }
   } catch (err) {
+    if (responseMode && getPromptResponseMode(session.id) === responseMode) {
+      clearPromptResponseMode(session.id);
+    }
     if (err instanceof TrackedDispatchWithdrawn) return false;
     logger.error(`[PromptHandover] Failed to send handed-over prompt: session=${session.id}`, err);
   }

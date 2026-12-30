@@ -454,6 +454,13 @@ describe("config boolean env parsing", () => {
     expect(config.tts.voice).toBe("alloy");
   });
 
+  it("reads TTS_NOTE_PROMPT from the environment", async () => {
+    vi.stubEnv("TTS_NOTE_PROMPT", "Keep the reply concise.");
+    expect((await loadConfig()).tts.notePrompt).toBe("Keep the reply concise.");
+    vi.stubEnv("TTS_NOTE_PROMPT", "false");
+    expect((await loadConfig()).tts.notePrompt).toBe("false");
+  });
+
   it("accepts ElevenLabs as a TTS provider", async () => {
     vi.stubEnv("TTS_PROVIDER", "elevenlabs");
     vi.stubEnv("TTS_API_URL", "https://api.elevenlabs.io/v1");

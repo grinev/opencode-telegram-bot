@@ -20,9 +20,12 @@ import { opencodeServerVersion } from "../../opencode/client.js";
 import { logger } from "../../utils/logger.js";
 import { sendBotText } from "../messages/telegram-text.js";
 import { isReplyKeyboardButtonText } from "../message-patterns.js";
+import { buildTtsNoteText } from "../../app/services/tts-note-service.js";
 import {
   admitPromptToInbox,
+  getPromptResponseMode,
   processUserPrompt,
+  resolveInboxOwnMode,
   startInboxPromptRun,
   type ProcessPromptDeps,
 } from "./prompt.js";
@@ -157,14 +160,46 @@ async function sendPromptToInbox(
     return;
   }
 
-  const admitted = await admitPromptToInbox(ctx, input, deps, delivery);
+  const currentSession = getCurrentSession();
+  const ownMode = resolveInboxOwnMode(input.responseMode);
+  const activeRunToken =
+    delivery === "steer" && currentSession
+      ? deps.assistantRunState.getActiveBotRunToken(currentSession.id)
+      : null;
+  const activeMode =
+    activeRunToken !== null && currentSession ? getPromptResponseMode(currentSession.id) : null;
+  let noteText = buildTtsNoteText(
+    delivery === "steer" && activeMode ? activeMode : ownMode,
+  );
+  if (delivery === "steer" && activeMode && ownMode && ownMode !== activeMode) {
+    noteText = buildTtsNoteText(
+      "text_and_tts",
+      ownMode === "text_and_tts" ? "new_turn" : "steer",
+    );
+  }
+  const responseMode = ownMode;
+  const admitted = await admitPromptToInbox(
+    ctx,
+    {
+      ...input,
+      ...(responseMode ? { responseMode } : {}),
+      noteText,
+    },
+    deps,
+    delivery,
+  );
   if (!admitted) {
     promptQueue.releaseReservation(reservationId);
     promptQueue.releaseHandedOverReservation(reservationId);
     return;
   }
 
-  const inbox = { sessionId: admitted.sessionId, inboxId: admitted.inboxId, delivery } as const;
+  const inbox = {
+    sessionId: admitted.sessionId,
+    inboxId: admitted.inboxId,
+    delivery,
+    ...(responseMode ? { responseMode } : {}),
+  } as const;
 
   // Handed over by /detach while on its way: it stays with that session, and nothing is shown.
   if (promptQueue.releaseHandedOverReservation(reservationId)) {
@@ -178,11 +213,12 @@ async function sendPromptToInbox(
     if (!promptQueue.releaseReservation(reservationId)) {
       return;
     }
-    if (!deps.assistantRunState.hasBotRun(admitted.sessionId)) {
-      const session = getCurrentSession();
-      if (session?.id === admitted.sessionId) {
-        await startInboxPromptRun(session, deps, input.responseMode);
+    const session = getCurrentSession();
+    if (session?.id === admitted.sessionId) {
+      if (!deps.assistantRunState.hasBotRun(admitted.sessionId)) {
+        await startInboxPromptRun(session, deps, responseMode);
       }
+      await echoPickedUpPrompt(ctx, deps, input.displayText ?? input.text);
     }
     await replyInboxAdmission(ctx, delivery);
     return;
@@ -191,7 +227,7 @@ async function sendPromptToInbox(
   const item = promptQueue.confirmReservation(reservationId, {
     displayText: input.displayText ?? input.text,
     inbox,
-    ...(input.responseMode ? { responseMode: input.responseMode } : {}),
+    ...(responseMode ? { responseMode } : {}),
   });
   if (!item) {
     // Cleared by /abort or a session change while the prompt was on its way.
@@ -203,6 +239,30 @@ async function sendPromptToInbox(
     `[PromptQueue] Prompt sent to the session inbox: delivery=${delivery}, size=${promptQueue.size()}/${MAX_QUEUED_PROMPTS}`,
   );
   await replyInboxAdmission(ctx, delivery);
+}
+
+async function echoPickedUpPrompt(
+  ctx: Context,
+  deps: ProcessPromptDeps,
+  displayText: string,
+): Promise<void> {
+  const notification = buildExternalUserInputNotification(displayText);
+  if (!notification || !ctx.chat) {
+    return;
+  }
+  try {
+    const keyboard = deps.keyboardManager.getKeyboard();
+    await sendBotText({
+      api: ctx.api,
+      chatId: ctx.chat.id,
+      text: notification.text,
+      rawFallbackText: notification.rawFallbackText,
+      format: "markdown_v2",
+      options: { disable_notification: true, ...(keyboard ? { reply_markup: keyboard } : {}) },
+    });
+  } catch (err) {
+    logger.error("[PromptQueue] Failed to echo picked up inbox prompt:", err);
+  }
 }
 
 async function replyInboxAdmission(ctx: Context, delivery: "steer" | "queue"): Promise<void> {

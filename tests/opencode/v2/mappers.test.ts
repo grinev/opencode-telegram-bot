@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { FormInfo, ModelInfo, SessionMessageInfo } from "@opencode/client";
+import { createTtsNotePart, getTtsNoteMetadata } from "../../../src/app/services/tts-note-service.js";
 import {
   toFormAnswer,
   toV1Message,
@@ -262,6 +263,53 @@ describe("opencode/v2/mappers", () => {
       text: "Look at this",
       files: [{ uri: "data:image/png;base64,AAA", name: "shot.png" }],
     });
+  });
+
+  it("moves a TTS note into durable metadata and restores it as a synthetic part", () => {
+    const note = "[Note: Your reply will be converted to speech.]";
+    const part = createTtsNotePart(note);
+    expect(part).not.toBeNull();
+
+    expect(toV2PromptInput([{ type: "text", text: "Review README" }, part!])).toEqual({
+      text: `Review README\n${note}`,
+      files: [],
+      metadata: getTtsNoteMetadata(note),
+    });
+
+    const mapped = toV1Message(
+      {
+        id: "msg-user",
+        type: "user",
+        time: { created: 1 },
+        text: `Review README\n${note}`,
+        metadata: getTtsNoteMetadata(note),
+      } as unknown as SessionMessageInfo,
+      "ses-1",
+      "D:/repo",
+    );
+    expect(mapped?.parts).toEqual([
+      expect.objectContaining({ type: "text", text: "Review README" }),
+      expect.objectContaining({
+        type: "text",
+        text: note,
+        synthetic: true,
+        metadata: getTtsNoteMetadata(note),
+      }),
+    ]);
+  });
+
+  it("keeps malformed metadata and old inline notes visible", () => {
+    const note = "[Note: Your reply will be converted to speech.]";
+    const message = {
+      id: "msg-user",
+      type: "user",
+      time: { created: 1 },
+      text: `Explain this\n${note}`,
+      metadata: { "opencode-telegram-bot": { kind: "tts-note", version: 2, text: note } },
+    } as unknown as SessionMessageInfo;
+    expect(toV1Message(message, "ses-1", "D:/repo")?.parts).toEqual([
+      expect.objectContaining({ type: "text", text: `Explain this\n${note}` }),
+    ]);
   });
 
   it("maps assistant messages into V1 messages with parts", () => {

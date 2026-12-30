@@ -17,6 +17,7 @@ export interface AssistantRunResolvedInfo {
 
 export interface AssistantRunInfo extends AssistantRunStartInfo {
   sessionId: string;
+  runToken: number;
   /** False for a turn the bot only observed: OpenCode's own follow-up or a prompt typed in a client. */
   startedByBot: boolean;
   actualAgent?: string | undefined;
@@ -34,6 +35,7 @@ export interface AssistantRunInfo extends AssistantRunStartInfo {
 
 export class AssistantRunState {
   private readonly runs = new Map<string, AssistantRunInfo>();
+  private nextRunToken = 1;
   /** Steps of a turn whose run has not opened yet. Adopted when an observed run opens. */
   private readonly pendingSteps = new Map<string, AssistantRunStep[]>();
   private readonly pendingSuppress = new Set<string>();
@@ -50,6 +52,7 @@ export class AssistantRunState {
     this.pendingSuppress.delete(sessionId);
     this.runs.set(sessionId, {
       sessionId,
+      runToken: this.nextRunToken++,
       startedByBot: true,
       startedAt: info.startedAt,
       configuredAgent: info.configuredAgent,
@@ -75,6 +78,7 @@ export class AssistantRunState {
 
     this.runs.set(sessionId, {
       sessionId,
+      runToken: this.nextRunToken++,
       startedByBot: false,
       startedAt,
       hasCompletedResponse: false,
@@ -179,6 +183,11 @@ export class AssistantRunState {
 
   hasBotRun(sessionId: string): boolean {
     return this.runs.get(sessionId)?.startedByBot === true;
+  }
+
+  getActiveBotRunToken(sessionId: string): number | null {
+    const run = this.runs.get(sessionId);
+    return run && run.startedByBot && !run.sealed ? run.runToken : null;
   }
 
   isResponseCompleted(sessionId: string): boolean {

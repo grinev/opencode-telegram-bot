@@ -27,6 +27,34 @@ describe("external-input/suppression", () => {
     expect(externalUserInputSuppressionManager.consume("session-1", "Review tests")).toBe(false);
   });
 
+  it("clears a text entry when sending fails", () => {
+    externalUserInputSuppressionManager.register("session-1", "Review README");
+
+    externalUserInputSuppressionManager.clearText("session-1", "Review README");
+
+    expect(externalUserInputSuppressionManager.consume("session-1", "Review README")).toBe(false);
+  });
+
+  it("matches and clears inbox ids independently from text", () => {
+    externalUserInputSuppressionManager.register("session-1", "same text");
+    externalUserInputSuppressionManager.registerInbox("session-1", "inbox-1");
+
+    expect(externalUserInputSuppressionManager.consumeInbox("session-1", "inbox-2")).toBe(false);
+    expect(externalUserInputSuppressionManager.consumeInbox("session-1", "inbox-1")).toBe(true);
+    expect(externalUserInputSuppressionManager.consumeInbox("session-1", "inbox-1")).toBe(false);
+    expect(externalUserInputSuppressionManager.consume("session-1", "same text")).toBe(true);
+  });
+
+  it("clears inbox ids on cancellation", () => {
+    externalUserInputSuppressionManager.registerInbox("session-1", "inbox-1");
+    externalUserInputSuppressionManager.registerInbox("session-1", "inbox-2");
+
+    externalUserInputSuppressionManager.clearInbox("session-1", "inbox-1");
+
+    expect(externalUserInputSuppressionManager.consumeInbox("session-1", "inbox-1")).toBe(false);
+    expect(externalUserInputSuppressionManager.consumeInbox("session-1", "inbox-2")).toBe(true);
+  });
+
   it("expires stale suppression entries", () => {
     externalUserInputSuppressionManager.register("session-1", "Review README", 1_000);
 

@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Bot, Context } from "grammy";
 import type { FilePartInput } from "@opencode-ai/sdk/v2";
 import {
@@ -34,6 +34,9 @@ const mocked = vi.hoisted(() => ({
   v2InboxPromptMock: vi.fn(),
   sessionCreateMock: vi.fn(),
   suppressionRegisterMock: vi.fn(),
+  suppressionClearTextMock: vi.fn(),
+  suppressionRegisterInboxMock: vi.fn(),
+  suppressionClearInboxMock: vi.fn(),
   safeBackgroundTaskMock: vi.fn(),
   setSessionSummaryMock: vi.fn(),
   setBotAndChatIdMock: vi.fn(),
@@ -71,6 +74,7 @@ vi.mock("../../../src/app/stores/settings-store.js", () => ({
   getCurrentSession: vi.fn(() => mocked.currentSession),
   getTtsMode: mocked.getTtsModeMock,
   getSessionReplyReadState: () => undefined,
+  getScheduledTaskSessionIgnores: () => [],
 }));
 
 vi.mock("../../../src/app/services/agent-selection-service.js", () => ({
@@ -152,6 +156,9 @@ function createDeps(): ProcessPromptDeps {
     } as unknown as AppContainer["assistantRunState"],
     externalUserInputSuppressionManager: {
       register: mocked.suppressionRegisterMock,
+      clearText: mocked.suppressionClearTextMock,
+      registerInbox: mocked.suppressionRegisterInboxMock,
+      clearInbox: mocked.suppressionClearInboxMock,
     } as unknown as AppContainer["externalUserInputSuppressionManager"],
     bot: { api: { sendMessage: vi.fn().mockResolvedValue(undefined) } } as unknown as Bot<Context>,
     ensureEventSubscription: vi.fn().mockResolvedValue(undefined),
@@ -208,6 +215,9 @@ describe("bot/handlers/prompt", () => {
     mocked.v2InboxPromptMock.mockReset();
     mocked.sessionCreateMock.mockReset();
     mocked.suppressionRegisterMock.mockReset();
+    mocked.suppressionClearTextMock.mockReset();
+    mocked.suppressionRegisterInboxMock.mockReset();
+    mocked.suppressionClearInboxMock.mockReset();
     mocked.safeBackgroundTaskMock.mockReset();
     mocked.setSessionSummaryMock.mockReset();
     mocked.setBotAndChatIdMock.mockReset();
@@ -884,6 +894,199 @@ describe("bot/handlers/prompt", () => {
 
       expect(mocked.resolvePendingAttachmentMock).toHaveBeenCalled();
       expect(mocked.interactionClearMock).not.toHaveBeenCalledWith("attachment_consumed");
+    });
+  });
+
+  describe("TTS note prompt", () => {
+    const note = "Your reply will be converted to speech.";
+    const originalTts = { ...config.tts };
+    const notePart = (text = `[Note: ${note}]`) =>
+      expect.objectContaining({
+        type: "text",
+        text,
+        synthetic: true,
+        metadata: expect.any(Object),
+      });
+
+    beforeEach(() => {
+      config.tts.provider = "openai";
+      config.tts.apiUrl = "https://api.openai.com/v1";
+      config.tts.apiKey = "sk-test-key";
+      config.tts.notePrompt = note;
+    });
+
+    afterEach(() => {
+      Object.assign(config.tts, originalTts);
+    });
+
+    it("adds a synthetic note in all mode without including it in echo suppression", async () => {
+      mocked.getTtsModeMock.mockReturnValue("all");
+
+      await processUserPrompt(createContext(), "Review README", createDeps());
+      await getScheduledBackgroundTask().task();
+
+      expect(mocked.sessionPromptAsyncMock).toHaveBeenCalledWith(
+        expect.objectContaining({
+          parts: [{ type: "text", text: "Review README" }, notePart()],
+        }),
+      );
+      expect(mocked.suppressionRegisterMock).toHaveBeenCalledWith("session-1", "Review README");
+    });
+
+    it.each(["auto", "off"] as const)("adds no note to text prompts in %s mode", async (mode) => {
+      mocked.getTtsModeMock.mockReturnValue(mode);
+
+      await processUserPrompt(createContext(), "Review README", createDeps());
+      await getScheduledBackgroundTask().task();
+
+      expect(mocked.sessionPromptAsyncMock).toHaveBeenCalledWith(
+        expect.objectContaining({ parts: [{ type: "text", text: "Review README" }] }),
+      );
+    });
+
+    it("adds the note for an explicit voiced response mode even in auto mode", async () => {
+      mocked.getTtsModeMock.mockReturnValue("auto");
+
+      await processUserPrompt(createContext(), "run tests", createDeps(), [], {
+        responseMode: "text_and_tts",
+      });
+      await getScheduledBackgroundTask().task();
+
+      expect(getPromptResponseMode("session-1")).toBe("text_and_tts");
+      expect(mocked.sessionPromptAsyncMock).toHaveBeenCalledWith(
+        expect.objectContaining({
+          parts: [{ type: "text", text: "run tests" }, notePart()],
+        }),
+      );
+    });
+
+    it("does not add the note when TTS is unconfigured or the note prompt is disabled", async () => {
+      mocked.getTtsModeMock.mockReturnValue("all");
+      config.tts.apiKey = "";
+
+      await processUserPrompt(createContext(), "Review README", createDeps());
+      await getScheduledBackgroundTask().task();
+      expect(mocked.sessionPromptAsyncMock).toHaveBeenCalledWith(
+        expect.objectContaining({ parts: [{ type: "text", text: "Review README" }] }),
+      );
+
+      mocked.sessionPromptAsyncMock.mockClear();
+      mocked.safeBackgroundTaskMock.mockClear();
+      config.tts.apiKey = "sk-test-key";
+      config.tts.notePrompt = "false";
+      await processUserPrompt(createContext(), "Review README", createDeps());
+      await getScheduledBackgroundTask().task();
+      expect(mocked.sessionPromptAsyncMock).toHaveBeenCalledWith(
+        expect.objectContaining({ parts: [{ type: "text", text: "Review README" }] }),
+      );
+    });
+
+    it("keeps an STT note in the body while adding the TTS note", async () => {
+      mocked.getTtsModeMock.mockReturnValue("all");
+
+      await processUserPrompt(
+        createContext(),
+        "[Note: transcribed from voice]\nrun tests",
+        createDeps(),
+      );
+      await getScheduledBackgroundTask().task();
+
+      expect(mocked.sessionPromptAsyncMock).toHaveBeenCalledWith(
+        expect.objectContaining({
+          parts: [
+            { type: "text", text: "[Note: transcribed from voice]\nrun tests" },
+            notePart(),
+          ],
+        }),
+      );
+    });
+
+    it("adds the note to a photo-only fallback prompt", async () => {
+      mocked.getTtsModeMock.mockReturnValue("all");
+      const deps: ProcessPromptDeps = {
+        ...createDeps(),
+        getModelCapabilities: vi.fn().mockResolvedValue({ input: { image: true } }),
+        downloadFile: vi.fn().mockResolvedValue({
+          buffer: Buffer.from("photo"),
+          filePath: "photos/photo.jpg",
+        }),
+      };
+
+      await processIncomingPrompt(
+        createContext(),
+        createIncomingPrompt("", {
+          photos: [{ fileId: "photo", filename: "photo.jpg", source: "standalone" }],
+        }),
+        deps,
+      );
+      await getScheduledBackgroundTask().task();
+
+      expect(mocked.sessionPromptAsyncMock).toHaveBeenCalledWith(
+        expect.objectContaining({
+          parts: [
+            { type: "text", text: "See attached file" },
+            notePart(),
+            expect.objectContaining({ type: "file", mime: "image/jpeg" }),
+          ],
+        }),
+      );
+    });
+
+    it("clears the text suppression when sending a direct prompt fails", async () => {
+      mocked.getTtsModeMock.mockReturnValue("all");
+      await processUserPrompt(createContext(), "Review README", createDeps());
+      const backgroundTask = getScheduledBackgroundTask();
+      mocked.sessionPromptAsyncMock.mockRejectedValueOnce(new Error("offline"));
+      await backgroundTask.task().catch((error) => backgroundTask.onError?.(error));
+
+      expect(mocked.suppressionClearTextMock).toHaveBeenCalledWith("session-1", "Review README");
+    });
+
+    it("registers inbox suppression by preallocated id and adds the note for a voiced inbox prompt", async () => {
+      mocked.getTtsModeMock.mockReturnValue("auto");
+      const order: string[] = [];
+      mocked.suppressionRegisterInboxMock.mockImplementation(() => order.push("suppress"));
+      mocked.v2InboxPromptMock.mockImplementation(async (_params, beforeDispatch) => {
+        const begin = await beforeDispatch("inbox-1");
+        begin?.();
+        order.push("send");
+        return { data: { inboxID: "inbox-1" }, error: null };
+      });
+
+      const admitted = await admitPromptToInbox(
+        createContext(),
+        { ...createIncomingPrompt("Next task"), responseMode: "text_and_tts" },
+        createDeps(),
+        "queue",
+      );
+
+      expect(admitted).toEqual({ sessionId: "session-1", inboxId: "inbox-1" });
+      expect(order).toEqual(["suppress", "send"]);
+      expect(mocked.suppressionRegisterMock).not.toHaveBeenCalled();
+      expect(mocked.v2InboxPromptMock).toHaveBeenCalledWith(
+        expect.objectContaining({
+          parts: [{ type: "text", text: "Next task" }, notePart()],
+        }),
+        expect.any(Function),
+      );
+    });
+
+    it("clears inbox suppression when the inbox send fails", async () => {
+      mocked.v2InboxPromptMock.mockImplementation(async (_params, beforeDispatch) => {
+        const begin = await beforeDispatch("inbox-1");
+        begin?.();
+        return { data: undefined, error: new Error("offline") };
+      });
+
+      const admitted = await admitPromptToInbox(
+        createContext(),
+        createIncomingPrompt("Next task"),
+        createDeps(),
+        "queue",
+      );
+
+      expect(admitted).toBeNull();
+      expect(mocked.suppressionClearInboxMock).toHaveBeenCalledWith("session-1", "inbox-1");
     });
   });
 });

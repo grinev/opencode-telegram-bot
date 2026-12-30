@@ -5,6 +5,7 @@ import {
   __resetOpencodeServerTargetForTests,
   switchOpencodeServer,
 } from "../../../src/opencode/server-target.js";
+import { createTtsNotePart } from "../../../src/app/services/tts-note-service.js";
 
 const fake = vi.hoisted(() => ({
   makeOptions: null as unknown,
@@ -196,6 +197,29 @@ describe("opencode/v2/client", () => {
     );
     expect(beforeDispatch).toHaveBeenCalledWith(result.data?.inboxID);
     expect(result.data?.inboxID).toMatch(/^msg_/);
+  });
+
+  it("sends a TTS note as prompt text with durable metadata", async () => {
+    const client = createClient() as unknown as V2ClientExtension;
+    const note = "[Note: Your reply will be converted to speech.]";
+    const notePart = createTtsNotePart(note);
+    expect(notePart).not.toBeNull();
+    fake.client.session.prompt.mockResolvedValue({ id: "msg-note" });
+
+    await client.session.promptAsync({
+      sessionID: "ses-1",
+      parts: [{ type: "text", text: "hello" }, notePart!],
+      delivery: "queue",
+    });
+
+    expect(fake.client.session.prompt).toHaveBeenCalledWith(
+      expect.objectContaining({
+        text: `hello\n${note}`,
+        metadata: {
+          "opencode-telegram-bot": { kind: "tts-note", version: 1, text: note },
+        },
+      }),
+    );
   });
 
   it("reads only matching durable pickup and withdrawal evidence", async () => {

@@ -1,11 +1,14 @@
 import { t } from "../../i18n/index.js";
 import { truncateExternalUserInputText } from "./external-user-input-service.js";
 import { buildQuotedNotification, type QuotedNotification } from "./quoted-notification.js";
+import { isTtsNoteText } from "./tts-note-service.js";
 
 export interface SessionPickPart {
   type: string;
   text?: string;
   filename?: string;
+  synthetic?: boolean;
+  metadata?: unknown;
 }
 
 export interface SessionPickMessage {
@@ -33,7 +36,9 @@ export interface EligibleReply {
 
 function extractText(parts: SessionPickPart[]): string | null {
   const text = parts
-    .filter((part) => part.type === "text" && typeof part.text === "string")
+    .filter(
+      (part) => part.type === "text" && typeof part.text === "string" && !isTtsNoteText(part),
+    )
     .map((part) => part.text ?? "")
     .join("");
   return text.trim().length > 0 ? text : null;
