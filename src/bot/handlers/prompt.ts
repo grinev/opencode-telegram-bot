@@ -38,8 +38,14 @@ import { getMissingFolderNotice } from "../../app/services/missing-folder-notice
 import { isProjectFolderAllowed } from "../../app/services/project-folder-filter.js";
 import {
   downloadTelegramFile,
+  fetchTelegramFileSource,
   toDataUri,
 } from "../../app/services/file-download-service.js";
+import {
+  buildLocalFileSection,
+  saveTelegramFile,
+  type StoredFile,
+} from "../../app/services/file-inbox-service.js";
 import {
   getModelCapabilities,
   supportsInput,
@@ -136,6 +142,8 @@ export interface ProcessPromptDeps
     api: Context["api"],
     fileId: string,
   ) => Promise<{ buffer: Buffer; filePath: string }>;
+  /** Stores a file the model cannot ingest, from its bytes or from a local path. */
+  saveFile?: (source: Buffer | string, filename: string) => Promise<StoredFile>;
   getModelCapabilities?: (
     providerId: string,
     modelId: string,
@@ -681,7 +689,10 @@ async function sendToSessionInbox(
   return data.inboxID;
 }
 
-type HandedOverPromptDeps = Pick<ProcessPromptDeps, "downloadFile" | "getModelCapabilities">;
+type HandedOverPromptDeps = Pick<
+  ProcessPromptDeps,
+  "downloadFile" | "saveFile" | "getModelCapabilities"
+>;
 
 /**
  * Turns a prompt handed over at /detach into the OpenCode request for that session, with
@@ -750,20 +761,11 @@ async function prepareTelegramPhotos(
   const getCapabilities = deps.getModelCapabilities ?? getModelCapabilities;
   const capabilities = await getCapabilities(storedModel.providerID, storedModel.modelID);
 
-  if (!supportsInput(capabilities, "image")) {
+  const supportsImages = supportsInput(capabilities, "image");
+  if (!supportsImages) {
     logger.warn(
-      `[Bot] Model ${storedModel.providerID}/${storedModel.modelID} doesn't support image input`,
+      `[Bot] Model ${storedModel.providerID}/${storedModel.modelID} doesn't support image input; saving photos locally`,
     );
-    const onlyStandalone = input.photos.every((photo) => photo.source === "standalone");
-    await reply?.(
-      input.photos.some((photo) => photo.source === "album")
-        ? t("bot.media_group_not_processed")
-        : t("bot.photo_model_no_image"),
-    );
-    if (onlyStandalone && input.text.trim().length > 0) {
-      return { ...input, photos: [] };
-    }
-    return null;
   }
 
   const isAlbum = input.photos.every((photo) => photo.source === "album");
@@ -773,10 +775,17 @@ async function prepareTelegramPhotos(
   );
 
   const downloadFile = deps.downloadFile ?? downloadTelegramFile;
+  const saveFile = deps.saveFile ?? saveTelegramFile;
 
   try {
     const downloadedParts: FilePartInput[] = [];
+    const localFileSections: string[] = [];
     for (const photo of input.photos) {
+      if (!supportsImages) {
+        const source = await fetchTelegramFileSource(api, photo.fileId, downloadFile);
+        localFileSections.push(buildLocalFileSection(await saveFile(source, photo.filename)));
+        continue;
+      }
       const downloaded = await downloadFile(api, photo.fileId);
       downloadedParts.push({
         type: "file",
@@ -786,9 +795,10 @@ async function prepareTelegramPhotos(
       });
     }
 
-    logger.info(`[Bot] Prepared ${downloadedParts.length} Telegram photo(s) for prompt`);
+    logger.info(`[Bot] Prepared ${input.photos.length} Telegram photo(s) for prompt`);
     return {
       ...input,
+      text: [...localFileSections, input.text].filter(Boolean).join("\n\n"),
       fileParts: [...input.fileParts, ...downloadedParts],
       photos: [],
     };

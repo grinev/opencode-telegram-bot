@@ -154,6 +154,8 @@ export async function handleGoalTextInput(ctx: Context, deps: GoalCommandDeps): 
     message?.voice ||
     message?.audio ||
     message?.document ||
+    message?.video ||
+    message?.video_note ||
     getIncomingPrompt(ctx)?.photos.length ||
     richMedia
   ) {

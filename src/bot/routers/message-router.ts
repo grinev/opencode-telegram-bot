@@ -227,8 +227,8 @@ export function registerMessageRouter(bot: Bot<Context>, deps: MessageRouterDeps
     await handlePhotoMessage(ctx, botDeps);
   });
 
-  bot.on("message:document", async (ctx) => {
-    logger.debug(`[Bot] Received document message, chatId=${ctx.chat.id}`);
+  bot.on(["message:document", "message:video", "message:video_note"], async (ctx) => {
+    logger.debug(`[Bot] Received document or video message, chatId=${ctx.chat.id}`);
     container.setTelegramContext(bot, ctx.chat.id);
     await handleDocumentMessage(ctx, botDeps);
   });

@@ -137,7 +137,6 @@ export const id: I18nDictionary = {
     "⚠️ Perintah tidak dikenal: {command}. Gunakan /help untuk melihat perintah yang tersedia.",
   "bot.photo_downloading": "⏳ Mengunduh foto...",
   "bot.photo_too_large": "⚠️ Foto terlalu besar (maks {maxSizeMb}MB)",
-  "bot.photo_model_no_image": "⚠️ Model saat ini tidak mendukung input gambar. Mengirim teks saja.",
   "bot.photo_download_error": "🔴 Gagal mengunduh foto",
   "bot.photo_no_caption":
     "💡 Tips: Tambahkan keterangan untuk menjelaskan apa yang ingin dilakukan dengan foto ini.",
@@ -153,7 +152,6 @@ export const id: I18nDictionary = {
   "bot.media_group_download_error":
     "🔴 Gagal mengunduh salah satu file. Tidak ada yang dikirim ke OpenCode.",
   "bot.document_extraction_error": "🔴 Gagal mengekstrak teks dokumen.",
-  "bot.text_file_too_large": "⚠️ File teks terlalu besar (maks {maxSizeKb}KB)",
 
   "status.header_running": "🟢 Server OpenCode sedang berjalan",
   "status.health.healthy": "Sehat",

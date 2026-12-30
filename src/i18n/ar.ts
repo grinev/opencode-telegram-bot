@@ -132,7 +132,6 @@ export const ar: I18nDictionary = {
   "bot.unknown_command": "⚠️ الأمر غير معروف: {command}. استخدم /help لعرض الأوامر المتاحة.",
   "bot.photo_downloading": "⏳ جارٍ تنزيل الصورة...",
   "bot.photo_too_large": "⚠️ حجم الصورة أكبر من الحد المسموح ({maxSizeMb}MB)",
-  "bot.photo_model_no_image": "⚠️ النموذج الحالي لا يدعم الصور. سيتم إرسال النص فقط.",
   "bot.photo_download_error": "🔴 تعذر تنزيل الصورة",
   "bot.photo_no_caption": "💡 نصيحة: أضف وصفًا للصورة حتى يفهم الوكيل المطلوب منها.",
   "bot.file_downloading": "⏳ جارٍ تنزيل الملف...",
@@ -146,7 +145,6 @@ export const ar: I18nDictionary = {
     "⚠️ تعذر معالجة ملف أو أكثر في هذه المجموعة. لم يتم إرسال أي ملف إلى OpenCode.",
   "bot.media_group_download_error": "🔴 تعذر تنزيل أحد الملفات. لم يتم إرسال أي ملف إلى OpenCode.",
   "bot.document_extraction_error": "🔴 فشل استخراج نص المستند.",
-  "bot.text_file_too_large": "⚠️ حجم الملف النصي أكبر من الحد المسموح ({maxSizeKb}KB)",
 
   "status.header_running": "🟢 خادم OpenCode يعمل",
   "status.health.healthy": "يعمل بشكل طبيعي",

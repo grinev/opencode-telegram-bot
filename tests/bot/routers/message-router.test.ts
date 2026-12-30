@@ -57,7 +57,7 @@ describe("bot/routers/message-router", () => {
       "message:audio",
       "message",
       "message:photo",
-      "message:document",
+      ["message:document", "message:video", "message:video_note"],
       "message:text",
       "message",
     ]);

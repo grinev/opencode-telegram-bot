@@ -138,7 +138,6 @@ export const ko: I18nDictionary = {
   "bot.unknown_command": "⚠️ 알 수 없는 명령어입니다: {command}. /help로 사용 가능한 명령어를 확인하세요.",
   "bot.photo_downloading": "⏳ 사진을 다운로드하는 중...",
   "bot.photo_too_large": "⚠️ 사진이 너무 큽니다 (최대 {maxSizeMb}MB)",
-  "bot.photo_model_no_image": "⚠️ 현재 모델은 이미지 입력을 지원하지 않습니다. 텍스트만 전송합니다.",
   "bot.photo_download_error": "🔴 사진 다운로드에 실패했습니다",
   "bot.photo_no_caption": "💡 팁: 이 사진으로 무엇을 할지 설명하는 캡션을 추가해 보세요.",
   "bot.file_downloading": "⏳ 파일을 다운로드하는 중...",
@@ -153,7 +152,6 @@ export const ko: I18nDictionary = {
   "bot.media_group_download_error":
     "🔴 파일 중 하나를 다운로드하지 못했습니다. OpenCode에 아무것도 전송되지 않았습니다.",
   "bot.document_extraction_error": "🔴 문서 텍스트 추출에 실패했습니다.",
-  "bot.text_file_too_large": "⚠️ 텍스트 파일이 너무 큽니다 (최대 {maxSizeKb}KB)",
 
   "status.header_running": "🟢 OpenCode 서버 실행 중",
   "status.health.healthy": "정상",

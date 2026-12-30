@@ -1,3 +1,5 @@
+import { readFile } from "node:fs/promises";
+import path from "node:path";
 import nodeFetch, { type RequestInit as NodeFetchRequestInit } from "node-fetch";
 import { GrammyError, type Api } from "grammy";
 import { Agent as HttpsAgent } from "https";
@@ -9,7 +11,10 @@ import {
   redactTelegramBotToken,
 } from "../../utils/telegram-token-redaction.js";
 
-/** Telegram Bot API refuses to serve files larger than this to bots. */
+/**
+ * api.telegram.org refuses to serve files larger than this to bots. Files from a local Bot
+ * API server can be larger, but are never embedded in a prompt above this size.
+ */
 export const MAX_FILE_SIZE_BYTES = 20 * 1024 * 1024;
 const DEFAULT_TELEGRAM_API_ROOT = "https://api.telegram.org";
 
@@ -60,12 +65,22 @@ function getRetryAfterSeconds(response: Awaited<ReturnType<typeof nodeFetch>>): 
   return Number.isFinite(seconds) && seconds > 0 ? seconds : null;
 }
 
-export async function downloadTelegramFile(api: Api, fileId: string): Promise<DownloadedFile> {
+/**
+ * Whether the size alone rules the download out. With a custom API root the server decides:
+ * a local Bot API server has no limit, a reverse proxy passes on Telegram's own refusal.
+ */
+export function exceedsTelegramDownloadLimit(fileSize: number | undefined): boolean {
+  return !config.telegram.apiRoot && fileSize !== undefined && fileSize > MAX_FILE_SIZE_BYTES;
+}
+
+async function getTelegramFile(
+  api: Api,
+  fileId: string,
+): Promise<Awaited<ReturnType<Api["getFile"]>>> {
   logger.debug(`[FileDownload] Getting file info for fileId=${fileId}`);
 
-  let file: Awaited<ReturnType<Api["getFile"]>>;
   try {
-    file = await api.getFile(fileId);
+    return await api.getFile(fileId);
   } catch (error) {
     if (
       error instanceof GrammyError &&
@@ -76,6 +91,36 @@ export async function downloadTelegramFile(api: Api, fileId: string): Promise<Do
       throw new TelegramFileTooLargeError(error.description);
     }
     throw error;
+  }
+}
+
+/**
+ * Bytes to store in the inbox, or the path of the file when a Bot API server in `--local`
+ * mode already has it on disk, so that a large file never has to fit in memory.
+ */
+export async function fetchTelegramFileSource(
+  api: Api,
+  fileId: string,
+  downloadFile: (api: Api, fileId: string) => Promise<DownloadedFile> = downloadTelegramFile,
+): Promise<Buffer | string> {
+  if (config.telegram.apiRoot) {
+    const { file_path: filePath } = await getTelegramFile(api, fileId);
+    if (filePath && path.isAbsolute(filePath)) {
+      return filePath;
+    }
+  }
+
+  return (await downloadFile(api, fileId)).buffer;
+}
+
+export async function downloadTelegramFile(api: Api, fileId: string): Promise<DownloadedFile> {
+  const file = await getTelegramFile(api, fileId);
+
+  // A Bot API server in `--local` mode returns the path of the file on its own disk.
+  if (file.file_path && path.isAbsolute(file.file_path)) {
+    const buffer = await readFile(file.file_path);
+    logger.debug(`[FileDownload] Read ${buffer.length} bytes from the local Bot API server`);
+    return { buffer, filePath: file.file_path };
   }
 
   if (file.file_size && file.file_size > MAX_FILE_SIZE_BYTES) {

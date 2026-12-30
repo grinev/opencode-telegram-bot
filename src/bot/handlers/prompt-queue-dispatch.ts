@@ -93,7 +93,12 @@ export function canQueueMediaPrompt(ctx: Context): boolean {
   return Boolean(
     isPromptQueueEnabled() &&
       message &&
-      (message.voice || message.audio || message.photo?.length || message.document),
+      (message.voice ||
+        message.audio ||
+        message.photo?.length ||
+        message.document ||
+        message.video ||
+        message.video_note),
   );
 }
 

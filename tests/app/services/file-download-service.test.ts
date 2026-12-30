@@ -1,3 +1,6 @@
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Api } from "grammy";
 import { Agent as HttpsAgent } from "https";
@@ -248,6 +251,39 @@ describe("downloadTelegramFile reverse-proxy wiring", () => {
     const call = defined(fetchMock.mock.calls[0]);
     const [url] = call;
     expect(url).toBe("https://tg-proxy.example.com/file/botbot-token-xyz/voice/sample.ogg");
+  });
+
+  it("reads the file from disk when a local Bot API server returns its path", async () => {
+    vi.stubEnv("TELEGRAM_API_ROOT", "http://127.0.0.1:8081");
+    const dir = await mkdtemp(path.join(os.tmpdir(), "local-bot-api-"));
+    const filePath = path.join(dir, "file_1.pdf");
+    await writeFile(filePath, "pdf bytes");
+    const api = {
+      getFile: vi.fn().mockResolvedValue({ file_path: filePath, file_size: 9 }),
+    } as unknown as Api;
+
+    try {
+      const { downloadTelegramFile, fetchTelegramFileSource } = await loadDownloadModule();
+
+      await expect(downloadTelegramFile(api, "fid")).resolves.toEqual({
+        buffer: Buffer.from("pdf bytes"),
+        filePath,
+      });
+      await expect(fetchTelegramFileSource(api, "fid")).resolves.toBe(filePath);
+      expect(nodeFetchMock).not.toHaveBeenCalled();
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("leaves the size limit to the server only with a custom API root", async () => {
+    const cloud = await loadDownloadModule();
+    expect(cloud.exceedsTelegramDownloadLimit(cloud.MAX_FILE_SIZE_BYTES)).toBe(false);
+    expect(cloud.exceedsTelegramDownloadLimit(cloud.MAX_FILE_SIZE_BYTES + 1)).toBe(true);
+
+    vi.stubEnv("TELEGRAM_API_ROOT", "http://127.0.0.1:8081");
+    const local = await loadDownloadModule();
+    expect(local.exceedsTelegramDownloadLimit(local.MAX_FILE_SIZE_BYTES + 1)).toBe(false);
   });
 
   it("normalizes a trailing slash so the URL has no double slash", async () => {

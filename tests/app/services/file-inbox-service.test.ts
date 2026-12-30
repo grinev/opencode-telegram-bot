@@ -135,6 +135,28 @@ describe("saveTelegramFile", () => {
     expect(await readFile(stored.filePath)).toEqual(buffer);
   });
 
+  it("copies a file that is already on disk and leaves the original in place", async () => {
+    const inboxDir = await createTempDir();
+    const source = path.join(await createTempDir(), "file_1.zip");
+    await writeFile(source, "zip bytes");
+
+    const stored = await saveTelegramFile(source, "archive.zip", inboxDir);
+
+    expect(stored.filename).toBe("archive.zip");
+    expect(await readFile(stored.filePath, "utf8")).toBe("zip bytes");
+    expect(await readFile(source, "utf8")).toBe("zip bytes");
+  });
+
+  it("leaves no upload directory behind when saving fails", async () => {
+    const inboxDir = await createTempDir();
+
+    await expect(
+      saveTelegramFile(path.join(inboxDir, "missing.zip"), "archive.zip", inboxDir),
+    ).rejects.toThrow();
+
+    expect(await readdir(inboxDir)).toEqual([]);
+  });
+
   it("does not overwrite an earlier upload with the same name", async () => {
     const inboxDir = await createTempDir();
 

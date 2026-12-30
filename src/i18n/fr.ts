@@ -135,8 +135,6 @@ export const fr: I18nDictionary = {
     "⚠️ Commande inconnue : {command}. Utilisez /help pour voir les commandes disponibles.",
   "bot.photo_downloading": "⏳ Téléchargement de la photo...",
   "bot.photo_too_large": "⚠️ La photo est trop volumineuse (max {maxSizeMb}MB)",
-  "bot.photo_model_no_image":
-    "⚠️ Le modèle actuel ne prend pas en charge les images. Envoi du texte uniquement.",
   "bot.photo_download_error": "🔴 Impossible de télécharger la photo",
   "bot.photo_no_caption":
     "💡 Conseil : ajoutez une légende pour décrire ce que vous voulez faire avec cette photo.",
@@ -155,7 +153,6 @@ export const fr: I18nDictionary = {
     "🔴 Impossible de télécharger l'un des fichiers. Rien n'a été envoyé à OpenCode.",
   "bot.document_extraction_error":
     "🔴 Échec de l'extraction du texte du document.",
-  "bot.text_file_too_large": "⚠️ Le fichier texte est trop volumineux (max {maxSizeKb}KB)",
 
   "status.header_running": "🟢 Le serveur OpenCode est en cours d'exécution",
   "status.health.healthy": "Sain",
