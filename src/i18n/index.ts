@@ -9,6 +9,7 @@ import { ja } from "./ja.js";
 import { ko } from "./ko.js";
 import { pt } from "./pt.js";
 import { ru } from "./ru.js";
+import { th } from "./th.js";
 import { tr } from "./tr.js";
 import { zh } from "./zh.js";
 import { pl } from "./pl.js";
@@ -86,6 +87,12 @@ const LOCALE_DEFINITIONS = [
     label: "Русский",
     dateLocale: "ru-RU",
     dictionary: ru,
+  },
+  {
+    code: "th",
+    label: "ไทย",
+    dateLocale: "th-TH",
+    dictionary: th,
   },
   {
     code: "tr",
