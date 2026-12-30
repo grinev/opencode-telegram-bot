@@ -15,6 +15,7 @@ import { processUserPrompt, type ProcessPromptDeps } from "./prompt.js";
 import { createIncomingPrompt, type IncomingPrompt } from "../../app/types/prompt.js";
 import { flushPendingPrompt } from "./message-merger.js";
 import { logger } from "../../utils/logger.js";
+import { withTelegramRateLimitRetry } from "../../utils/telegram-rate-limit-retry.js";
 import { t } from "../../i18n/index.js";
 import { buildTelegramFileUrl } from "../../app/services/file-download-service.js";
 import { buildQuotedNotification } from "../../app/services/quoted-notification.js";
@@ -23,6 +24,7 @@ import { takeArrivalTicket, tryEnqueuePromptIfBusy } from "./prompt-queue-dispat
 
 const TELEGRAM_DOWNLOAD_TIMEOUT_MS = 30_000;
 const TELEGRAM_DOWNLOAD_MAX_REDIRECTS = 3;
+const TELEGRAM_DOWNLOAD_MAX_RETRIES = 3;
 
 let telegramDownloadAgent: https.RequestOptions["agent"] | null | undefined;
 
@@ -98,7 +100,11 @@ async function downloadTelegramFileByUrl(url: string, redirectDepth: number = 0)
     request.on("error", reject);
     request.setTimeout(TELEGRAM_DOWNLOAD_TIMEOUT_MS, () => {
       request.destroy(
-        new Error(`Telegram file download timed out after ${TELEGRAM_DOWNLOAD_TIMEOUT_MS}ms`),
+        // The code marks the timeout as a transient network error, so it is retried
+        Object.assign(
+          new Error(`Telegram file download timed out after ${TELEGRAM_DOWNLOAD_TIMEOUT_MS}ms`),
+          { code: "ETIMEDOUT" },
+        ),
       );
     });
   });
@@ -140,7 +146,16 @@ async function downloadTelegramFile(
 
     logger.debug(`[Voice] Downloading file: ${file.file_path} (${file.file_size ?? "?"} bytes)`);
 
-    const buffer = await downloadTelegramFileByUrl(fileUrl);
+    const buffer = await withTelegramRateLimitRetry(() => downloadTelegramFileByUrl(fileUrl), {
+      maxRetries: TELEGRAM_DOWNLOAD_MAX_RETRIES,
+      retryTransientServerErrors: true,
+      retryTransientNetworkErrors: true,
+      onRetry: ({ attempt, retryAfterMs }) => {
+        logger.warn(
+          `[Voice] Transient Telegram file download failure; retrying in ${retryAfterMs}ms (attempt=${attempt})`,
+        );
+      },
+    });
 
     // Extract filename from file_path (e.g., "voice/file_123.oga" -> "file_123.oga")
     let filename = file.file_path.split("/").pop() || "audio.ogg";

@@ -88,7 +88,11 @@ function createVoiceDeps(overrides: Record<string, unknown> = {}): {
   return { deps, processPromptMock, downloadMock, transcribeMock };
 }
 
-function mockHttpsDownload(error?: Error): ReturnType<typeof vi.fn> {
+type DownloadFailure = Error | "timeout" | { statusCode: number };
+
+/** Each failure is used by one request, in order. Later requests succeed. */
+function mockHttpsDownload(...failures: DownloadFailure[]): ReturnType<typeof vi.fn> {
+  const remainingFailures = [...failures];
   const httpsGetMock = vi.fn(
     (
       _url: unknown,
@@ -101,12 +105,14 @@ function mockHttpsDownload(error?: Error): ReturnType<typeof vi.fn> {
         },
       ) => void,
     ) => {
+      const failure = remainingFailures.shift();
       const response = new EventEmitter() as EventEmitter & {
         statusCode: number;
         headers: Record<string, string>;
         resume: () => void;
       };
-      response.statusCode = 200;
+      response.statusCode =
+        typeof failure === "object" && "statusCode" in failure ? failure.statusCode : 200;
       response.headers = {};
       response.resume = vi.fn();
 
@@ -114,7 +120,10 @@ function mockHttpsDownload(error?: Error): ReturnType<typeof vi.fn> {
         setTimeout: (timeout: number, callback: () => void) => void;
         destroy: (error?: Error) => void;
       };
-      request.setTimeout = vi.fn();
+      let onTimeout: (() => void) | undefined;
+      request.setTimeout = vi.fn((_timeout: number, callback: () => void) => {
+        onTimeout = callback;
+      });
       request.destroy = vi.fn((error?: Error) => {
         if (error) {
           request.emit("error", error);
@@ -122,8 +131,12 @@ function mockHttpsDownload(error?: Error): ReturnType<typeof vi.fn> {
       });
 
       setTimeout(() => {
-        if (error) {
-          request.emit("error", error);
+        if (failure === "timeout") {
+          onTimeout?.();
+          return;
+        }
+        if (failure instanceof Error) {
+          request.emit("error", failure);
           return;
         }
         callback(response);
@@ -412,5 +425,80 @@ describe("bot/handlers/voice-handler", () => {
       t("stt.error", { error: "download failed" }),
     );
     expect(transcribeMock).not.toHaveBeenCalled();
+  });
+
+  it.each<{ name: string; failure: DownloadFailure }>([
+    { name: "a timeout", failure: "timeout" },
+    {
+      name: "a connection reset",
+      failure: Object.assign(new Error("socket hang up"), { code: "ECONNRESET" }),
+    },
+    { name: "a 502 response", failure: { statusCode: 502 } },
+  ])("retries the voice download after $name", async ({ failure }) => {
+    const httpsGetMock = mockHttpsDownload(failure);
+    const { handleVoiceMessage } = await loadVoiceModule();
+    const { ctx } = createVoiceContext();
+    const getFileMock = vi.fn().mockResolvedValue({ file_path: "voice/file_123.oga" });
+    (ctx.api as unknown as { getFile: typeof getFileMock }).getFile = getFileMock;
+    const { deps, transcribeMock, processPromptMock } = createVoiceDeps({
+      downloadTelegramFile: undefined,
+    });
+
+    vi.useFakeTimers();
+    try {
+      const handled = handleVoiceMessage(ctx, deps);
+      await vi.runAllTimersAsync();
+      await handled;
+    } finally {
+      vi.useRealTimers();
+    }
+
+    expect(httpsGetMock).toHaveBeenCalledTimes(2);
+    expect(transcribeMock).toHaveBeenCalledExactlyOnceWith(Buffer.from("audio"), "file_123.ogg");
+    expect(processPromptMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("reports a failed voice download after three retries", async () => {
+    const httpsGetMock = mockHttpsDownload("timeout", "timeout", "timeout", "timeout");
+    const { handleVoiceMessage } = await loadVoiceModule();
+    const { ctx, editMessageTextMock } = createVoiceContext();
+    const getFileMock = vi.fn().mockResolvedValue({ file_path: "voice/file_123.oga" });
+    (ctx.api as unknown as { getFile: typeof getFileMock }).getFile = getFileMock;
+    const { deps, transcribeMock } = createVoiceDeps({ downloadTelegramFile: undefined });
+
+    vi.useFakeTimers();
+    try {
+      const handled = handleVoiceMessage(ctx, deps);
+      await vi.runAllTimersAsync();
+      await handled;
+    } finally {
+      vi.useRealTimers();
+    }
+
+    expect(httpsGetMock).toHaveBeenCalledTimes(4);
+    expect(editMessageTextMock).toHaveBeenCalledExactlyOnceWith(
+      777,
+      101,
+      t("stt.error", { error: "download failed" }),
+    );
+    expect(transcribeMock).not.toHaveBeenCalled();
+  });
+
+  it("does not retry a voice download that Telegram rejects", async () => {
+    const httpsGetMock = mockHttpsDownload({ statusCode: 404 });
+    const { handleVoiceMessage } = await loadVoiceModule();
+    const { ctx, editMessageTextMock } = createVoiceContext();
+    const getFileMock = vi.fn().mockResolvedValue({ file_path: "voice/file_123.oga" });
+    (ctx.api as unknown as { getFile: typeof getFileMock }).getFile = getFileMock;
+    const { deps } = createVoiceDeps({ downloadTelegramFile: undefined });
+
+    await handleVoiceMessage(ctx, deps);
+
+    expect(httpsGetMock).toHaveBeenCalledTimes(1);
+    expect(editMessageTextMock).toHaveBeenCalledExactlyOnceWith(
+      777,
+      101,
+      t("stt.error", { error: "download failed" }),
+    );
   });
 });
