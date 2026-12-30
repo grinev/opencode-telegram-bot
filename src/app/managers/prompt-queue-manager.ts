@@ -13,6 +13,7 @@ export interface QueuedPromptInbox {
   sessionId: string;
   inboxId: string;
   delivery: "steer" | "queue";
+  responseMode?: "text_only" | "text_and_tts";
 }
 
 export interface QueuedPrompt extends IncomingPrompt {

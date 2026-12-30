@@ -1,5 +1,5 @@
 import { logger } from "../../utils/logger.js";
-import type { IncomingPrompt } from "../types/prompt.js";
+import type { IncomingPrompt, PromptResponseMode } from "../types/prompt.js";
 import type { QueuedPromptInbox } from "./prompt-queue-manager.js";
 
 /** Agent, model and variant the chat had when the session was detached. */
@@ -13,6 +13,7 @@ export interface HandoverSelection {
 /** A V1 prompt the bot still holds for a detached session. */
 export interface HandedOverPrompt extends IncomingPrompt {
   selection: HandoverSelection;
+  responseMode?: PromptResponseMode;
 }
 
 /** What waits for one session the bot was detached from. */
@@ -125,11 +126,17 @@ class PromptHandoverManager {
     return Boolean(record && (record.prompts.length > 0 || record.turnInFlight));
   }
 
-  /** OpenCode picked the prompt up: it can no longer be withdrawn. */
-  forgetInboxId(inboxId: string): void {
+  /** OpenCode picked the prompt up: it can no longer be withdrawn. Returns the entry it was. */
+  forgetInboxId(inboxId: string): QueuedPromptInbox | null {
+    let forgotten: QueuedPromptInbox | null = null;
     for (const record of this.sessions.values()) {
-      record.inboxEntries = record.inboxEntries.filter((entry) => entry.inboxId !== inboxId);
+      const entry = record.inboxEntries.find((candidate) => candidate.inboxId === inboxId);
+      if (entry) {
+        forgotten = { ...entry };
+      }
+      record.inboxEntries = record.inboxEntries.filter((candidate) => candidate.inboxId !== inboxId);
     }
+    return forgotten;
   }
 
   /** Drops everything handed over to the session; returns the inbox entries to cancel. */

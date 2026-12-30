@@ -222,12 +222,16 @@ function getEventDispatcher(): (event: unknown, directory?: string) => void {
   return (event, directory = "D:/repo") => handler({ directory, event });
 }
 
-function emitExternalUserMessage(aggregator: Aggregator, text: string): void {
+function emitExternalUserMessage(
+  aggregator: Aggregator,
+  text: string,
+  messageId = "user-message-1",
+): void {
   aggregator.processEvent({
     type: "message.updated",
     properties: {
       info: {
-        id: "user-message-1",
+        id: messageId,
         sessionID: "session-1",
         role: "user",
         time: { created: Date.now() },
@@ -239,9 +243,9 @@ function emitExternalUserMessage(aggregator: Aggregator, text: string): void {
     type: "message.part.updated",
     properties: {
       part: {
-        id: "user-text-1",
+        id: `user-text-${messageId}`,
         sessionID: "session-1",
-        messageID: "user-message-1",
+        messageID: messageId,
         type: "text",
         text,
       },
@@ -1463,11 +1467,20 @@ describe("bot/services/event-subscription-service lifecycle", () => {
   });
 
   describe("prompt picked up from the OpenCode V2 inbox", () => {
-    async function mirrorInboxPrompt(delivery: "steer" | "queue"): Promise<void> {
+    async function mirrorInboxPrompt(
+      delivery: "steer" | "queue",
+      options: { responseMode?: "text_only" | "text_and_tts" } = {},
+    ): Promise<void> {
       const { promptQueue } = await import("../../../src/app/managers/prompt-queue-manager.js");
       promptQueue.confirmReservation(promptQueue.reserve()!, {
         displayText: "photo caption",
-        inbox: { sessionId: "session-1", inboxId: "user-message-1", delivery },
+        ...(options.responseMode ? { responseMode: options.responseMode } : {}),
+        inbox: {
+          sessionId: "session-1",
+          inboxId: "user-message-1",
+          delivery,
+          ...(options.responseMode ? { responseMode: options.responseMode } : {}),
+        },
       });
     }
 
@@ -1644,6 +1657,123 @@ describe("bot/services/event-subscription-service lifecycle", () => {
 
       expect(findFooterCalls(api)).toHaveLength(1);
       expect(assistantRunState.isResponseCompleted("session-1")).toBe(false);
+    }, 30_000);
+
+
+    it("clears inbox id suppression on pickup and still quotes a same-text TUI message", async () => {
+      const { api, summaryAggregator } = await setupService({ startAssistantRun: true });
+      const suppression = activeContainer.externalUserInputSuppressionManager;
+      suppression.registerInbox("session-1", "user-message-1");
+      await mirrorInboxPrompt("steer", { responseMode: "text_only" });
+
+      emitExternalUserMessage(summaryAggregator, "photo caption", "user-message-1");
+      await vi.waitFor(
+        () => {
+          expect(api.sendMessage).toHaveBeenCalledWith(
+            expect.any(Number),
+            expect.stringContaining("photo caption"),
+            expect.objectContaining({ disable_notification: true }),
+          );
+        },
+        { timeout: STREAM_WAIT_TIMEOUT_MS },
+      );
+      expect(suppression.consumeInbox("session-1", "user-message-1")).toBe(false);
+
+      const quotesBefore = api.sendMessage.mock.calls.length;
+      emitExternalUserMessage(summaryAggregator, "photo caption", "tui-message-2");
+      await vi.waitFor(() => expect(api.sendMessage.mock.calls.length).toBeGreaterThan(quotesBefore), {
+        timeout: STREAM_WAIT_TIMEOUT_MS,
+      });
+      expect(String(api.sendMessage.mock.calls.at(-1)?.[1])).toContain("photo caption");
+    }, 30_000);
+
+    it("quotes a same-text TUI message while a bot inbox admission is pending", async () => {
+      const { api, summaryAggregator } = await setupService();
+      activeContainer.externalUserInputSuppressionManager.registerInbox(
+        "session-1",
+        "bot-inbox-1",
+      );
+
+      emitExternalUserMessage(summaryAggregator, "same text", "tui-message-1");
+      await vi.waitFor(
+        () => {
+          expect(api.sendMessage).toHaveBeenCalledWith(
+            expect.any(Number),
+            expect.stringContaining("same text"),
+            expect.objectContaining({ disable_notification: true }),
+          );
+        },
+        { timeout: STREAM_WAIT_TIMEOUT_MS },
+      );
+      expect(
+        activeContainer.externalUserInputSuppressionManager.consumeInbox(
+          "session-1",
+          "bot-inbox-1",
+        ),
+      ).toBe(true);
+    }, 30_000);
+
+    it("keeps an active steered voice prompt on the running text turn's mode", async () => {
+      await setupService({ startAssistantRun: true });
+      const promptModule = await import("../../../src/bot/handlers/prompt.js");
+      const runToken = activeContainer.assistantRunState.getActiveBotRunToken("session-1")!;
+      promptModule.setPromptResponseMode("session-1", "text_only");
+      await mirrorInboxPrompt("steer", { responseMode: "text_and_tts" });
+
+      emitExternalUserMessage(activeContainer.summaryAggregator, "voice steer");
+      await settle();
+
+      expect(promptModule.getPromptResponseMode("session-1")).toBe("text_only");
+      expect(activeContainer.assistantRunState.getActiveBotRunToken("session-1")).toBe(runToken);
+      promptModule.clearPromptResponseMode("session-1");
+    }, 30_000);
+
+    it("keeps a newer active bot run when a stale steered prompt is picked up", async () => {
+      const { api, summaryAggregator } = await setupService({ startAssistantRun: true });
+      const promptModule = await import("../../../src/bot/handlers/prompt.js");
+      activeContainer.assistantRunState.finishRun("session-1", "session_idle");
+      activeContainer.assistantRunState.startRun("session-1", { startedAt: Date.now() });
+      const newerToken = activeContainer.assistantRunState.getActiveBotRunToken("session-1")!;
+      promptModule.setPromptResponseMode("session-1", "text_and_tts");
+      await mirrorInboxPrompt("steer", { responseMode: "text_only" });
+
+      emitExternalUserMessage(summaryAggregator, "steer later");
+      await vi.waitFor(
+        () => {
+          expect(api.sendMessage).toHaveBeenCalledWith(
+            expect.any(Number),
+            expect.stringContaining("photo caption"),
+            expect.objectContaining({ disable_notification: true }),
+          );
+        },
+        { timeout: STREAM_WAIT_TIMEOUT_MS },
+      );
+
+      expect(promptModule.getPromptResponseMode("session-1")).toBe("text_and_tts");
+      expect(activeContainer.assistantRunState.getActiveBotRunToken("session-1")).toBe(newerToken);
+      promptModule.clearPromptResponseMode("session-1");
+    }, 30_000);
+
+    it("uses the voice prompt's own mode when its turn ends before pickup", async () => {
+      await setupService({ startAssistantRun: true });
+      const promptModule = await import("../../../src/bot/handlers/prompt.js");
+      const runToken = activeContainer.assistantRunState.getActiveBotRunToken("session-1")!;
+      promptModule.setPromptResponseMode("session-1", "text_only");
+      await mirrorInboxPrompt("steer", { responseMode: "text_and_tts" });
+      activeContainer.assistantRunState.finishRun("session-1", "session_idle");
+      promptModule.clearPromptResponseMode("session-1");
+
+      emitExternalUserMessage(activeContainer.summaryAggregator, "voice follow-up");
+      await vi.waitFor(
+        () => {
+          expect(promptModule.getPromptResponseMode("session-1")).toBe("text_and_tts");
+        },
+        { timeout: STREAM_WAIT_TIMEOUT_MS },
+      );
+      expect(activeContainer.assistantRunState.getActiveBotRunToken("session-1")).not.toBe(
+        runToken,
+      );
+      promptModule.clearPromptResponseMode("session-1");
     }, 30_000);
 
     it("remembers a user message that matches no waiting prompt", async () => {

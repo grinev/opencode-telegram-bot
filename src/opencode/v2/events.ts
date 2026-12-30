@@ -2,6 +2,7 @@ import type { AssistantMessage, Event, Part, Session, ToolState } from "@opencod
 import type { FormInfo, OpenCodeEvent, SessionInboxItem } from "@opencode/client";
 import type { InboxReceipt } from "../client.js";
 import { isGoalInternalMetadata } from "./goal-message.js";
+import { getTtsNoteMetadata, splitTtsNoteWireText } from "../../app/services/tts-note-service.js";
 import {
   toolContentText,
   toV1ErrorPayload,
@@ -477,6 +478,23 @@ export function createV2EventTranslator(options: V2EventTranslatorOptions = {}) 
           return [receipt];
         }
         const { sessionID, inboxID } = event.data;
+        const split = splitTtsNoteWireText(item.payload.text, item.payload.metadata);
+        const noteParts = split.note
+          ? [
+              partUpdated(
+                {
+                  id: `${inboxID}:tts-note`,
+                  sessionID,
+                  messageID: inboxID,
+                  type: "text",
+                  text: split.note,
+                  synthetic: true,
+                  metadata: getTtsNoteMetadata(split.note),
+                },
+                created,
+              ),
+            ]
+          : [];
         return [
           receipt,
           {
@@ -500,10 +518,11 @@ export function createV2EventTranslator(options: V2EventTranslatorOptions = {}) 
               sessionID,
               messageID: inboxID,
               type: "text",
-              text: item.payload.text,
+              text: split.text,
             },
             created,
           ),
+          ...noteParts,
         ];
       }
 

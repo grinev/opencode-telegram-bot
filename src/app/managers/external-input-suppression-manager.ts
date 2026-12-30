@@ -1,5 +1,18 @@
 const SUPPRESSION_TTL_MS = 60_000;
 
+// Set by the app container so inbox cleanup callers without deps can still clear entries.
+let activeSuppressionManager: ExternalUserInputSuppressionManager | null = null;
+
+export function setActiveExternalUserInputSuppressionManager(
+  manager: ExternalUserInputSuppressionManager | null,
+): void {
+  activeSuppressionManager = manager;
+}
+
+export function getActiveExternalUserInputSuppressionManager(): ExternalUserInputSuppressionManager | null {
+  return activeSuppressionManager;
+}
+
 interface SuppressionEntry {
   text: string;
   createdAt: number;
@@ -11,6 +24,7 @@ function normalizeExternalUserInputText(text: string): string {
 
 export class ExternalUserInputSuppressionManager {
   private entriesBySession = new Map<string, SuppressionEntry[]>();
+  private inboxIdsBySession = new Map<string, Set<string>>();
 
   register(sessionId: string, text: string, now: number = Date.now()): void {
     const normalizedText = normalizeExternalUserInputText(text);
@@ -51,8 +65,53 @@ export class ExternalUserInputSuppressionManager {
     return true;
   }
 
+  clearText(sessionId: string, text: string, now: number = Date.now()): void {
+    const normalizedText = normalizeExternalUserInputText(text);
+    if (!sessionId || !normalizedText) {
+      return;
+    }
+    this.prune(now);
+    const sessionEntries = this.entriesBySession.get(sessionId);
+    if (!sessionEntries?.length) {
+      return;
+    }
+    const index = sessionEntries.findIndex((entry) => entry.text === normalizedText);
+    if (index < 0) {
+      return;
+    }
+    sessionEntries.splice(index, 1);
+    if (sessionEntries.length === 0) {
+      this.entriesBySession.delete(sessionId);
+    }
+  }
+
+  registerInbox(sessionId: string, inboxId: string): void {
+    if (!sessionId || !inboxId) {
+      return;
+    }
+    const ids = this.inboxIdsBySession.get(sessionId) ?? new Set<string>();
+    ids.add(inboxId);
+    this.inboxIdsBySession.set(sessionId, ids);
+  }
+
+  consumeInbox(sessionId: string, inboxId: string): boolean {
+    const ids = this.inboxIdsBySession.get(sessionId);
+    if (!ids?.delete(inboxId)) {
+      return false;
+    }
+    if (ids.size === 0) {
+      this.inboxIdsBySession.delete(sessionId);
+    }
+    return true;
+  }
+
+  clearInbox(sessionId: string, inboxId: string): void {
+    this.consumeInbox(sessionId, inboxId);
+  }
+
   clearAll(): void {
     this.entriesBySession.clear();
+    this.inboxIdsBySession.clear();
   }
 
   private prune(now: number): void {

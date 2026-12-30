@@ -44,16 +44,21 @@ import {
   getModelCapabilities,
   supportsInput,
 } from "../../app/services/model-capabilities-service.js";
-import type { IncomingPrompt } from "../../app/types/prompt.js";
+import type { IncomingPrompt, PromptResponseMode } from "../../app/types/prompt.js";
 import type { HandoverSelection } from "../../app/managers/prompt-handover-manager.js";
+import { promptQueue } from "../../app/managers/prompt-queue-manager.js";
+import {
+  buildTtsNoteText,
+  createTtsNotePart,
+  getConfiguredTtsNotePrompt,
+} from "../../app/services/tts-note-service.js";
 
 /** Module-level references for async callbacks that don't have ctx. */
 let botInstance: Bot<Context> | null = null;
 let chatIdInstance: number | null = null;
 const promptResponseModes = new Map<string, PromptResponseMode>();
 
-export type PromptResponseMode = "text_only" | "text_and_tts";
-
+export type { PromptResponseMode };
 type ProcessPromptOptions = {
   responseMode?: PromptResponseMode;
   /** Sends even when the project folder is gone, leaving the failure to the send itself. */
@@ -78,6 +83,19 @@ export function clearPromptResponseMode(sessionId: string): void {
 
 export function getPromptResponseMode(sessionId: string): PromptResponseMode | null {
   return promptResponseModes.get(sessionId) ?? null;
+}
+
+export function resolvePromptResponseMode(responseMode?: PromptResponseMode): PromptResponseMode {
+  return responseMode ?? (getTtsMode() === "all" ? "text_and_tts" : "text_only");
+}
+
+export function resolveInboxOwnMode(
+  responseMode?: PromptResponseMode,
+): PromptResponseMode | undefined {
+  if (responseMode !== undefined) {
+    return responseMode;
+  }
+  return getConfiguredTtsNotePrompt() !== null ? resolvePromptResponseMode(undefined) : undefined;
 }
 
 async function isSessionBusy(sessionId: string, directory: string): Promise<boolean> {
@@ -185,8 +203,7 @@ export async function processUserPrompt(
     interactionManager,
     keyboardManager,
   } = deps;
-  const responseMode =
-    options.responseMode ?? (getTtsMode() === "all" ? "text_and_tts" : "text_only");
+  const responseMode = resolvePromptResponseMode(options.responseMode);
 
   if (
     input.text.trim().length === 0 &&
@@ -304,13 +321,13 @@ export async function processUserPrompt(
     return false;
   }
 
+  let registeredWireText: string | null = null;
   try {
-    const prepared = await preparePromptRequest(ctx, input, deps, currentSession);
+    const prepared = await preparePromptRequest(ctx, input, deps, currentSession, responseMode);
     if (!prepared) {
       return false;
     }
-    const { promptOptions, storedModel, currentAgent, preparedText, promptErrorLogContext } =
-      prepared;
+    const { promptOptions, storedModel, currentAgent, preparedText, promptErrorLogContext } = prepared;
 
     logger.info(
       `[Bot] Calling session.promptAsync (start-only) with agent=${currentAgent}, fileCount=${promptErrorLogContext.fileCount}...`,
@@ -325,6 +342,7 @@ export async function processUserPrompt(
 
     if (preparedText.trim().length > 0) {
       externalUserInputSuppressionManager.register(currentSession.id, preparedText);
+      registeredWireText = preparedText;
     }
 
     // CRITICAL: Use the async prompt start endpoint here.
@@ -341,6 +359,9 @@ export async function processUserPrompt(
           void markAttachedSessionIdle(currentSession.id, deps);
           assistantRunState.clearRun(currentSession.id, "session_prompt_api_error");
           clearPromptResponseMode(currentSession.id);
+          if (registeredWireText) {
+            externalUserInputSuppressionManager.clearText?.(currentSession.id, registeredWireText);
+          }
           const details = formatErrorDetails(error, 6000);
           logger.error(
             "[Bot] OpenCode API returned an error for session.promptAsync",
@@ -363,6 +384,9 @@ export async function processUserPrompt(
         void markAttachedSessionIdle(currentSession.id, deps);
         assistantRunState.clearRun(currentSession.id, "session_prompt_background_error");
         clearPromptResponseMode(currentSession.id);
+        if (registeredWireText) {
+          externalUserInputSuppressionManager.clearText?.(currentSession.id, registeredWireText);
+        }
         const details = formatErrorDetails(error, 6000);
         logger.error("[Bot] session.promptAsync background task failed", promptErrorLogContext);
         logger.error("[Bot] session.promptAsync background failure details:", details);
@@ -379,6 +403,9 @@ export async function processUserPrompt(
       foregroundSessionState.markIdle(currentSession.id);
       await markAttachedSessionIdle(currentSession.id, deps);
       assistantRunState.clearRun(currentSession.id, "session_prompt_handler_error");
+      if (registeredWireText) {
+        externalUserInputSuppressionManager.clearText?.(currentSession.id, registeredWireText);
+      }
     }
     logger.error("Error in prompt handler:", err);
     if (interactionManager.getSnapshot()) {
@@ -462,6 +489,8 @@ async function preparePromptRequest(
   input: IncomingPrompt,
   deps: ProcessPromptDeps,
   currentSession: { id: string; directory: string },
+  responseMode: PromptResponseMode,
+  noteText: string | null = buildTtsNoteText(responseMode),
 ): Promise<PreparedPromptRequest | null> {
   const currentAgent = await resolveProjectAgent(getStoredAgent());
   const storedModel = (deps.getStoredModel ?? getStoredModel)();
@@ -493,10 +522,13 @@ async function preparePromptRequest(
     await consumePendingAttachment(ctx, deps, pendingAttachment);
   }
 
-  const promptOptions = buildPromptOptions(currentSession, preparedInput, attachmentPart, {
-    agent: currentAgent,
-    ...storedModel,
-  });
+  const promptOptions = buildPromptOptions(
+    currentSession,
+    preparedInput,
+    attachmentPart,
+    { agent: currentAgent, ...storedModel },
+    noteText,
+  );
 
   // Counted from `parts` rather than `fileParts`: a file attached through /ls is among
   // them and would otherwise be missing from the logs.
@@ -534,6 +566,7 @@ function buildPromptOptions(
   input: IncomingPrompt,
   attachmentPart: FilePartInput | null,
   selection: PromptSelection,
+  noteText: string | null,
 ): PromptRequestOptions {
   const parts: Array<TextPartInput | FilePartInput> = [];
   if (input.text.trim().length > 0) {
@@ -544,10 +577,16 @@ function buildPromptOptions(
     parts.push(attachmentPart);
   }
 
-  if (!parts.some((part) => part.type === "text") && input.fileParts.length > 0) {
-    const attachmentText =
-      input.fileParts.length === 1 ? "See attached file" : "See attached files";
+  const fileCount = parts.filter((part) => part.type === "file").length;
+  if (!parts.some((part) => part.type === "text") && fileCount > 0) {
+    const attachmentText = fileCount === 1 ? "See attached file" : "See attached files";
     parts.unshift({ type: "text", text: attachmentText });
+  }
+
+  const textIndex = parts.findIndex((part) => part.type === "text");
+  const notePart = createTtsNotePart(noteText);
+  if (notePart && textIndex >= 0) {
+    parts.splice(textIndex + 1, 0, notePart);
   }
 
   const promptOptions: PromptRequestOptions = {
@@ -606,7 +645,7 @@ export async function startInboxPromptRun(
     agent,
     providerID: model.providerID,
     modelID: model.modelID,
-    responseMode: responseMode ?? (getTtsMode() === "all" ? "text_and_tts" : "text_only"),
+    responseMode: resolvePromptResponseMode(responseMode),
   });
 }
 
@@ -615,9 +654,14 @@ export async function startInboxPromptRun(
  * for the running turn (steer) or for its end (queue). Returns where it waits, or null
  * when it was not sent; the user has been told why.
  */
+export interface InboxPromptInput extends IncomingPrompt {
+  responseMode?: PromptResponseMode;
+  noteText?: string | null;
+}
+
 export async function admitPromptToInbox(
   ctx: Context,
-  input: IncomingPrompt,
+  input: InboxPromptInput,
   deps: ProcessPromptDeps,
   delivery: V2InboxDelivery,
 ): Promise<{ sessionId: string; inboxId: string } | null> {
@@ -632,8 +676,17 @@ export async function admitPromptToInbox(
     return null;
   }
 
+  let pendingInboxId: string | null = null;
+  const suppression = deps.externalUserInputSuppressionManager;
   try {
-    const prepared = await preparePromptRequest(ctx, input, deps, currentSession);
+    const prepared = await preparePromptRequest(
+      ctx,
+      input,
+      deps,
+      currentSession,
+      resolvePromptResponseMode(input.responseMode),
+      input.noteText,
+    );
     if (!prepared) {
       return null;
     }
@@ -645,8 +698,18 @@ export async function admitPromptToInbox(
       prepared.promptOptions,
       delivery,
       prepared.promptErrorLogContext,
+      (inputId) => {
+        pendingInboxId = inputId;
+        suppression.registerInbox(currentSession.id, inputId);
+      },
     );
     if (!inboxId) {
+      if (pendingInboxId) {
+        suppression.clearInbox(currentSession.id, pendingInboxId);
+        if (promptQueue.wasInboxIdDelivered(pendingInboxId)) {
+          return { sessionId: currentSession.id, inboxId: pendingInboxId };
+        }
+      }
       if (deps.attachManager.isAttachedSession(currentSession.id)) {
         await ctx.reply(t("bot.prompt_send_error"));
       }
@@ -655,6 +718,9 @@ export async function admitPromptToInbox(
 
     return { sessionId: currentSession.id, inboxId };
   } catch (err) {
+    if (pendingInboxId) {
+      suppression.clearInbox(currentSession.id, pendingInboxId);
+    }
     logger.error(`[Bot] Failed to send prompt to the inbox: session=${currentSession.id}`, err);
     if (deps.attachManager.isAttachedSession(currentSession.id)) {
       await ctx.reply(t("bot.prompt_send_error"));
@@ -668,10 +734,18 @@ async function sendToSessionInbox(
   promptOptions: PromptRequestOptions,
   delivery: V2InboxDelivery,
   logContext: Record<string, string | number>,
+  onInboxPrepared?: (inboxId: string) => void,
 ): Promise<string | null> {
   const { data, error } = await dispatchTrackedReply(
     { id: promptOptions.sessionID, directory: promptOptions.directory },
-    (beforeDispatch) => submitTrackedV2Prompt({ ...promptOptions, delivery }, beforeDispatch),
+    (beforeDispatch) =>
+      submitTrackedV2Prompt({ ...promptOptions, delivery }, async (inputId) => {
+        const begin = await beforeDispatch(inputId);
+        if (inputId) {
+          onInboxPrepared?.(inputId);
+        }
+        return begin;
+      }),
   );
   if (error || !data) {
     logger.error("[Bot] OpenCode refused the inbox prompt", logContext);
@@ -681,7 +755,10 @@ async function sendToSessionInbox(
   return data.inboxID;
 }
 
-type HandedOverPromptDeps = Pick<ProcessPromptDeps, "downloadFile" | "getModelCapabilities">;
+type HandedOverPromptDeps = Pick<
+  ProcessPromptDeps,
+  "downloadFile" | "getModelCapabilities" | "externalUserInputSuppressionManager"
+>;
 
 /**
  * Turns a prompt handed over at /detach into the OpenCode request for that session, with
@@ -695,13 +772,15 @@ export async function prepareHandedOverPrompt(
   session: { id: string; directory: string },
   selection: HandoverSelection,
   deps: HandedOverPromptDeps,
+  responseMode?: PromptResponseMode,
+  noteText: string | null = buildTtsNoteText(resolveInboxOwnMode(responseMode)),
 ): Promise<PromptRequestOptions | null> {
   const preparedInput = await prepareTelegramPhotos(api, input, deps, selection, null);
   if (!preparedInput) {
     return null;
   }
 
-  const promptOptions = buildPromptOptions(session, preparedInput, null, selection);
+  const promptOptions = buildPromptOptions(session, preparedInput, null, selection, noteText);
   return promptOptions.parts.length > 0 ? promptOptions : null;
 }
 
@@ -711,14 +790,24 @@ export async function prepareHandedOverPrompt(
  */
 export async function admitHandedOverPromptToInbox(
   api: Context["api"],
-  input: IncomingPrompt,
+  input: InboxPromptInput,
   session: { id: string; directory: string },
   selection: HandoverSelection,
   delivery: V2InboxDelivery,
   deps: HandedOverPromptDeps,
 ): Promise<string | null> {
+  let pendingInboxId: string | null = null;
+  const suppression = deps.externalUserInputSuppressionManager;
   try {
-    const promptOptions = await prepareHandedOverPrompt(api, input, session, selection, deps);
+    const promptOptions = await prepareHandedOverPrompt(
+      api,
+      input,
+      session,
+      selection,
+      deps,
+      input.responseMode,
+      input.noteText,
+    );
     if (!promptOptions) {
       return null;
     }
@@ -726,8 +815,26 @@ export async function admitHandedOverPromptToInbox(
     logger.info(
       `[Bot] Sending handed-over prompt to the session inbox: session=${session.id}, delivery=${delivery}`,
     );
-    return await sendToSessionInbox(promptOptions, delivery, { sessionId: session.id });
+    const inboxId = await sendToSessionInbox(
+      promptOptions,
+      delivery,
+      { sessionId: session.id },
+      (inputId) => {
+        pendingInboxId = inputId;
+        suppression?.registerInbox(session.id, inputId);
+      },
+    );
+    if (!inboxId && pendingInboxId) {
+      suppression?.clearInbox(session.id, pendingInboxId);
+      if (promptQueue.wasInboxIdDelivered(pendingInboxId)) {
+        return pendingInboxId;
+      }
+    }
+    return inboxId;
   } catch (err) {
+    if (pendingInboxId) {
+      suppression?.clearInbox(session.id, pendingInboxId);
+    }
     logger.error(`[Bot] Failed to send handed-over prompt to the inbox: session=${session.id}`, err);
     return null;
   }

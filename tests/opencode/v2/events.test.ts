@@ -317,6 +317,49 @@ describe("opencode/v2/events", () => {
     expect(result[2]).toMatchObject({ properties: { part: { text: "hello" } } });
   });
 
+  it("splits a delivered inbox prompt's TTS note into a synthetic part", () => {
+    const note = "[Note: Your reply will be converted to speech.]";
+    const result = payloads(createV2EventTranslator(), [
+      event("session.inbox.enqueued", {
+        sessionID: SESSION,
+        inboxID: "msg-user",
+        item: {
+          type: "user",
+          payload: {
+            text: `Review README\n${note}`,
+            metadata: {
+              "opencode-telegram-bot": { kind: "tts-note", version: 1, text: note },
+            },
+          },
+          delivery: "steer",
+        },
+      }),
+      event("session.inbox.delivered", { sessionID: SESSION, inboxID: "msg-user" }),
+    ]);
+
+    expect(result.map((item) => item.type)).toEqual([
+      "prompt_inbox.receipt",
+      "message.updated",
+      "message.part.updated",
+      "message.part.updated",
+    ]);
+    expect(result[2]).toMatchObject({
+      properties: { part: { text: "Review README" } },
+    });
+    expect(result[3]).toMatchObject({
+      properties: {
+        part: {
+          type: "text",
+          text: note,
+          synthetic: true,
+          metadata: {
+            "opencode-telegram-bot": { kind: "tts-note", version: 1, text: note },
+          },
+        },
+      },
+    });
+  });
+
   it("signals an exact manual compaction without turning it into a user prompt", () => {
     const translate = createV2EventTranslator();
     const result = payloads(translate, [

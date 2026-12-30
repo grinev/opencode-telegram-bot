@@ -49,6 +49,7 @@ vi.mock("../../../src/app/services/session-service.js", () => ({
 
 vi.mock("../../../src/app/stores/settings-store.js", () => ({
   getPromptQueueMode: mocked.getPromptQueueModeMock,
+  getTtsMode: vi.fn(() => "off"),
   getSessionReplyReadState: () => mocked.readState && structuredClone(mocked.readState),
   getScheduledTaskSessionIgnores: () => [],
   setSessionReplyReadState: mocked.setReadState,
@@ -367,6 +368,39 @@ describe("bot/handlers/prompt-handover", () => {
         { sessionId: "ses-1", inboxId: "msg-1", delivery: "steer" },
         "opencode_stop",
       );
+    });
+
+    it("adds the TTS note for a voiced prompt prepared across /detach", async () => {
+      const originalTts = { ...config.tts };
+      config.tts.provider = "openai";
+      config.tts.apiUrl = "https://api.openai.com/v1";
+      config.tts.apiKey = "sk-test-key";
+      config.tts.notePrompt = "Keep it spoken.";
+      try {
+        const ticket = promptHandover.takeTicket("ses-1");
+        await handOverPromptQueue(SESSION);
+        const input = {
+          ...createIncomingPrompt("transcribed"),
+          responseMode: "text_and_tts" as const,
+        };
+
+        await expect(handOverPreparedPrompt(makeContext(), ticket, input)).resolves.toBe(true);
+
+        expect(mocked.admitHandedOverPromptToInboxMock).toHaveBeenCalledWith(
+          expect.anything(),
+          expect.objectContaining({
+            text: "transcribed",
+            responseMode: "text_and_tts",
+            noteText: "[Note: Keep it spoken.]",
+          }),
+          { id: "ses-1", directory: "D:/repo" },
+          { agent: "build", ...MODEL },
+          "steer",
+          deps,
+        );
+      } finally {
+        Object.assign(config.tts, originalTts);
+      }
     });
 
     it("sends a prompt prepared across /detach into that session's inbox with the selection at /detach", async () => {

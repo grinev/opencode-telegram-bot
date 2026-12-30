@@ -401,7 +401,7 @@ export function createV2OpencodeClient(options: V2ClientOptions): OpencodeClient
       params.model ? { providerID: params.model.providerID, id: params.model.modelID } : undefined,
       params.variant,
     );
-    const { text, files } = toV2PromptInput(params.parts);
+    const { text, files, metadata } = toV2PromptInput(params.parts);
     const id = params.beforeDispatch ? `msg_${randomUUID()}` : undefined;
     const begin = await params.beforeDispatch?.(id);
     begin?.();
@@ -410,6 +410,7 @@ export function createV2OpencodeClient(options: V2ClientOptions): OpencodeClient
       ...(id !== undefined ? { id } : {}),
       text: params.system ? `${params.system}\n\n${text}` : text,
       ...(files.length > 0 ? { files } : {}),
+      ...(metadata ? { metadata } : {}),
       delivery: params.delivery ?? "queue",
     });
   }
