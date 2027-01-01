@@ -2,6 +2,7 @@ import path from "node:path";
 import { config } from "../../config.js";
 import { opencodeClient, opencodeServerVersion, opencodeV2Client } from "../../opencode/client.js";
 import { logger } from "../../utils/logger.js";
+import { resolveTargetForDirectory } from "../../bot/render/assistant-file-links.js";
 
 export type AssistantDocumentFailure = "unavailable" | "too_large";
 export type AssistantDocumentResult = { bytes: Buffer } | { reason: AssistantDocumentFailure };
@@ -24,17 +25,28 @@ export async function classifyAssistantDocuments(
   const kinds = new Map<string, AssistantDocumentKind>();
   if (!directory) return kinds;
   const style = /^[a-z]:[\\/]|^\\\\/iu.test(directory) ? path.win32 : path.posix;
-  for (const parent of new Set(paths.map((file) => path.posix.dirname(file)))) {
+  const resolved = new Map(paths.map((file) => [file, resolveTargetForDirectory(directory, file)]));
+  const groups = new Map<string, { targetDir: string; parent: string; files: string[] }>();
+  for (const file of paths) {
+    const target = resolved.get(file)!;
+    const parent = path.posix.dirname(target.path);
+    const key = `${target.directory}\0${parent}`;
+    const existing = groups.get(key);
+    if (existing) existing.files.push(file);
+    else groups.set(key, { targetDir: target.directory, parent, files: [file] });
+  }
+  for (const { targetDir, parent, files } of groups.values()) {
     try {
       const result =
         opencodeServerVersion === "v2"
-          ? await opencodeV2Client.file.entries({ path: style.resolve(directory, parent) })
-          : await opencodeClient.file.list({ directory, path: parent });
+          ? await opencodeV2Client.file.entries({ path: style.resolve(targetDir, parent) })
+          : await opencodeClient.file.list({ directory: targetDir, path: parent });
       if (result.error || !result.data) continue;
-      for (const file of paths.filter((candidate) => path.posix.dirname(candidate) === parent)) {
+      for (const file of files) {
+        const effective = resolved.get(file)!.path;
         const entry = result.data.find((item) => {
           const basename = path.posix.basename(item.path.replace(/\\/g, "/"));
-          const name = path.posix.basename(file);
+          const name = path.posix.basename(effective);
           return style === path.win32
             ? basename.toLowerCase() === name.toLowerCase()
             : basename === name;
@@ -42,7 +54,11 @@ export async function classifyAssistantDocuments(
         kinds.set(file, entry?.type ?? "missing");
       }
     } catch (error) {
-      logger.debug("[AssistantDocument] Directory listing failed", { directory, parent, error });
+      logger.debug("[AssistantDocument] Directory listing failed", {
+        directory: targetDir,
+        parent,
+        error,
+      });
     }
   }
   return kinds;
@@ -55,8 +71,9 @@ export async function readAssistantDocument(
 ): Promise<AssistantDocumentResult> {
   if (!directory || kind === "missing") return { reason: "unavailable" };
   const maxBytes = config.files.outgoingDocumentMaxSizeMb * 1024 * 1024;
+  const target = resolveTargetForDirectory(directory, file);
   try {
-    const result = await opencodeClient.file.read({ directory, path: file });
+    const result = await opencodeClient.file.read({ directory: target.directory, path: target.path });
     if (result.error)
       return { reason: isDocumentSizeError(result.error) ? "too_large" : "unavailable" };
     const data = result.data;

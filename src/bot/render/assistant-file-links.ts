@@ -20,14 +20,87 @@ export interface AssistantMarkdownSource {
   filePaths?: ReadonlySet<string>;
 }
 
+/**
+ * Parse configured `OUTGOING_ALLOWED_PREFIXES` into normalized POSIX prefixes
+ * (leading `/`, no trailing `/`, no `..`).
+ */
+export function parseAllowedAbsolutePrefixes(
+  allowedPrefixesEnv = process.env.OUTGOING_ALLOWED_PREFIXES,
+): string[] {
+  if (!allowedPrefixesEnv) return [];
+  return allowedPrefixesEnv
+    .split(",")
+    .map((entry) => entry.trim().replace(/\\/g, "/"))
+    .filter((entry) => entry.startsWith("/"))
+    .map((entry) => {
+      const normalized = path.posix.normalize(entry);
+      return normalized.endsWith("/") && normalized.length > 1
+        ? normalized.slice(0, -1)
+        : normalized;
+    })
+    .filter((entry) => entry.length > 1 && !entry.includes(".."));
+}
+
+/**
+ * Opt-in absolute-path allowlist for outbound Markdown attachments and images
+ * (`OUTGOING_ALLOWED_PREFIXES`). When unset (default), all leading-`/` paths
+ * are rejected. When set, an absolute path matching an allowed prefix on a
+ * directory boundary (with no `..` escape) is normalized without its leading `/`.
+ */
+export function resolveAllowedAbsolutePath(
+  decoded: string,
+  allowedPrefixesEnv = process.env.OUTGOING_ALLOWED_PREFIXES,
+): string | undefined {
+  if (!decoded.startsWith("/") || decoded.endsWith("/")) return undefined;
+  const prefixes = parseAllowedAbsolutePrefixes(allowedPrefixesEnv);
+  if (prefixes.length === 0) return undefined;
+  const normalized = path.posix.normalize(decoded);
+  if (!normalized.startsWith("/") || normalized === "/") return undefined;
+  const matched = prefixes.some((prefix) => normalized.startsWith(`${prefix}/`));
+  if (!matched) return undefined;
+  return normalized.slice(1);
+}
+
+/**
+ * Re-roots a normalized path against the active session `directory` (or against
+ * its matched `OUTGOING_ALLOWED_PREFIXES` root when referencing a sibling
+ * allowlisted directory).
+ */
+export function resolveTargetForDirectory(
+  directory: string,
+  relativePath: string,
+  allowedPrefixesEnv = process.env.OUTGOING_ALLOWED_PREFIXES,
+): { directory: string; path: string } {
+  const normDir = path.posix.normalize(directory.replace(/\\/g, "/"));
+  if (normDir === "/" || !normDir.startsWith("/")) {
+    return { directory, path: relativePath };
+  }
+  const strippedDir = normDir.endsWith("/") ? normDir.slice(1, -1) : normDir.slice(1);
+  if (strippedDir && relativePath.startsWith(`${strippedDir}/`)) {
+    return { directory, path: relativePath.slice(strippedDir.length + 1) };
+  }
+  const prefixes = parseAllowedAbsolutePrefixes(allowedPrefixesEnv).sort(
+    (a, b) => b.length - a.length,
+  );
+  for (const prefix of prefixes) {
+    const strippedPrefix = prefix.slice(1);
+    if (relativePath.startsWith(`${strippedPrefix}/`)) {
+      return { directory: prefix, path: relativePath.slice(strippedPrefix.length + 1) };
+    }
+  }
+  return { directory, path: relativePath };
+}
+
 /** Interpret destinations in the server's project, never in the bot's filesystem. */
 export function normalizeAssistantFilePath(source: string): string | undefined {
   try {
     const destination = source.split(/[?#]/u, 1)[0] ?? "";
     const decoded = decodeURIComponent(destination).replace(/\\/g, "/");
-    if (!decoded || /[\u0000-\u001f\u007f:]/u.test(decoded) || decoded.startsWith("/"))
-      return undefined;
+    if (!decoded || /[\u0000-\u001f\u007f:]/u.test(decoded)) return undefined;
     if (decoded.endsWith("/")) return undefined;
+    if (decoded.startsWith("/")) {
+      return resolveAllowedAbsolutePath(decoded);
+    }
     const relative = path.posix.normalize(decoded);
     if (relative === "." || relative === ".." || relative.startsWith("../")) return undefined;
     return relative;
